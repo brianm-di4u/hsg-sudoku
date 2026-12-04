@@ -199,3 +199,377 @@ test('W6-S5-12: generated Wave-1 preview pack in art-src/fonts/preview/ satisfie
     }
   }
 });
+
+import {
+  BREAKPOINTS,
+  CONTROL_MIN_TOUCH_PX,
+  classifyBreakpoint,
+  computeBoardLayoutMetrics,
+  hitTestBoardPoint,
+  snapHairline,
+} from '../src/render/layout-metrics.js';
+import {
+  CASCADE_FLOOR_MS,
+  DIGIT_DURATIONS_MS,
+  FINAL_DIGIT_MS,
+  LUT_STEPS,
+  NOTE_DURATIONS_MS,
+  NOTE_MICRO_SKELETONS,
+  NOTE_VARIANT_COUNT,
+  PEN_LIFT_MS,
+  PLAYER_FRAME0_BITE,
+  PLAYER_GLYPH_RIGS,
+  PLAYER_VARIANT_COUNT,
+  buildStrokeRibbonPolygon,
+  computeNoteSlotRect,
+  evalCubicDeriv,
+  evalCubicPoint,
+  evalStrokePose,
+  getAudioStrokeLut,
+  getNoteMicroSkeleton,
+  getPlayerGlyphRig,
+  selectGlyphHandStyle,
+  selectGlyphVariant,
+} from '../src/render/glyph-rigs.js';
+
+function sampleStrokePoints(segments, stepsPerSeg = 20) {
+  const pts = [];
+  for (let s = 0; s < segments.length; s++) {
+    const start = s === 0 ? 0 : 1;
+    for (let k = start; k <= stepsPerSeg; k++) {
+      pts.push(evalCubicPoint(segments[s], k / stepsPerSeg));
+    }
+  }
+  return pts;
+}
+
+function bboxOfPoints(pts) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+}
+
+test('W3-S1-03: 27 graphite skeletons satisfy stroke count, cubic budget, and duration specs', () => {
+  let totalVariants = 0;
+  for (let d = 1; d <= 9; d++) {
+    assert.equal(PLAYER_GLYPH_RIGS[d].length, PLAYER_VARIANT_COUNT);
+    assert.ok(DIGIT_DURATIONS_MS[d] >= 160 && DIGIT_DURATIONS_MS[d] <= 220, `digit ${d} duration in [160,220]`);
+    assert.ok(NOTE_DURATIONS_MS[d] >= 80 && NOTE_DURATIONS_MS[d] <= 110, `note ${d} duration in [80,110]`);
+
+    for (let v = 0; v < PLAYER_VARIANT_COUNT; v++) {
+      totalVariants++;
+      const rig = getPlayerGlyphRig(d, v);
+      assert.equal(rig.digit, d);
+      assert.equal(rig.variant, v);
+      assert.ok(rig.cubicCount <= 8, `digit ${d} v${v} cubics=${rig.cubicCount} > 8`);
+      if (d === 4 || d === 5) {
+        assert.equal(rig.strokeCount, 2, `digit ${d} v${v} must be strictly 2-stroke`);
+        assert.ok(rig.penLiftMs >= 25 && rig.penLiftMs <= 30, `digit ${d} penLiftMs=${rig.penLiftMs} in [25,30]`);
+        assert.ok(Array.isArray(rig.liftWindowNorm) && rig.liftWindowNorm[0] < rig.liftWindowNorm[1]);
+      } else {
+        assert.equal(rig.strokeCount, 1, `digit ${d} v${v} must be strictly 1-stroke (CD-WF3-01/02)`);
+        assert.equal(rig.penLiftMs, 0);
+        assert.equal(rig.liftWindowNorm, null);
+      }
+
+      // Verify all control/anchor points stay cleanly within normalized [0..1]
+      for (const st of rig.strokes) {
+        for (const seg of st) {
+          assert.equal(seg.length, 8);
+          for (const coord of seg) {
+            assert.ok(coord >= 0 && coord <= 1, `digit ${d} v${v} coord ${coord} out of [0..1]`);
+          }
+        }
+      }
+    }
+  }
+  assert.equal(totalVariants, 27);
+  assert.equal(PEN_LIFT_MS, 28);
+});
+
+test('W3-S1-03: 27 graphite skeletons clear all WF-3 Section 1B anti-confusion thresholds (1/7, 4/9, 5/6, 3/8)', () => {
+  for (let v = 0; v < PLAYER_VARIANT_COUNT; v++) {
+    // 1 vs 7: '1' entry tick <= 14%, serifless stem; '7' flat top >= 52%, >= 65-deg corner, 1-stroke crossbar-free
+    const r1 = getPlayerGlyphRig(1, v);
+    const tickDx = Math.abs(r1.strokes[0][0][6] - r1.strokes[0][0][0]);
+    assert.ok(tickDx <= 0.14, `digit 1 v${v} entry tick ${tickDx.toFixed(3)} > 0.14`);
+
+    const r7 = getPlayerGlyphRig(7, v);
+    assert.equal(r7.strokeCount, 1, 'CD-WF3-01: digit 7 must be 1-stroke crossbar-free');
+    const pts7 = sampleStrokePoints(r7.strokes[0]);
+    const bb7 = bboxOfPoints(pts7);
+    const topBarW7 = Math.abs(r7.strokes[0][0][6] - r7.strokes[0][0][0]);
+    assert.ok(topBarW7 >= 0.52, `digit 7 v${v} normalized top bar ${topBarW7.toFixed(3)} < 0.52`);
+    assert.ok(topBarW7 / bb7.width >= 0.52, `digit 7 v${v} top bar ratio ${(topBarW7 / bb7.width).toFixed(3)} < 0.52`);
+    const [t1x, t1y] = evalCubicDeriv(r7.strokes[0][0], 1);
+    const [t2x, t2y] = evalCubicDeriv(r7.strokes[0][1], 0);
+    const cosAng7 = (t1x * t2x + t1y * t2y) / (Math.hypot(t1x, t1y) * Math.hypot(t2x, t2y));
+    const turnDeg7 = (Math.acos(Math.max(-1, Math.min(1, cosAng7))) * 180) / Math.PI;
+    assert.ok(turnDeg7 >= 65, `digit 7 v${v} upper-right turn ${turnDeg7.toFixed(1)} deg < 65 deg`);
+
+    // 4 vs 9: '4' 2-stroke open top gap >= 28%, right crossbar overhang >= 16%; '9' closed upper bowl y <= 0.52
+    const r4 = getPlayerGlyphRig(4, v);
+    const pts4 = [...sampleStrokePoints(r4.strokes[0]), ...sampleStrokePoints(r4.strokes[1])];
+    const bb4 = bboxOfPoints(pts4);
+    const leftTopX4 = r4.strokes[0][0][0];
+    const rightTopX4 = r4.strokes[1][0][0];
+    const crossbarEndX4 = r4.strokes[0][1][6];
+    const openTopRatio4 = (rightTopX4 - leftTopX4) / bb4.width;
+    const overhangRatio4 = (crossbarEndX4 - rightTopX4) / bb4.width;
+    assert.ok(openTopRatio4 >= 0.28, `digit 4 v${v} open-top gap ${openTopRatio4.toFixed(3)} < 0.28`);
+    assert.ok(overhangRatio4 >= 0.16, `digit 4 v${v} right overhang ${overhangRatio4.toFixed(3)} < 0.16`);
+
+    const r9 = getPlayerGlyphRig(9, v);
+    const bowlPts9 = sampleStrokePoints(r9.strokes[0].slice(0, 3));
+    const bowlBb9 = bboxOfPoints(bowlPts9);
+    assert.ok(bowlBb9.maxY <= 0.52, `digit 9 v${v} upper bowl maxY=${bowlBb9.maxY.toFixed(3)} > 0.52`);
+    const bowlCloseDist9 = Math.hypot(
+      r9.strokes[0][0][0] - r9.strokes[0][2][6],
+      r9.strokes[0][0][1] - r9.strokes[0][2][7],
+    );
+    assert.ok(bowlCloseDist9 <= 0.02, `digit 9 v${v} upper bowl not closed (dist=${bowlCloseDist9})`);
+
+    // 5 vs 6: '5' 2-stroke flat cap >= 46%; '6' open lower bowl height >= 24%
+    const r5 = getPlayerGlyphRig(5, v);
+    const pts5 = [...sampleStrokePoints(r5.strokes[0]), ...sampleStrokePoints(r5.strokes[1])];
+    const bb5 = bboxOfPoints(pts5);
+    const capW5 = Math.abs(r5.strokes[1][0][6] - r5.strokes[1][0][0]);
+    assert.ok(capW5 / bb5.width >= 0.46, `digit 5 v${v} flat cap ratio ${(capW5 / bb5.width).toFixed(3)} < 0.46`);
+
+    const r6 = getPlayerGlyphRig(6, v);
+    const bowlPts6 = sampleStrokePoints(r6.strokes[0].slice(1));
+    const bowlBb6 = bboxOfPoints(bowlPts6);
+    const clearBowlH6 = bowlBb6.maxY - bowlBb6.minY - 0.12;
+    assert.ok(clearBowlH6 >= 0.24, `digit 6 v${v} lower bowl clear height ${clearBowlH6.toFixed(3)} < 0.24`);
+
+    // 3 vs 8: '3' open left mouth >= 32%; '8' two enclosed counters >= 18% each & waist <= 52%
+    const r3 = getPlayerGlyphRig(3, v);
+    const pts3 = sampleStrokePoints(r3.strokes[0]);
+    const bb3 = bboxOfPoints(pts3);
+    const midRight3 = Math.max(...pts3.filter(([, y]) => y > 0.25 && y < 0.75).map(([x]) => x));
+    const leftGap3 = midRight3 - Math.max(r3.strokes[0][0][0], r3.strokes[0][3][6]);
+    assert.ok(leftGap3 / bb3.width >= 0.32, `digit 3 v${v} open left mouth ratio ${(leftGap3 / bb3.width).toFixed(3)} < 0.32`);
+
+    const r8 = getPlayerGlyphRig(8, v);
+    const pts8 = sampleStrokePoints(r8.strokes[0]);
+    const bb8 = bboxOfPoints(pts8);
+    const waistPts8 = pts8.filter(([, y]) => Math.abs(y - 0.48) < 0.04);
+    const waistSpan8 = Math.max(...waistPts8.map(([x]) => x)) - Math.min(...waistPts8.map(([x]) => x));
+    assert.ok(waistSpan8 / bb8.width <= 0.52, `digit 8 v${v} waist ratio ${(waistSpan8 / bb8.width).toFixed(3)} > 0.52`);
+    const topClear8 = 0.46 - bb8.minY - 0.10;
+    const botClear8 = bb8.maxY - 0.48 - 0.10;
+    assert.ok(topClear8 >= 0.18 && botClear8 >= 0.18, `digit 8 v${v} counter clear heights ${topClear8.toFixed(3)}/${botClear8.toFixed(3)} < 0.18`);
+  }
+});
+
+test('W3-S1-03: 32-step LUT strict monotonicity, 2/3-power-law slowdown, audio LUT & single-polygon ribbon', () => {
+  const scratch = new Float32Array(256);
+  for (let d = 1; d <= 9; d++) {
+    for (let v = 0; v < PLAYER_VARIANT_COUNT; v++) {
+      const rig = getPlayerGlyphRig(d, v);
+      assert.equal(rig.timeLut.length, LUT_STEPS);
+      assert.equal(rig.arcLut.length, LUT_STEPS);
+      assert.equal(rig.speedLut.length, LUT_STEPS);
+      assert.equal(rig.timeLut[0], 0);
+      assert.equal(rig.timeLut[LUT_STEPS - 1], 1);
+      assert.equal(rig.arcLut[0], 0);
+      assert.equal(rig.arcLut[LUT_STEPS - 1], 1);
+
+      for (let i = 0; i < LUT_STEPS - 1; i++) {
+        assert.ok(rig.timeLut[i] < rig.timeLut[i + 1], `digit ${d} v${v} timeLut not strictly increasing at ${i}`);
+        assert.ok(rig.arcLut[i] < rig.arcLut[i + 1], `digit ${d} v${v} arcLut not strictly increasing at ${i}`);
+        assert.ok(rig.speedLut[i] > 0 && rig.speedLut[i] <= 1.0001);
+      }
+
+      // Curved/cornered digits must show curvature slowdown (min speed < max speed)
+      if (d !== 1) {
+        const minSpd = Math.min(...rig.speedLut);
+        const maxSpd = Math.max(...rig.speedLut);
+        assert.ok(minSpd < maxSpd, `digit ${d} v${v} lacks 2/3-power-law curvature slowdown`);
+      }
+
+      // Pose evaluator Frame-0 12% bite & completion
+      const p0 = evalStrokePose(d, v, 0);
+      assert.equal(p0.done, false);
+      assert.ok(Math.abs(p0.uTime - PLAYER_FRAME0_BITE) < 1e-6);
+      const pEnd = evalStrokePose(d, v, rig.durationMs);
+      assert.equal(pEnd.done, true);
+
+      // Single-polygon tapered ribbon stays finite and clear of 33px Zone C edges
+      for (let s = 0; s < rig.strokeCount; s++) {
+        const verts = buildStrokeRibbonPolygon(rig, s, 1.0, 0, 0, 33, 0, scratch);
+        assert.ok(verts >= 6 && verts * 2 <= scratch.length, `digit ${d} v${v} s${s} invalid ribbon verts=${verts}`);
+        for (let i = 0; i < verts * 2; i += 2) {
+          const x = scratch[i];
+          const y = scratch[i + 1];
+          assert.ok(Number.isFinite(x) && Number.isFinite(y));
+          assert.ok(x >= 1.75 + 2.0 && x <= 33 - 1.75 - 2.0, `digit ${d} v${v} x=${x.toFixed(2)} breaches 33px Zone C`);
+          assert.ok(y >= 1.75 + 2.0 && y <= 33 - 1.75 - 2.0, `digit ${d} v${v} y=${y.toFixed(2)} breaches 33px Zone C`);
+        }
+      }
+    }
+  }
+
+  // Verify 2-stroke airborne pen lift on '4' and '5' + shared audio LUT export + cascade compression
+  for (const d of [4, 5]) {
+    const audioLut = getAudioStrokeLut(d, 0);
+    assert.equal(audioLut.speedCurve.length, LUT_STEPS);
+    assert.ok(audioLut.liftWindowMs[1] - audioLut.liftWindowMs[0] === 28);
+    assert.ok([...audioLut.speedCurve].some((val) => val === 0), `digit ${d} audio LUT must dip to 0 during pen lift`);
+
+    const midLiftMs = (audioLut.liftWindowMs[0] + audioLut.liftWindowMs[1]) / 2;
+    const adjustedMs = ((midLiftMs / audioLut.durationMs) - PLAYER_FRAME0_BITE) / (1 - PLAYER_FRAME0_BITE) * audioLut.durationMs;
+    const liftPose = evalStrokePose(d, 0, adjustedMs);
+    assert.equal(liftPose.airborne, true, `digit ${d} must report airborne nib during pen lift`);
+    assert.ok(liftPose.airborneLiftPx > 0);
+  }
+
+  const final8 = getAudioStrokeLut(8, 0, { isFinal81st: true });
+  assert.equal(final8.durationMs, FINAL_DIGIT_MS);
+  const cascade8 = getAudioStrokeLut(8, 0, { cascadeStreak: 3, interInputMs: 180 });
+  assert.ok(cascade8.durationMs >= CASCADE_FLOOR_MS && cascade8.durationMs < DIGIT_DURATIONS_MS[8]);
+
+  // Deterministic variant & hand style selection
+  const sA = selectGlyphHandStyle('daily-2026-12-04-classic-easy', 40, 7);
+  const sB = selectGlyphHandStyle('daily-2026-12-04-classic-easy', 40, 7);
+  assert.deepEqual(sA, sB);
+  assert.equal(sA.variant, selectGlyphVariant('daily-2026-12-04-classic-easy', 40, 7));
+  assert.ok(sA.cantDeg >= -2.0 && sA.cantDeg <= 3.0);
+  assert.ok(Math.abs(sA.jitterX) <= 0.0151 && Math.abs(sA.jitterY) <= 0.0151);
+});
+
+test('W3-S1-03: 18 open-bowl lod_note micro-skeletons (9x2) satisfy vertex caps and 33px slot geometry', () => {
+  let count = 0;
+  for (let d = 1; d <= 9; d++) {
+    assert.equal(NOTE_MICRO_SKELETONS[d].length, NOTE_VARIANT_COUNT);
+    for (let v = 0; v < NOTE_VARIANT_COUNT; v++) {
+      count++;
+      const strokes = getNoteMicroSkeleton(d, v);
+      assert.equal(strokes.length, (d === 4 || d === 5) ? 2 : 1, `note ${d} v${v} stroke count`);
+      let verts = 0;
+      for (const poly of strokes) {
+        assert.equal(poly.length % 2, 0);
+        verts += poly.length / 2;
+        for (const coord of poly) {
+          assert.ok(coord >= 0 && coord <= 1, `note ${d} v${v} coord ${coord} out of [0..1]`);
+        }
+      }
+      assert.ok(verts <= 10, `note ${d} v${v} vertex count ${verts} exceeds <= 10 cap`);
+    }
+  }
+  assert.equal(count, 18);
+
+  // Verify 33px landscape note slot geometry: height <= 7.4px, inter-row gutter >= 2.27px, >= 2.77:1 vs full digit
+  const m33 = computeBoardLayoutMetrics({ width: 844, height: 335, safeLeft: 44, safeRight: 44, safeBottom: 21, dpr: 3 });
+  assert.equal(m33.cellCss, 33);
+  const slot1 = computeNoteSlotRect(0, 0, m33.radial, 1);
+  const slot4 = computeNoteSlotRect(0, 0, m33.radial, 4);
+  assert.ok(slot1.height <= 7.4 + 1e-6, `33px note height ${slot1.height} > 7.4px`);
+  const interRowGutter = slot4.y - (slot1.y + slot1.height);
+  assert.ok(interRowGutter >= 2.27, `33px note inter-row gutter ${interRowGutter.toFixed(3)} < 2.27px`);
+  const fullDigitHeight = 0.64 * 33;
+  assert.ok(fullDigitHeight / slot1.height >= 2.77, `lone-5 ratio ${(fullDigitHeight / slot1.height).toFixed(2)} < 2.77:1`);
+});
+
+test('W3-S1-03: integer BoardLayoutMetrics across 320x568, 375x553, 844x335, 768x541, 1280x800 & extended matrix', () => {
+  const cases = [
+    { label: '320x568', width: 320, height: 568, dpr: 2, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 33, maxC: 33, dock: 'two_state', narrow: true },
+    { label: '375x553', width: 375, height: 553, dpr: 2, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 37, maxC: 37, dock: 'two_state', spare: 0 },
+    { label: '360x580', width: 360, height: 580, dpr: 3, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 38, maxC: 38, dock: 'two_state', spare: 18 },
+    { label: '360x640', width: 360, height: 640, dpr: 3, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 38, maxC: 38, dock: 'inline', spare: 78 },
+    { label: '844x335 (no insets)', width: 844, height: 335, dpr: 3, bp: BREAKPOINTS.MOBILE_LANDSCAPE, minC: 33, maxC: 36, dock: 'two_state' },
+    { label: '844x335 (iOS lr44 sb21)', width: 844, height: 335, safeLeft: 44, safeRight: 44, safeBottom: 21, dpr: 3, bp: BREAKPOINTS.MOBILE_LANDSCAPE, minC: 33, maxC: 33, dock: 'two_state' },
+    { label: '768x541', width: 768, height: 541, dpr: 2, bp: BREAKPOINTS.TABLET_PORTRAIT, minC: 35, maxC: 40, dock: 'two_state' },
+    { label: '768x1024', width: 768, height: 1024, dpr: 2, bp: BREAKPOINTS.TABLET_PORTRAIT, minC: 62, maxC: 62, dock: 'inline' },
+    { label: '840x541', width: 840, height: 541, dpr: 2, bp: BREAKPOINTS.DESKTOP_TWO_COL, minC: 48, maxC: 50, dock: 'right_rail' },
+    { label: '1280x800', width: 1280, height: 800, dpr: 3, bp: BREAKPOINTS.DESKTOP_WIDE, minC: 62, maxC: 62, dock: 'right_rail', passivePencil: true },
+  ];
+
+  for (const tc of cases) {
+    const m = computeBoardLayoutMetrics(tc);
+    assert.equal(m.breakpoint, tc.bp, `${tc.label} breakpoint`);
+    assert.equal(classifyBreakpoint(tc.width, tc.height), tc.bp);
+    assert.ok(Number.isInteger(m.cellCss), `${tc.label} cellCss integer`);
+    assert.ok(Number.isInteger(m.boardPx), `${tc.label} boardPx integer`);
+    assert.ok(m.cellCss >= tc.minC && m.cellCss <= tc.maxC, `${tc.label} cellCss=${m.cellCss} outside [${tc.minC},${tc.maxC}]`);
+    assert.equal(m.hintDockMode, tc.dock, `${tc.label} hintDockMode`);
+    if (tc.spare !== undefined) assert.equal(m.spareH, tc.spare, `${tc.label} spareH`);
+    if (tc.narrow !== undefined) assert.equal(m.emergencyNarrowHeader, tc.narrow, `${tc.label} emergencyNarrowHeader`);
+    if (tc.passivePencil !== undefined) assert.equal(m.showPassivePencil, tc.passivePencil, `${tc.label} showPassivePencil`);
+
+    // OQ-WF1-01: 100% of external controls >= 44x44px across every breakpoint
+    assert.ok(m.externalKeyMinW >= CONTROL_MIN_TOUCH_PX, `${tc.label} externalKeyMinW=${m.externalKeyMinW} < 44`);
+    assert.ok(m.externalKeyMinH >= CONTROL_MIN_TOUCH_PX, `${tc.label} externalKeyMinH=${m.externalKeyMinH} < 44`);
+
+    // Effective DPR caps: <= 3.0 mobile, <= 2.5 desktop (CD-WF3-07)
+    if (tc.width >= 768) {
+      assert.ok(m.effectiveDpr <= 2.5, `${tc.label} desktop effectiveDpr=${m.effectiveDpr} > 2.5`);
+    } else {
+      assert.ok(m.effectiveDpr <= 3.0, `${tc.label} mobile effectiveDpr=${m.effectiveDpr} > 3.0`);
+    }
+
+    // Bleed fields strictly integer and clamped to prevent horizontal viewport overflow
+    for (const f of ['topBleedPx', 'rightBleedPx', 'boardOriginX', 'boardOriginY', 'canvasCssWidth', 'canvasCssHeight']) {
+      assert.ok(Number.isInteger(m[f]) && m[f] >= 0, `${tc.label} ${f}=${m[f]} must be non-negative integer`);
+    }
+    assert.equal(m.boardOriginX, 0);
+    assert.equal(m.boardOriginY, m.topBleedPx);
+    assert.ok(m.rightBleedPx <= 20 && m.topBleedPx <= 20);
+    assert.ok(
+      m.boardScreenX + m.boardPx + m.rightBleedPx <= tc.width - (tc.safeRight || 0),
+      `${tc.label} right bleed overflows viewport`,
+    );
+    assert.equal(m.nibTuckRight, m.rightBleedPx < 16);
+    assert.equal(m.nibTuckTop, m.topBleedPx < 16);
+
+    // Exact integer colX[0..9] & rowY[0..9], 81 Zone C rects, and flush zero-gap Voronoi coverage
+    assert.equal(m.colX.length, 10);
+    assert.equal(m.rowY.length, 10);
+    assert.equal(m.zoneCRect.length, 81);
+    assert.equal(m.voronoiRect.length, 81);
+    assert.equal(m.colX[9] + m.lineWidths.outer, m.boardPx);
+    assert.equal(m.rowY[9] + m.lineWidths.outer, m.boardPx);
+    for (let i = 0; i < 9; i++) {
+      assert.ok(Number.isInteger(m.colX[i]) && Number.isInteger(m.rowY[i]));
+      assert.ok(m.colX[i] + m.cellCss <= m.colX[i + 1]);
+      assert.ok(m.rowY[i] + m.cellCss <= m.rowY[i + 1]);
+    }
+
+    // Verify flush Voronoi boundaries (0px dead gaps across every row/col divider)
+    let voronoiArea = 0;
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        const idx = r * 9 + c;
+        const vr = m.voronoiRect[idx];
+        const cr = m.cellRect[idx];
+        const zr = m.zoneCRect[idx];
+        voronoiArea += vr.width * vr.height;
+        assert.ok(vr.x <= cr.x && vr.x + vr.width >= cr.x + cr.width);
+        assert.ok(vr.y <= cr.y && vr.y + vr.height >= cr.y + cr.height);
+        assert.ok(zr.x > cr.x && zr.x + zr.width < cr.x + cr.width);
+        assert.equal(hitTestBoardPoint(m, cr.x + m.cellCss * 0.5, cr.y + m.cellCss * 0.5), idx);
+        if (c < 8) {
+          assert.equal(vr.x + vr.width, m.voronoiRect[idx + 1].x, `${tc.label} horizontal Voronoi gap at (${r},${c})`);
+        }
+        if (r < 8) {
+          assert.equal(vr.y + vr.height, m.voronoiRect[idx + 9].y, `${tc.label} vertical Voronoi gap at (${r},${c})`);
+        }
+      }
+    }
+    assert.equal(voronoiArea, m.boardPx * m.boardPx, `${tc.label} Voronoi cells must partition 100% of boardPx^2`);
+    assert.equal(hitTestBoardPoint(m, -1, 10), -1);
+    assert.equal(hitTestBoardPoint(m, m.boardPx, 10), -1);
+  }
+
+  // DPR hairline snapping helper
+  assert.equal(snapHairline(10, 1), 10.5);
+  assert.equal(snapHairline(10, 2), 10.25);
+});
