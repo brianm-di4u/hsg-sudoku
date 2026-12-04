@@ -53,7 +53,9 @@ import {
 } from '../src/data/seeds-packed.js';
 import {
   canonicalMinlex,
+  canonicalSolutionKey,
   countSolutionsDlx,
+  gridHamming,
   verifyZeroNoteHintConvergence,
 } from '../tools/verify-puzzles.mjs';
 
@@ -939,4 +941,64 @@ test('W6-S6-08: 270-bit Base-1000 packed 513-seed bank size, roundtrip, #513 Pri
   times.sort((a, b) => a - b);
   const p95 = times[(times.length * 0.95) | 0];
   assert.ok(p95 < 2.0, `decode+transform+MRV p95 ${p95.toFixed(3)} ms exceeded 2.0 ms budget`);
+});
+
+test('W6-S6-08: 513-seed bank enforces 100% distinct solved grids and zero Hamming<=5 pairs', () => {
+  const allGlobalSolutions = new Set();
+  const classicSolutions = new Set();
+  const veinSolutions = new Set();
+
+  // Include Seed #513 ("Alpha Fault Primer") in Thermal Vein + global solution sets
+  const introGrid = decodeIntroAlphaSeed();
+  const introSol = solveMvr(introGrid, 'vein');
+  assert.ok(introSol !== null);
+  allGlobalSolutions.add(canonicalSolutionKey(introSol, 'classic'));
+  veinSolutions.add(canonicalSolutionKey(introSol, 'vein'));
+
+  let minHammingOverall = CELL_COUNT;
+  for (const mode of SEED_MODES) {
+    const modeSet = mode === 'vein' ? veinSolutions : classicSolutions;
+    for (const tier of SEED_TIERS) {
+      const count = getSeedCount(mode, tier);
+      assert.equal(count, 64, `${mode}/${tier} expected 64 seeds`);
+      const bucketSols = new Set();
+      const grids = [];
+      for (let idx = 0; idx < count; idx++) {
+        const g = decodeBankSeed(mode, tier, idx);
+        const sol = solveMvr(g, mode);
+        assert.ok(sol !== null, `${mode}/${tier}#${idx} must solve cleanly`);
+        const gKey = canonicalSolutionKey(sol, 'classic');
+        const mKey = canonicalSolutionKey(sol, mode);
+        bucketSols.add(mKey);
+        modeSet.add(mKey);
+        allGlobalSolutions.add(gKey);
+        grids.push(g);
+      }
+      assert.equal(
+        bucketSols.size,
+        count,
+        `${mode}/${tier} must have ${count}/${count} distinct solved grids (got ${bucketSols.size})`,
+      );
+
+      // Zero within-bucket near-duplicate pairs (Hamming diff <= 5, checking rot180 too for Vein)
+      const rot = mode === 'vein' ? new Uint8Array(CELL_COUNT) : null;
+      for (let i = 0; i < grids.length; i++) {
+        for (let j = i + 1; j < grids.length; j++) {
+          let d = gridHamming(grids[i], grids[j]);
+          if (mode === 'vein') {
+            for (let k = 0; k < CELL_COUNT; k++) rot[rotate180(k)] = grids[j][k];
+            const dRot = gridHamming(grids[i], rot);
+            if (dRot < d) d = dRot;
+          }
+          if (d < minHammingOverall) minHammingOverall = d;
+          assert.ok(d > 5, `${mode}/${tier} near-duplicate pair #${i}/#${j} (Hamming diff=${d} <= 5)`);
+        }
+      }
+    }
+  }
+
+  assert.equal(classicSolutions.size, 256, `Expected 256/256 distinct Classic solved grids (got ${classicSolutions.size})`);
+  assert.equal(veinSolutions.size, 257, `Expected 257/257 distinct Thermal Vein solved grids (got ${veinSolutions.size})`);
+  assert.equal(allGlobalSolutions.size, 513, `Expected 513/513 distinct solved grids total (got ${allGlobalSolutions.size})`);
+  assert.ok(minHammingOverall > 5, `Minimum within-bucket Hamming distance must exceed 5 (got ${minHammingOverall})`);
 });

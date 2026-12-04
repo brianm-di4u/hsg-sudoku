@@ -1045,15 +1045,61 @@ function checkTenPermInvariance(grid, mode, baseRes, rng) {
   return true;
 }
 
-function tryAcceptSeed(grid, mode, tierName, res, seenMinlex, rng, ladderStep) {
+export function canonicalSolutionKey(sol, mode = 'classic') {
+  if (isVeinMode(mode)) {
+    return canonicalMinlex(sol, 'vein');
+  }
+  return relabelFirstAppearance(sol);
+}
+
+export function gridHamming(a, b) {
+  let diff = 0;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (a[i] !== b[i]) diff++;
+  }
+  return diff;
+}
+
+function minPairwiseHamming(grid, bucketGrids, mode) {
+  let minD = CELL_COUNT;
+  const vein = isVeinMode(mode);
+  let rot = null;
+  if (vein) {
+    rot = new Uint8Array(CELL_COUNT);
+    for (let i = 0; i < CELL_COUNT; i++) rot[rotate180(i)] = grid[i];
+  }
+  for (let k = 0; k < bucketGrids.length; k++) {
+    const other = bucketGrids[k];
+    const d1 = gridHamming(grid, other);
+    if (d1 < minD) minD = d1;
+    if (vein) {
+      const d2 = gridHamming(rot, other);
+      if (d2 < minD) minD = d2;
+    }
+  }
+  return minD;
+}
+
+const MIN_BUCKET_HAMMING = 6; // Enforce zero pairs with Hamming diff <= 5 within any bucket
+
+function tryAcceptSeed(grid, mode, tierName, res, dedup, bucketGrids, rng, ladderStep) {
   if (!matchesTierContract(res, mode, tierName, ladderStep)) return null;
 
   const key = canonicalMinlex(grid, mode);
-  if (seenMinlex.has(key)) return null;
+  if (dedup.seenMinlex.has(key)) return null;
+
+  // Reject near-duplicate clue patterns (Hamming diff <= 5) within the same bucket
+  if (bucketGrids && minPairwiseHamming(grid, bucketGrids, mode) < MIN_BUCKET_HAMMING) return null;
 
   // Independent DLX exact-cover uniqueness & True Vein Necessity proof
   const dlxMain = countSolutionsDlx(grid, mode, 2);
   if (dlxMain.count !== 1) return null;
+
+  // Enforce at most 1 harvested seed per underlying canonical solved grid across the entire bank (W6-S6-08)
+  const modeSolKey = canonicalSolutionKey(dlxMain.solution, mode);
+  const globalSolKey = relabelFirstAppearance(dlxMain.solution);
+  if (dedup.seenModeSolutions.has(modeSolKey) || dedup.seenGlobalSolutions.has(globalSolKey)) return null;
+
   if (isVeinMode(mode)) {
     const dlxClassic = countSolutionsDlx(grid, 'classic', 2);
     if (dlxClassic.count < 2) return null;
@@ -1066,16 +1112,19 @@ function tryAcceptSeed(grid, mode, tierName, res, seenMinlex, rng, ladderStep) {
   // 10-permutation invariance check
   if (!checkTenPermInvariance(grid, mode, res, rng)) return null;
 
-  seenMinlex.add(key);
+  dedup.seenMinlex.add(key);
+  dedup.seenModeSolutions.add(modeSolKey);
+  dedup.seenGlobalSolutions.add(globalSolKey);
+  if (bucketGrids) bucketGrids.push(Uint8Array.from(grid));
   return encodeSeed270(grid);
 }
 
-// Add clues back to a higher-tier minimal puzzle to harvest clean Easy/Medium puzzles with high turn1Singles.
-function tryRelaxCluesForLowerTiers(sol, minimal, mode, buckets, targetPerTier, seenMinlex, rng, ladderStep) {
+// Add clues back to a higher-tier minimal puzzle to harvest at most ONE clean Easy or Medium seed per solved grid.
+function tryRelaxCluesForLowerTiers(sol, minimal, mode, buckets, bucketGridsByTier, targetPerTier, dedup, rng, ladderStep) {
   const vein = isVeinMode(mode);
   const needEasy = buckets.easy.length < targetPerTier;
   const needMed = buckets.medium.length < targetPerTier;
-  if (!needEasy && !needMed) return;
+  if (!needEasy && !needMed) return false;
 
   const grid = Uint8Array.from(minimal);
   const empties = [];
@@ -1103,14 +1152,16 @@ function tryRelaxCluesForLowerTiers(sol, minimal, mode, buckets, targetPerTier, 
     if (res.maxTier === 2 && buckets.medium.length < targetPerTier) {
       if (!vein || (res.veinSteps >= 2 && res.maxVeinTier >= 2)) {
         const paced = trimPostCruxAndPace(grid, sol, mode, res, rng);
-        const packed = tryAcceptSeed(paced.grid, mode, 'medium', paced.res, seenMinlex, rng, ladderStep);
-        if (packed) { buckets.medium.push(packed); if (!needEasy) break; }
+        const packed = tryAcceptSeed(paced.grid, mode, 'medium', paced.res, dedup, bucketGridsByTier.medium, rng, ladderStep);
+        // W6-S6-08: strictly <= 1 seed per underlying solved grid — stop relaxing immediately on accept!
+        if (packed) { buckets.medium.push(packed); return true; }
       }
     } else if (res.maxTier === 1 && buckets.easy.length < targetPerTier) {
-      const packed = tryAcceptSeed(grid, mode, 'easy', res, seenMinlex, rng, ladderStep);
-      if (packed) { buckets.easy.push(packed); break; }
+      const packed = tryAcceptSeed(grid, mode, 'easy', res, dedup, bucketGridsByTier.easy, rng, ladderStep);
+      if (packed) { buckets.easy.push(packed); return true; }
     }
   }
+  return false;
 }
 
 function writePackedSeedsFile(banks, introPacked, ladderStep) {
@@ -1259,20 +1310,37 @@ function runHarvest() {
     classic: { easy: [], medium: [], hard: [], expert: [] },
     vein: { easy: [], medium: [], hard: [], expert: [] },
   };
+  const bankGrids = {
+    classic: { easy: [], medium: [], hard: [], expert: [] },
+    vein: { easy: [], medium: [], hard: [], expert: [] },
+  };
   let ladderStep = 0;
+
+  // Global & per-mode solved-grid deduplication ensures strictly <= 1 seed per underlying solved grid (513/513)
+  const seenGlobalSolutions = new Set();
 
   // 1. Harvest Seed #513 ("Alpha Fault Primer") first
   const introRng = createRng('hsg-sudoku|w1-b02|intro-alpha-513');
   const intro = harvestIntroAlphaSeed(introRng);
   const introPacked = encodeSeed270(intro.grid);
-  const veinMinlex = new Set([canonicalMinlex(intro.grid, 'vein')]);
+  seenGlobalSolutions.add(relabelFirstAppearance(intro.solution));
+  const veinDedup = {
+    seenMinlex: new Set([canonicalMinlex(intro.grid, 'vein')]),
+    seenModeSolutions: new Set([canonicalSolutionKey(intro.solution, 'vein')]),
+    seenGlobalSolutions,
+  };
   console.log(`[INTRO #513] Harvested Alpha Fault Primer: givens=${intro.res.givenCount} turn1=${intro.res.turn1Singles} veinSteps=${intro.res.veinSteps}`);
 
   // 2. Harvest Classic (4 tiers x 64)
   {
     const rng = createRng('hsg-sudoku|w1-b02|harvest-classic');
-    const seen = new Set();
+    const classicDedup = {
+      seenMinlex: new Set(),
+      seenModeSolutions: new Set(),
+      seenGlobalSolutions,
+    };
     const b = banks.classic;
+    const bg = bankGrids.classic;
     let trials = 0;
     const maxTrials = 18000;
     while (
@@ -1294,15 +1362,22 @@ function runHarvest() {
         deepEscalate: needExpertOnly,
       });
 
-      for (const cand of tr.candidates) {
+      // Strictly at most 1 accepted seed per solved grid (prioritizing rarest/highest tier first)
+      const sortedCands = tr.candidates.slice().sort((a, c) => c.res.maxTier - a.res.maxTier);
+      let acceptedFromTrial = false;
+      for (const cand of sortedCands) {
         const tName = ['', 'easy', 'medium', 'hard', 'expert'][cand.res.maxTier];
         if (!tName || b[tName].length >= targetPerTier) continue;
-        const packed = tryAcceptSeed(cand.grid, 'classic', tName, cand.res, seen, rng, ladderStep);
-        if (packed) b[tName].push(packed);
+        const packed = tryAcceptSeed(cand.grid, 'classic', tName, cand.res, classicDedup, bg[tName], rng, ladderStep);
+        if (packed) {
+          b[tName].push(packed);
+          acceptedFromTrial = true;
+          break;
+        }
       }
 
-      if (b.easy.length < targetPerTier || b.medium.length < targetPerTier) {
-        tryRelaxCluesForLowerTiers(tr.sol, tr.minimal, 'classic', b, targetPerTier, seen, rng, ladderStep);
+      if (!acceptedFromTrial && (b.easy.length < targetPerTier || b.medium.length < targetPerTier)) {
+        tryRelaxCluesForLowerTiers(tr.sol, tr.minimal, 'classic', b, bg, targetPerTier, classicDedup, rng, ladderStep);
       }
 
       if (trials % 500 === 0) {
@@ -1316,6 +1391,7 @@ function runHarvest() {
   {
     const rng = createRng('hsg-sudoku|w1-b02|harvest-vein');
     const b = banks.vein;
+    const bg = bankGrids.vein;
     let trials = 0;
     const maxTrials = 25000;
     while (
@@ -1354,15 +1430,22 @@ function runHarvest() {
       });
       if (tr.classicFiltered) continue;
 
-      for (const cand of tr.candidates) {
+      // Strictly at most 1 accepted seed per solved grid (prioritizing rarest/highest tier first)
+      const sortedCands = tr.candidates.slice().sort((a, c) => c.res.maxTier - a.res.maxTier);
+      let acceptedFromTrial = false;
+      for (const cand of sortedCands) {
         const tName = ['', 'easy', 'medium', 'hard', 'expert'][cand.res.maxTier];
         if (!tName || b[tName].length >= targetPerTier) continue;
-        const packed = tryAcceptSeed(cand.grid, 'vein', tName, cand.res, veinMinlex, rng, ladderStep);
-        if (packed) b[tName].push(packed);
+        const packed = tryAcceptSeed(cand.grid, 'vein', tName, cand.res, veinDedup, bg[tName], rng, ladderStep);
+        if (packed) {
+          b[tName].push(packed);
+          acceptedFromTrial = true;
+          break;
+        }
       }
 
-      if (b.easy.length < targetPerTier || b.medium.length < targetPerTier) {
-        tryRelaxCluesForLowerTiers(tr.sol, tr.minimal, 'vein', b, targetPerTier, veinMinlex, rng, ladderStep);
+      if (!acceptedFromTrial && (b.easy.length < targetPerTier || b.medium.length < targetPerTier)) {
+        tryRelaxCluesForLowerTiers(tr.sol, tr.minimal, 'vein', b, bg, targetPerTier, veinDedup, rng, ladderStep);
       }
 
       if (trials % 500 === 0) {
@@ -1408,10 +1491,18 @@ export async function runVerifyGate() {
   const permRng = createRng('hsg-sudoku|w1-b02|verify-10perm');
   const seenClassic = new Set();
   const seenVein = new Set();
+  const seenSolutionsAll = new Set();
+  const seenSolutionsClassic = new Set();
+  const seenSolutionsVein = new Set();
+  const bucketGrids = Object.create(null);
+  const bucketSolutions = Object.create(null);
   const techniqueTotals = Object.create(null);
   const allDecodeSolveMs = [];
   const allHintLatMs = [];
   let totalChecked = 0;
+  let classicChecked = 0;
+  let veinChecked = 0;
+  let minBucketHamming = CELL_COUNT;
 
   // Brief JIT warmup so decode+transform+MRV timing reflects steady-state runtime latency
   for (let w = 0; w < 6; w++) {
@@ -1460,11 +1551,36 @@ export async function runVerifyGate() {
       return;
     }
     if (isVeinMode(mode)) {
+      veinChecked++;
       const dlxC = countSolutionsDlx(grid, 'classic', 2);
       if (dlxC.count < 2) {
         failures.push(`${label}: True Vein Necessity failed (classicSolutions=${dlxC.count} < 2)`);
         return;
       }
+    } else {
+      classicChecked++;
+    }
+
+    // W6-S6-08: Solved-grid uniqueness gate (zero same-solution clone clusters across the 513-seed bank)
+    const globalSolKey = relabelFirstAppearance(dlxMain.solution);
+    const modeSolKey = canonicalSolutionKey(dlxMain.solution, mode);
+    const modeSolSet = isVeinMode(mode) ? seenSolutionsVein : seenSolutionsClassic;
+    if (seenSolutionsAll.has(globalSolKey)) {
+      failures.push(`${label}: duplicate underlying solved grid across 513-seed bank`);
+    } else {
+      seenSolutionsAll.add(globalSolKey);
+    }
+    if (modeSolSet.has(modeSolKey)) {
+      failures.push(`${label}: duplicate canonical solved grid in ${mode} mode`);
+    } else {
+      modeSolSet.add(modeSolKey);
+    }
+    if (!isIntro) {
+      const bKey = `${mode}/${tierName}`;
+      if (!bucketSolutions[bKey]) bucketSolutions[bKey] = new Set();
+      if (!bucketGrids[bKey]) bucketGrids[bKey] = [];
+      bucketSolutions[bKey].add(modeSolKey);
+      bucketGrids[bKey].push(Uint8Array.from(grid));
     }
 
     // Special check for Seed #513 Alpha Fault Primer
@@ -1523,6 +1639,43 @@ export async function runVerifyGate() {
     }
   }
 
+  if (seenSolutionsAll.size !== totalChecked) {
+    failures.push(`uniqueSolvedGrids ${seenSolutionsAll.size} !== ${totalChecked} (same-solution clone clusters detected)`);
+  }
+  if (seenSolutionsClassic.size !== classicChecked) {
+    failures.push(`uniqueSolvedClassic ${seenSolutionsClassic.size} !== ${classicChecked}`);
+  }
+  if (seenSolutionsVein.size !== veinChecked) {
+    failures.push(`uniqueSolvedVein ${seenSolutionsVein.size} !== ${veinChecked}`);
+  }
+
+  for (const mode of SEED_MODES) {
+    for (const tier of SEED_TIERS) {
+      const bKey = `${mode}/${tier}`;
+      const grids = bucketGrids[bKey] || [];
+      const sols = bucketSolutions[bKey] || new Set();
+      if (sols.size !== grids.length) {
+        failures.push(`${bKey}: only ${sols.size}/${grids.length} distinct solved grids`);
+      }
+      const vein = isVeinMode(mode);
+      const rot = vein ? new Uint8Array(CELL_COUNT) : null;
+      for (let i = 0; i < grids.length; i++) {
+        for (let j = i + 1; j < grids.length; j++) {
+          let d = gridHamming(grids[i], grids[j]);
+          if (vein) {
+            for (let k = 0; k < CELL_COUNT; k++) rot[rotate180(k)] = grids[j][k];
+            const dRot = gridHamming(grids[i], rot);
+            if (dRot < d) d = dRot;
+          }
+          if (d < minBucketHamming) minBucketHamming = d;
+          if (d < MIN_BUCKET_HAMMING) {
+            failures.push(`${bKey}: near-duplicate pair #${i}/#${j} (Hamming diff=${d} < ${MIN_BUCKET_HAMMING})`);
+          }
+        }
+      }
+    }
+  }
+
   allDecodeSolveMs.sort((a, b) => a - b);
   allHintLatMs.sort((a, b) => a - b);
   const p95DecodeSolve = allDecodeSolveMs.length ? allDecodeSolveMs[(allDecodeSolveMs.length * 0.95) | 0] : 0;
@@ -1544,6 +1697,10 @@ export async function runVerifyGate() {
       ladderStep,
       uniqueClassic: seenClassic.size,
       uniqueVein: seenVein.size,
+      uniqueSolvedGrids: seenSolutionsAll.size,
+      uniqueSolvedClassic: seenSolutionsClassic.size,
+      uniqueSolvedVein: seenSolutionsVein.size,
+      minBucketHamming,
       p95DecodeSolveMs: Number(p95DecodeSolve.toFixed(3)),
       maxDecodeSolveMs: Number(maxDecodeSolve.toFixed(3)),
       p95HintMs: Number(p95Hint.toFixed(3)),
@@ -1573,7 +1730,9 @@ if (isMain) {
     const t = res.telemetry;
     console.log(
       `OK verify-puzzles (${(t.elapsedMs / 1000).toFixed(2)} s): seeds=${t.totalChecked} (${(t.fileBytes / 1024).toFixed(2)} KB <= 27 KB)`
-      + ` | unique=${t.uniqueClassic} classic + ${t.uniqueVein} vein | ladder=${t.ladderStep}`
+      + ` | unique=${t.uniqueClassic} classic + ${t.uniqueVein} vein`
+      + ` | solved=${t.uniqueSolvedGrids}/${t.totalChecked} (${t.uniqueSolvedClassic} classic + ${t.uniqueSolvedVein} vein) | minHamming=${t.minBucketHamming}`
+      + ` | ladder=${t.ladderStep}`
       + ` | decode+xform+MRV p95=${t.p95DecodeSolveMs}ms max=${t.maxDecodeSolveMs}ms`
       + ` | hint p95=${t.p95HintMs}ms max=${t.maxHintMs}ms`
       + ` | techniques=${Object.keys(t.techniqueTotals).length}`,

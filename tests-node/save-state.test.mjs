@@ -43,7 +43,7 @@ import {
   pickNextClippingId,
 } from '../src/core/state.js';
 import { HOUSES, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC, VEIN_HOUSE_INDEX } from '../src/core/houses.js';
-import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask } from '../src/core/human-solver.js';
+import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask, detectObservableContradictions } from '../src/core/human-solver.js';
 import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 
@@ -791,17 +791,29 @@ test('W6-S3-02: CD-WF6-01 zero-oracle free Stage 0, Stage-1 Nudge Clean-Ink latc
   assert.equal(game.getState().nudgesUsed, 0);
   assert.equal(game.getState().hintsUsed, 0);
 
-  // Remove the duplicate, then place a HIDDEN wrong digit (locally peer-valid!) -> Free Stage-0 MUST NOT peek solution[]!
+  // Remove the duplicate, then place a HIDDEN wrong digit (zero observable contradiction!) -> Free Stage-0 MUST NOT peek solution[]!
   game.eraseCell(empty0);
   const st1 = game.getState();
   const sol = solveMvr(st1.givens, 'classic');
-  const validMask = derivedValidMask(st1.grid, empty0, 'classic');
+  let hiddenCell = -1;
   let hiddenWrong = 0;
-  for (let d = 1; d <= 9; d++) {
-    if ((validMask & DIGIT_BIT[d]) && d !== sol[empty0]) { hiddenWrong = d; break; }
+  for (let c = 0; c < 81 && hiddenWrong === 0; c++) {
+    if (st1.givens[c] !== 0) continue;
+    const validMask = derivedValidMask(st1.grid, c, 'classic');
+    for (let d = 1; d <= 9; d++) {
+      if ((validMask & DIGIT_BIT[d]) && d !== sol[c]) {
+        const probeGrid = Uint8Array.from(st1.grid);
+        probeGrid[c] = d;
+        if (detectObservableContradictions(probeGrid, 'classic') === null) {
+          hiddenCell = c;
+          hiddenWrong = d;
+          break;
+        }
+      }
+    }
   }
-  assert.ok(hiddenWrong >= 1, 'Found a locally legal but globally wrong digit');
-  game.placeDigit(empty0, hiddenWrong);
+  assert.ok(hiddenCell >= 0 && hiddenWrong >= 1, 'Found a locally legal, non-contradicting but globally wrong digit');
+  game.placeDigit(hiddenCell, hiddenWrong);
 
   solutionReads.length = 0;
   const stage1Hint = game.requestHint();
@@ -825,8 +837,8 @@ test('W6-S3-02: CD-WF6-01 zero-oracle free Stage 0, Stage-1 Nudge Clean-Ink latc
   const pr = game.proofreadBoard({ confirmed: true });
   assert.equal(pr.ok, true);
   assert.equal(pr.clean, false);
-  assert.deepEqual(pr.wrongCells, [empty0]);
-  assert.equal(game.getState().grid[empty0], hiddenWrong, 'Proofread never auto-fills answers');
+  assert.deepEqual(pr.wrongCells, [hiddenCell]);
+  assert.equal(game.getState().grid[hiddenCell], hiddenWrong, 'Proofread never auto-fills answers');
   assert.equal(game.getState().proofreadCount, 1);
 });
 
@@ -1012,51 +1024,54 @@ test('W6-S3-02: dedicated ~250 B lastCleanBoardSnapshot survives >200 undo moves
 });
 
 test('W6-S3-02: manual eraseCell() and placeDigit() overwrite undoably clear poisoned hintEliminatedMask', () => {
-  // Dynamically locate a (dateKey, cell, wrongDigit) pair where stepping Stage-3 Hints after a wrong digit
+  // Dynamically locate a (tier, dateKey, cell, wrongDigit) tuple where stepping Stage-3 Hints after a wrong digit
   // populates hintEliminatedMask eliminating a true solution digit on an empty cell (independent of seed bank).
   let scenario = null;
-  for (let dayOffset = 0; dayOffset < 8 && !scenario; dayOffset++) {
-    const dk = addDaysToDateKey('2026-12-04', dayOffset);
-    const probe = createGameState({ storage: createMemoryStorage(), dateKey: dk });
-    probe.openDaily({ mode: 'classic', tier: 'expert' });
-    const st0 = probe.getState();
-    const sol = solveMvr(st0.givens, 'classic');
+  for (const tier of ['medium', 'hard', 'expert']) {
+    for (let dayOffset = 0; dayOffset < 8 && !scenario; dayOffset++) {
+      const dk = addDaysToDateKey('2026-12-04', dayOffset);
+      const probe = createGameState({ storage: createMemoryStorage(), dateKey: dk });
+      probe.openDaily({ mode: 'classic', tier });
+      const st0 = probe.getState();
+      const sol = solveMvr(st0.givens, 'classic');
 
-    for (let c = 0; c < 81 && !scenario; c++) {
-      if (st0.givens[c] !== 0) continue;
-      const vm = derivedValidMask(st0.grid, c, 'classic');
-      for (let d = 1; d <= 9 && !scenario; d++) {
-        if (d === sol[c] || !(vm & DIGIT_BIT[d])) continue;
-        const g = createGameState({ storage: createMemoryStorage(), dateKey: dk });
-        g.openDaily({ mode: 'classic', tier: 'expert' });
-        g.placeDigit(c, d);
-        for (let step = 0; step < 30; step++) {
-          const h = g.requestHint();
-          if (!h.ok || h.stage !== 1) break;
-          g.advanceHintToExplain();
-          const ap = g.applyActiveHint();
-          if (!ap.ok) break;
-          const cur = g.getState();
-          let poisonedCell = -1;
-          for (let i = 0; i < 81; i++) {
-            if (cur.grid[i] === 0 && (cur.hintEliminatedMask[i] & DIGIT_BIT[sol[i]]) !== 0) {
-              poisonedCell = i;
+      for (let c = 0; c < 81 && !scenario; c++) {
+        if (st0.givens[c] !== 0) continue;
+        const vm = derivedValidMask(st0.grid, c, 'classic');
+        for (let d = 1; d <= 9 && !scenario; d++) {
+          if (d === sol[c] || !(vm & DIGIT_BIT[d])) continue;
+          const g = createGameState({ storage: createMemoryStorage(), dateKey: dk });
+          g.openDaily({ mode: 'classic', tier });
+          g.placeDigit(c, d);
+          for (let step = 0; step < 50; step++) {
+            const h = g.requestHint();
+            if (!h.ok || h.stage !== 1) break;
+            g.advanceHintToExplain();
+            const ap = g.applyActiveHint();
+            if (!ap.ok) break;
+            const cur = g.getState();
+            let poisonedCell = -1;
+            for (let i = 0; i < 81; i++) {
+              if (cur.grid[i] === 0 && (cur.hintEliminatedMask[i] & DIGIT_BIT[sol[i]]) !== 0) {
+                poisonedCell = i;
+                break;
+              }
+            }
+            if (poisonedCell >= 0) {
+              scenario = { tier, dk, wrongCell: c, wrongDigit: d, steps: step + 1, poisonedCell, sol };
               break;
             }
-          }
-          if (poisonedCell >= 0) {
-            scenario = { dk, wrongCell: c, wrongDigit: d, steps: step + 1, poisonedCell, sol };
-            break;
           }
         }
       }
     }
+    if (scenario) break;
   }
   assert.ok(scenario !== null, 'Located a deterministic wrong-digit -> poisoned hintEliminatedMask scenario');
 
   // Case A: Reconstruct scenario & manually erase wrong placement(s) via eraseCell()
   const game = createGameState({ storage: createMemoryStorage(), dateKey: scenario.dk });
-  game.openDaily({ mode: 'classic', tier: 'expert' });
+  game.openDaily({ mode: 'classic', tier: scenario.tier });
   const { wrongCell, wrongDigit, steps, poisonedCell, sol } = scenario;
   game.placeDigit(wrongCell, wrongDigit);
   for (let s = 0; s < steps; s++) {
@@ -1127,7 +1142,7 @@ test('W6-S3-02: manual eraseCell() and placeDigit() overwrite undoably clear poi
 
   // Case B: Overwriting a wrong placed digit via placeDigit(cell, newDigit) (prev !== 0 && prev !== digit)
   const gameB = createGameState({ storage: createMemoryStorage(), dateKey: scenario.dk });
-  gameB.openDaily({ mode: 'classic', tier: 'expert' });
+  gameB.openDaily({ mode: 'classic', tier: scenario.tier });
   gameB.placeDigit(wrongCell, wrongDigit);
   for (let s = 0; s < steps; s++) {
     gameB.requestHint();
