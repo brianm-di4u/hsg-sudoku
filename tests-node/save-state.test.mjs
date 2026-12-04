@@ -35,10 +35,14 @@ import {
   SLOT_CLASSIC_DAILY,
   SLOT_FREE_OR_INTRO,
   SLOT_VEIN_DAILY,
+  computeDigitPadState,
+  computeDominoFlowActive,
+  computeVeinProgress,
   createGameState,
+  isHouseVisiblyComplete,
   pickNextClippingId,
 } from '../src/core/state.js';
-import { M_ALPHA_CENTER_CELL, PEERS_CLASSIC } from '../src/core/houses.js';
+import { HOUSES, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC, VEIN_HOUSE_INDEX } from '../src/core/houses.js';
 import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask } from '../src/core/human-solver.js';
 import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
@@ -985,4 +989,205 @@ test('W6-S3-02: dedicated ~250 B lastCleanBoardSnapshot survives >200 undo moves
   // Rewind Clean itself is 1 atomic undo frame!
   reloaded.undo();
   assert.equal(reloaded.getState().grid[cWrong], badDigit, '1 Undo reverses Rewind Clean atomically');
+});
+
+// ============================================================================
+// W6-S5-09: R5b Visible-State Sensory Firewall, 1500ms Cooldown, >9 Badge & Full Conflict
+// ============================================================================
+
+test('W6-S5-09: R5b zero-solution-peek house/Vein sweeps, 9/9 retirement, Vein k/9 & >=1500ms cooldown', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 4, 18, 0, 0);
+  const playerFacingSolReads = [];
+  const game = createGameState({
+    storage,
+    dateKey: '2026-12-04',
+    nowFn: () => now,
+    onSolutionRead: (reason) => {
+      if (reason !== 'internal_clean_snapshot' && reason !== 'test_solve') {
+        playerFacingSolReads.push(reason);
+      }
+    },
+  });
+
+  // Open Thermal Vein Easy so both Classic houses & M_alpha Vein house are active
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'vein');
+
+  // Fill all empty cells in M_alpha EXCEPT the last one
+  const veinEmpties = M_ALPHA_CELLS_SORTED.filter((c) => st0.givens[c] === 0);
+  assert.ok(veinEmpties.length >= 2);
+  for (let i = 0; i < veinEmpties.length - 1; i++) {
+    const c = veinEmpties[i];
+    game.placeDigit(c, sol[c]);
+  }
+  assert.equal(game.getState().veinProgress, 8);
+  assert.equal(game.getState().veinProgressDetail.complete, false);
+
+  // Complete the 9th M_alpha cell -> fires vein_sweep with ZERO player-facing solution[] reads!
+  const lastVeinCell = veinEmpties[veinEmpties.length - 1];
+  const rSweep1 = game.placeDigit(lastVeinCell, sol[lastVeinCell]);
+  assert.equal(rSweep1.events.some((e) => e.type === 'vein_sweep' && e.houseIndex === VEIN_HOUSE_INDEX), true);
+  assert.equal(game.getState().veinProgress, 9);
+  assert.equal(game.getState().veinProgressDetail.complete, true);
+  assert.equal(playerFacingSolReads.length, 0, 'R5b: Vein sweep must never read hidden solution[]');
+
+  // Erase & retype within < 1500 ms (1499 ms) -> per-house sweep cooldown suppresses duplicate sweep!
+  game.eraseCell(lastVeinCell);
+  now += 1499;
+  const rSuppressed = game.placeDigit(lastVeinCell, sol[lastVeinCell]);
+  assert.equal(
+    rSuppressed.events.some((e) => e.type === 'vein_sweep'),
+    false,
+    'W6-S5-09: house/Vein sweep within < 1500 ms must be suppressed by cooldown',
+  );
+
+  // Erase & retype after >= 1500 ms total elapsed since last sweep -> fires cleanly again!
+  game.eraseCell(lastVeinCell);
+  now += 1; // 1500 ms since rSweep1
+  const rSweep2 = game.placeDigit(lastVeinCell, sol[lastVeinCell]);
+  assert.equal(
+    rSweep2.events.some((e) => e.type === 'vein_sweep'),
+    true,
+    'W6-S5-09: house/Vein sweep fires again at >= 1500 ms cooldown',
+  );
+
+  // Prove R5b Zero-Solution-Peek directly on a locally legal WRONG house permutation:
+  // Construct a board where Row 0 holds 1..9 (0 observable conflicts) even though it differs from any hidden solution
+  const legalWrongRow = new Uint8Array(81);
+  for (let c = 0; c < 9; c++) legalWrongRow[c] = c + 1;
+  const zeroConflicts = new Uint8Array(81);
+  assert.equal(isHouseVisiblyComplete(legalWrongRow, 0, zeroConflicts), true, 'R5b judges visible legality only');
+  const conflictMask = new Uint8Array(81);
+  conflictMask[4] = 1;
+  assert.equal(isHouseVisiblyComplete(legalWrongRow, 0, conflictMask), false, 'Visible conflict blocks house sweep');
+
+  // Verify Vein k/9 excludes visibly conflicted Vein cells
+  const vGrid = new Uint8Array(81);
+  vGrid[M_ALPHA_CELLS_SORTED[0]] = 5;
+  vGrid[M_ALPHA_CELLS_SORTED[1]] = 5;
+  const vConf = new Uint8Array(81);
+  vConf[M_ALPHA_CELLS_SORTED[0]] = 1;
+  vConf[M_ALPHA_CELLS_SORTED[1]] = 1;
+  const vProg = computeVeinProgress(vGrid, vConf);
+  assert.equal(vProg.filledCount, 2);
+  assert.equal(vProg.validFilledCount, 0);
+  assert.equal(vProg.pips[0].state, 'conflict');
+  assert.equal(playerFacingSolReads.length, 0);
+});
+
+test('W6-S5-09: >9 digit over-count badge (+N), 9/9 retirement, and Pure Newsprint suppression', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+
+  // Place all remaining instances of digit 1 legally -> 9/9 retirement fires digit_retire!
+  const digit1Cells = [];
+  for (let i = 0; i < 81; i++) if (sol[i] === 1 && st0.givens[i] === 0) digit1Cells.push(i);
+  let sawRetire = false;
+  for (const c of digit1Cells) {
+    const r = game.placeDigit(c, 1);
+    if (r.events.some((e) => e.type === 'digit_retire' && e.digit === 1)) sawRetire = true;
+  }
+  assert.equal(sawRetire, true, 'Standard mode emits digit_retire at 9/9 conflict-free');
+  const padAt9 = game.getState().digitPad[0];
+  assert.equal(padAt9.placedCount, 9);
+  assert.equal(padAt9.retired, true);
+  assert.equal(padAt9.overCountBadge, null);
+
+  // Place a 10th copy of digit 1 in another empty cell -> stays ACTIVE with '+1' over-count badge!
+  const extraCell = st0.givens.findIndex((v, i) => v === 0 && sol[i] !== 1);
+  game.placeDigit(extraCell, 1);
+  const padAt10 = game.getState().digitPad[0];
+  assert.equal(padAt10.placedCount, 10);
+  assert.equal(padAt10.overCount, 1);
+  assert.equal(padAt10.overCountBadge, '+1', 'W6-S5-09: >9 digit must show +N over-count badge');
+  assert.equal(padAt10.retired, false, 'W6-S5-09: >9 digit must stay active, never retired');
+  assert.equal(padAt10.active, true);
+  assert.equal(padAt10.conflictUnderline, true);
+
+  // Pure Newsprint suppresses 9/9 retirement, counts, domino-flow, and (when conflictFirst OFF) house sweeps!
+  const gamePN = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  gamePN.setPrefs({ pureNewsprint: true, conflictFirst: false });
+  gamePN.openDaily({ mode: 'classic', tier: 'easy' });
+  const pn0 = gamePN.getState();
+  const pnSol = solveMvr(pn0.givens, 'classic');
+  // Fill everything except 2 cells (entering <= 18 domino zone, completing multiple houses & 9/9 digits)
+  const pnEmpties = [];
+  for (let i = 0; i < 81; i++) if (pn0.givens[i] === 0) pnEmpties.push(i);
+  for (let i = 0; i < pnEmpties.length - 2; i++) {
+    const c = pnEmpties[i];
+    const r = gamePN.placeDigit(c, pnSol[c]);
+    assert.equal(r.events.some((e) => e.type === 'digit_retire'), false, 'Pure Newsprint suppresses digit_retire');
+    assert.equal(r.events.some((e) => e.type === 'domino_flow_enter'), false, 'Pure Newsprint suppresses domino_flow');
+    assert.equal(r.events.some((e) => e.type === 'house_sweep'), false, 'Pure Newsprint + Conflict-First OFF suppresses sweeps');
+  }
+  assert.equal(gamePN.getState().dominoFlowActive, false);
+  for (const key of gamePN.getState().digitPad) {
+    assert.equal(key.retired, false);
+    assert.equal(key.showCount, false);
+  }
+
+  // Relaxed mode also suppresses domino-flow (CD-WF4-12)
+  assert.equal(computeDominoFlowActive(10, 0, false, false), true);
+  assert.equal(computeDominoFlowActive(10, 0, false, true), false);
+  assert.equal(computeDominoFlowActive(10, 1, false, false), false);
+  assert.equal(computeDigitPadState(new Uint8Array(81).fill(5, 0, 11), new Uint8Array(81).fill(1, 0, 11), false)[4].overCountBadge, '+2');
+});
+
+test('W6-S5-09: calm BOARD_FULL_CONFLICT when emptyCells === 0 and board is conflicted, clears on erase/fix', () => {
+  const storage = createMemoryStorage();
+  const playerFacingSolReads = [];
+  const game = createGameState({
+    storage,
+    dateKey: '2026-12-04',
+    onSolutionRead: (reason) => {
+      if (reason !== 'internal_clean_snapshot' && reason !== 'test_solve') {
+        playerFacingSolReads.push(reason);
+      }
+    },
+  });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+
+  const empties = [];
+  for (let i = 0; i < 81; i++) if (st0.givens[i] === 0) empties.push(i);
+  const lastCell = empties[empties.length - 1];
+
+  // Fill 80/81 cells accurately, then place a CONFLICTING wrong digit into the 81st cell
+  for (let i = 0; i < empties.length - 1; i++) {
+    game.placeDigit(empties[i], sol[empties[i]]);
+  }
+  assert.equal(game.getState().dominoFlowActive, true, 'Standard Timed <=18 empty cells enters domino flow');
+  const wrongLast = (sol[lastCell] % 9) + 1;
+  const fullRes = game.placeDigit(lastCell, wrongLast);
+
+  assert.equal(game.getState().solved, false, 'Conflicted full board must NOT trigger victory');
+  assert.equal(fullRes.consultDock.kind, 'BOARD_FULL_CONFLICT');
+  assert.equal(game.getState().consultDock.kind, 'BOARD_FULL_CONFLICT');
+  assert.ok(fullRes.consultDock.conflictCount >= 1);
+  assert.match(fullRes.consultDock.message, /All 81 squares filled/);
+  assert.deepEqual(fullRes.consultDock.actions, ['jump_to_clash', 'proofread_board']);
+  assert.equal(fullRes.events.some((e) => e.type === 'board_full_conflict'), true);
+  assert.equal(playerFacingSolReads.length, 0, 'BOARD_FULL_CONFLICT relies strictly on visible conflicts, zero solution[] reads');
+
+  // [Jump to Clash] focuses the first colliding cell
+  const jump = game.jumpToFirstClash();
+  assert.equal(jump.ok, true);
+  assert.equal(game.getState().selectedCell, jump.cell);
+  assert.equal(game.getState().conflicts[jump.cell], 1);
+
+  // Erasing the conflicting 81st cell clears BOARD_FULL_CONFLICT cleanly
+  game.eraseCell(lastCell);
+  assert.equal(game.getState().consultDock.kind, 'IDLE');
+
+  // Placing the true 81st digit finishes cleanly with victory!
+  const winRes = game.placeDigit(lastCell, sol[lastCell]);
+  assert.equal(game.getState().solved, true);
+  assert.ok(winRes.completion !== null);
+  assert.equal(winRes.events.some((e) => e.type === 'victory'), true);
 });

@@ -139,11 +139,11 @@ function countSlotProgress(slot, givens) {
   return { placedCount, filledCount, notesCount };
 }
 
-function computeConflictsRaw(grid, mode) {
-  const hCount = isVeinMode(mode) ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+function computeVisibleConflicts(grid, mode) {
+  const vein = isVeinMode(mode);
+  const hCount = vein ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
   const cells = new Uint8Array(CELL_COUNT);
-  const pairs = [];
-  const pairSet = new Set();
+  const pairMap = new Map();
   for (let h = 0; h < hCount; h++) {
     const hCells = HOUSES[h].cells;
     for (let i = 0; i < 9; i++) {
@@ -158,14 +158,101 @@ function computeConflictsRaw(grid, mode) {
         const lo = a < b ? a : b;
         const hi = a < b ? b : a;
         const pk = `${lo}:${hi}`;
-        if (!pairSet.has(pk)) {
-          pairSet.add(pk);
-          pairs.push({ a: lo, b: hi, digit: va, house: h });
+        let entry = pairMap.get(pk);
+        if (!entry) {
+          entry = { a: lo, b: hi, digit: va, houses: [h], isVeinNonCollinear: false };
+          pairMap.set(pk, entry);
+        } else {
+          entry.houses.push(h);
         }
       }
     }
   }
+  const pairs = [];
+  for (const entry of pairMap.values()) {
+    entry.isVeinNonCollinear = vein && entry.houses.length === 1 && entry.houses[0] === VEIN_HOUSE_INDEX;
+    pairs.push(entry);
+  }
   return { cells, pairs, count: pairs.length };
+}
+
+// R5b Visible-State Sensory Firewall helpers (CD-WF6-03): strictly inspect ONLY visible grid & visible conflicts.
+export function isHouseVisiblyComplete(grid, houseIdx, conflictCells) {
+  const hCells = HOUSES[houseIdx].cells;
+  let mask = 0;
+  for (let i = 0; i < 9; i++) {
+    const c = hCells[i];
+    const v = grid[c] | 0;
+    if (v < 1 || v > 9) return false;
+    if (conflictCells[c] !== 0) return false;
+    mask |= DIGIT_BIT[v];
+  }
+  return mask === ALL_DIGITS_MASK;
+}
+
+export function computeDigitPadState(grid, conflictCells, pureNewsprint = false) {
+  const counts = new Uint8Array(10);
+  const conflicted = new Uint8Array(10);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const v = grid[i] | 0;
+    if (v >= 1 && v <= 9) {
+      counts[v] += 1;
+      if (conflictCells[i] !== 0) conflicted[v] = 1;
+    }
+  }
+  const out = new Array(9);
+  for (let d = 1; d <= 9; d++) {
+    const placedCount = counts[d];
+    const remaining = Math.max(0, 9 - placedCount);
+    const overCount = Math.max(0, placedCount - 9);
+    const hasConflict = conflicted[d] === 1;
+    const retired = !pureNewsprint && placedCount === 9 && !hasConflict;
+    out[d - 1] = {
+      digit: d,
+      placedCount,
+      remaining,
+      overCount,
+      overCountBadge: overCount > 0 ? `+${overCount}` : null,
+      hasConflict,
+      conflictUnderline: overCount > 0 || hasConflict,
+      retired,
+      active: !retired,
+      showCount: !pureNewsprint,
+    };
+  }
+  return out;
+}
+
+export function computeVeinProgress(grid, conflictCells) {
+  let filledCount = 0;
+  let validFilledCount = 0;
+  let validMask = 0;
+  const pips = new Array(9);
+  for (let i = 0; i < 9; i++) {
+    const cell = M_ALPHA_CELLS_SORTED[i];
+    const digit = grid[cell] | 0;
+    if (digit === 0) {
+      pips[i] = { cell, digit: 0, state: 'empty' };
+    } else {
+      filledCount++;
+      const hasClash = conflictCells[cell] !== 0;
+      if (!hasClash) {
+        validFilledCount++;
+        validMask |= DIGIT_BIT[digit];
+      }
+      pips[i] = { cell, digit, state: hasClash ? 'conflict' : 'filled' };
+    }
+  }
+  return {
+    filledCount,
+    validFilledCount,
+    complete: validFilledCount === 9 && validMask === ALL_DIGITS_MASK,
+    pips,
+  };
+}
+
+export function computeDominoFlowActive(emptyCells, visibleConflictCount, pureNewsprint, relaxedTouched) {
+  return Boolean(!pureNewsprint && !relaxedTouched && visibleConflictCount === 0 && emptyCells > 0 && emptyCells <= 18);
 }
 
 export function createGameState(options = {}) {
@@ -188,6 +275,8 @@ export function createGameState(options = {}) {
   // Ephemeral runtime puzzle cache per slot (0..2): { puzzleInstanceId, givens, solution }
   // Hidden solution[] is strictly private here and never persisted to save:v1.
   const runtimePuzzles = [null, null, null];
+  // Per-house >= 1500 ms sweep debounce cooldown tracker (CD-WF6-03 / W6-S5-09)
+  const houseSweepLastMs = new Float64Array(TOTAL_HOUSE_COUNT).fill(-Infinity);
 
   const ui = {
     screen: 'cover',
@@ -278,6 +367,128 @@ export function createGameState(options = {}) {
     const flag = getOrCreateAttemptFlag(slot.puzzleInstanceId);
     flag.everAssisted = true;
     flag.updatedAt = nowFn();
+  }
+
+  // Capture pre-mutation visible sensory snapshot strictly WITHOUT touching hidden solution[] (R5b).
+  function captureSensoryPre(slot) {
+    const preConflicts = computeVisibleConflicts(slot.grid, slot.mode);
+    const hCount = isVeinMode(slot.mode) ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+    const preComplete = new Uint8Array(TOTAL_HOUSE_COUNT);
+    for (let h = 0; h < hCount; h++) {
+      if (isHouseVisiblyComplete(slot.grid, h, preConflicts.cells)) preComplete[h] = 1;
+    }
+    const prePad = computeDigitPadState(slot.grid, preConflicts.cells, save.prefs.pureNewsprint);
+    const preRetired = new Uint8Array(10);
+    for (let d = 1; d <= 9; d++) preRetired[d] = prePad[d - 1].retired ? 1 : 0;
+    let preEmpty = 0;
+    for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) preEmpty++;
+    const preDomino = computeDominoFlowActive(
+      preEmpty,
+      preConflicts.count,
+      save.prefs.pureNewsprint,
+      slot.relaxedTouched,
+    );
+    return { preComplete, preRetired, preDomino };
+  }
+
+  // Evaluate R5b visible-state sensory transitions, >= 1500 ms sweep cooldown, and BOARD_FULL_CONFLICT.
+  // Strictly NEVER reads hidden solution[] (CD-WF6-03).
+  function evaluateSensoryPost(slot, pre, allowSweepsAndRetire = true) {
+    const now = nowFn();
+    const events = [];
+    const postConflicts = computeVisibleConflicts(slot.grid, slot.mode);
+    const hCount = isVeinMode(slot.mode) ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+    let emptyCells = 0;
+    for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) emptyCells++;
+
+    const sweepsSuppressed = save.prefs.pureNewsprint && !save.prefs.conflictFirst;
+    if (allowSweepsAndRetire && !sweepsSuppressed) {
+      for (let h = 0; h < hCount; h++) {
+        if (pre.preComplete[h] === 0 && isHouseVisiblyComplete(slot.grid, h, postConflicts.cells)) {
+          if (now - houseSweepLastMs[h] >= BUDGETS.houseSweepCooldownMs) {
+            houseSweepLastMs[h] = now;
+            events.push({
+              type: h === VEIN_HOUSE_INDEX ? 'vein_sweep' : 'house_sweep',
+              houseIndex: h,
+              houseId: HOUSES[h].id,
+              label: HOUSES[h].label,
+              timestampMs: now,
+            });
+          }
+        }
+      }
+    }
+
+    const postPad = computeDigitPadState(slot.grid, postConflicts.cells, save.prefs.pureNewsprint);
+    if (allowSweepsAndRetire && !save.prefs.pureNewsprint) {
+      for (let d = 1; d <= 9; d++) {
+        if (pre.preRetired[d] === 0 && postPad[d - 1].retired) {
+          events.push({ type: 'digit_retire', digit: d, timestampMs: now });
+        }
+      }
+    }
+
+    const postDomino = computeDominoFlowActive(
+      emptyCells,
+      postConflicts.count,
+      save.prefs.pureNewsprint,
+      slot.relaxedTouched,
+    );
+    if (!save.prefs.pureNewsprint && !slot.relaxedTouched) {
+      if (!pre.preDomino && postDomino) {
+        events.push({ type: 'domino_flow_enter', emptyCells, timestampMs: now });
+      } else if (pre.preDomino && !postDomino) {
+        events.push({ type: 'domino_flow_exit', emptyCells, timestampMs: now });
+      }
+    }
+
+    let completion = null;
+    if (emptyCells === 0) {
+      if (postConflicts.count === 0) {
+        completion = finalizeCompletion(slot);
+        events.push({ type: 'victory', timestampMs: now });
+      } else {
+        const conflictCellIds = [];
+        for (let i = 0; i < CELL_COUNT; i++) if (postConflicts.cells[i] !== 0) conflictCellIds.push(i);
+        const n = postConflicts.count;
+        const msg = `All 81 squares filled — ${n} visible ${n === 1 ? 'clash remains' : 'clashes remain'}.`;
+        ui.activeHint = null;
+        ui.consultDock = {
+          kind: 'BOARD_FULL_CONFLICT',
+          conflictCount: n,
+          conflictCells: conflictCellIds,
+          firstClashCell: conflictCellIds[0],
+          message: msg,
+          actions: ['jump_to_clash', 'proofread_board'],
+          srPolite: `All 81 squares filled. ${n} visible ${n === 1 ? 'clash remains' : 'clashes remain'}.`,
+        };
+        events.push({
+          type: 'board_full_conflict',
+          conflictCount: n,
+          firstClashCell: conflictCellIds[0],
+          timestampMs: now,
+        });
+      }
+    } else if (ui.consultDock && ui.consultDock.kind === 'BOARD_FULL_CONFLICT') {
+      ui.consultDock = { kind: 'IDLE' };
+    }
+
+    ui.lastEvents = events;
+    return { events, completion, conflicts: postConflicts, emptyCells, digitPad: postPad };
+  }
+
+  function jumpToFirstClash() {
+    const slot = getActiveSlot();
+    if (!slot) return { ok: false, reason: 'inactive' };
+    const conflicts = computeVisibleConflicts(slot.grid, slot.mode);
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (conflicts.cells[i] !== 0) {
+        ui.selectedCell = i;
+        ui.selectionSource = 'user';
+        return { ok: true, cell: i };
+      }
+    }
+    return { ok: false, reason: 'no_clashes' };
   }
 
   function getOrCreateAttemptFlag(puzzleInstanceId) {
@@ -490,6 +701,8 @@ export function createGameState(options = {}) {
     ui.activeHint = null;
     ui.proofreadErrors.fill(0);
     ui.lastCompletion = null;
+    ui.lastEvents = [];
+    houseSweepLastMs.fill(-Infinity);
     ui.paused = false;
     ui.drawerAutoPaused = false;
     if (freshPair.slot.isIntroSeed) {
@@ -623,6 +836,8 @@ export function createGameState(options = {}) {
     ui.consultDock = { kind: 'IDLE' };
     ui.activeHint = null;
     ui.proofreadErrors.fill(0);
+    ui.lastEvents = [];
+    houseSweepLastMs.fill(-Infinity);
     startTimerIfEligible();
     persistNow();
     return { ok: true, slotIndex, slot: save.slots[slotIndex] };
@@ -684,6 +899,8 @@ export function createGameState(options = {}) {
     ui.activeHint = null;
     ui.proofreadErrors.fill(0);
     ui.lastCompletion = null;
+    ui.lastEvents = [];
+    houseSweepLastMs.fill(-Infinity);
     persistNow();
     return { ok: true, slot, attemptFlag: { ...flag } };
   }
@@ -839,6 +1056,7 @@ export function createGameState(options = {}) {
       flushWallClockTimer();
     }
 
+    const pre = captureSensoryPre(slot);
     slot.grid[cell] = digit;
     slot.moveCount += 1;
     slot.updatedAt = nowFn();
@@ -856,16 +1074,18 @@ export function createGameState(options = {}) {
     }
 
     refreshCleanSnapshotIfClean(slot);
-
-    let emptyCells = 0;
-    for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) emptyCells++;
-    const conflicts = computeConflictsRaw(slot.grid, slot.mode);
-    let completion = null;
-    if (emptyCells === 0 && conflicts.count === 0) {
-      completion = finalizeCompletion(slot);
-    }
+    const post = evaluateSensoryPost(slot, pre, true);
     persistNow();
-    return { ok: true, cell, prev, next: digit, completion, conflicts: conflicts.count };
+    return {
+      ok: true,
+      cell,
+      prev,
+      next: digit,
+      completion: post.completion,
+      conflicts: post.conflicts.count,
+      events: post.events,
+      consultDock: ui.consultDock,
+    };
   }
 
   function toggleNote(cell, digit) {
@@ -940,6 +1160,7 @@ export function createGameState(options = {}) {
     const prevVal = slot.grid[cell] | 0;
     if (prevVal !== 0) {
       // R7: clearing grid[cell] preserves hidden own-cell manualNotes[cell] underneath so they resurface cleanly!
+      const pre = captureSensoryPre(slot);
       const prevSmudge = slot.smudges[cell] | 0;
       slot.grid[cell] = 0;
       slot.smudges[cell] = 1;
@@ -949,6 +1170,7 @@ export function createGameState(options = {}) {
       slot.updatedAt = nowFn();
       pushUndo(slot, { k: 'e', c: cell, p: prevVal, ps: prevSmudge });
       refreshCleanSnapshotIfClean(slot);
+      const post = evaluateSensoryPost(slot, pre, false);
       persistNow();
       return {
         ok: true,
@@ -956,6 +1178,7 @@ export function createGameState(options = {}) {
         cell,
         prev: prevVal,
         resurfacedNotes: getVisibleNotes(cell),
+        events: post.events,
       };
     }
     const prevNote = slot.manualNotes[cell] & ALL_DIGITS_MASK;
@@ -1034,6 +1257,7 @@ export function createGameState(options = {}) {
     }
     flushWallClockTimer();
 
+    const pre = captureSensoryPre(slot);
     const prevBoxEvents = slot.boxEvents.slice();
     const delta = applyHintStep({
       grid: slot.grid,
@@ -1075,15 +1299,9 @@ export function createGameState(options = {}) {
     ui.consultDock = { kind: 'IDLE' };
     refreshCleanSnapshotIfClean(slot);
 
-    let emptyCells = 0;
-    for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) emptyCells++;
-    const conflicts = computeConflictsRaw(slot.grid, slot.mode);
-    let completion = null;
-    if (emptyCells === 0 && conflicts.count === 0) {
-      completion = finalizeCompletion(slot);
-    }
+    const post = evaluateSensoryPost(slot, pre, delta.gridChanges.length > 0);
     persistNow();
-    return { ok: true, delta, completion };
+    return { ok: true, delta, completion: post.completion, events: post.events };
   }
 
   function dismissConsultDock() {
@@ -1296,26 +1514,30 @@ export function createGameState(options = {}) {
     const slot = getActiveSlot();
     if (!slot || slot.solved || slot.undoStack.length === 0) return { ok: false, reason: 'empty_undo' };
     flushWallClockTimer();
+    const pre = captureSensoryPre(slot);
     const frame = slot.undoStack.pop();
     applyUndoFrame(slot, frame, false);
     slot.redoStack.push(frame);
     slot.updatedAt = nowFn();
     refreshCleanSnapshotIfClean(slot);
+    const post = evaluateSensoryPost(slot, pre, false);
     persistNow();
-    return { ok: true, frame };
+    return { ok: true, frame, events: post.events };
   }
 
   function redo() {
     const slot = getActiveSlot();
     if (!slot || slot.solved || slot.redoStack.length === 0) return { ok: false, reason: 'empty_redo' };
     flushWallClockTimer();
+    const pre = captureSensoryPre(slot);
     const frame = slot.redoStack.pop();
     applyUndoFrame(slot, frame, true);
     slot.undoStack.push(frame);
     slot.updatedAt = nowFn();
     refreshCleanSnapshotIfClean(slot);
+    const post = evaluateSensoryPost(slot, pre, false);
     persistNow();
-    return { ok: true, frame };
+    return { ok: true, frame, events: post.events };
   }
 
   function setPrefs(patch) {
@@ -1476,11 +1698,20 @@ export function createGameState(options = {}) {
     const slot = getActiveSlot();
     const rt = slot ? ensureRuntimePuzzle(save.activeSlotIndex) : null;
     const saveStatus = saveManager.getStatus();
-    const conflicts = slot ? computeConflictsRaw(slot.grid, slot.mode) : { cells: new Uint8Array(81), pairs: [], count: 0 };
-    let veinFilled = 0;
-    if (slot) {
-      for (const idx of M_ALPHA_CELLS_SORTED) if (slot.grid[idx] !== 0) veinFilled++;
-    }
+    const conflicts = slot
+      ? computeVisibleConflicts(slot.grid, slot.mode)
+      : { cells: new Uint8Array(81), pairs: [], count: 0 };
+    const digitPad = slot
+      ? computeDigitPadState(slot.grid, conflicts.cells, save.prefs.pureNewsprint)
+      : computeDigitPadState(new Uint8Array(81), new Uint8Array(81), save.prefs.pureNewsprint);
+    const veinProgressDetail = slot
+      ? computeVeinProgress(slot.grid, conflicts.cells)
+      : computeVeinProgress(new Uint8Array(81), new Uint8Array(81));
+    let emptyCells = 0;
+    if (slot) for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) emptyCells++;
+    const dominoFlowActive = slot
+      ? computeDominoFlowActive(emptyCells, conflicts.count, save.prefs.pureNewsprint, slot.relaxedTouched)
+      : false;
     return {
       screen: ui.screen,
       activeSlotIndex: save.activeSlotIndex,
@@ -1498,6 +1729,9 @@ export function createGameState(options = {}) {
       smudges: slot ? slot.smudges.slice() : new Array(81).fill(0),
       conflicts: Array.from(conflicts.cells),
       conflictPairs: conflicts.pairs,
+      digitPad,
+      dominoFlowActive,
+      lastEvents: ui.lastEvents.slice(),
       proofreadErrors: Array.from(ui.proofreadErrors),
       undoDepth: slot ? slot.undoStack.length : 0,
       redoDepth: slot ? slot.redoStack.length : 0,
@@ -1540,7 +1774,8 @@ export function createGameState(options = {}) {
       saveStatus,
       activeClipCount: save.clippings.unlocked.length,
       unlockedClippings: save.clippings.unlocked.slice(),
-      veinProgress: veinFilled,
+      veinProgress: veinProgressDetail.validFilledCount,
+      veinProgressDetail,
     };
   }
 
@@ -1567,6 +1802,7 @@ export function createGameState(options = {}) {
     proofreadBoard,
     clearMarkedErrors,
     rewindToLastClean,
+    jumpToFirstClash,
     undo,
     redo,
     setPrefs,
