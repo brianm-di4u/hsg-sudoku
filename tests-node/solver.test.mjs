@@ -1,10 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
 
 import {
   CELL_COUNT,
+  IS_VEIN_CELL,
   M_ALPHA_BRIDGES,
   M_ALPHA_CELLS_SORTED,
+  M_ALPHA_CENTER_CELL,
   VEIN_HOUSE_INDEX,
   cellIndex,
   rotate180,
@@ -13,6 +19,7 @@ import { createRng } from '../src/core/prng.js';
 import {
   ALL_DIGITS_MASK,
   DIGIT_BIT,
+  POPCOUNT,
   TECHNIQUE_IDS,
   TECHNIQUE_META,
   applyHintStep,
@@ -23,6 +30,34 @@ import {
   getSmartHint,
   solveHuman,
 } from '../src/core/human-solver.js';
+import {
+  countSolutionsMvr,
+  solveMvr,
+  transformAlphaVein,
+  transformAlphaVeinDetailed,
+  transformClassic,
+  transformClassicDetailed,
+  transformSeed,
+} from '../src/core/transforms.js';
+import {
+  PACKED_BANKS,
+  PACKED_INTRO_ALPHA,
+  SEED_BANK_META,
+  SEED_MODES,
+  SEED_TIERS,
+  decodeBankSeed,
+  decodeIntroAlphaSeed,
+  decodeSeed,
+  encodeSeed,
+  getSeedCount,
+} from '../src/data/seeds-packed.js';
+import {
+  canonicalMinlex,
+  countSolutionsDlx,
+  verifyZeroNoteHintConvergence,
+} from '../tools/verify-puzzles.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function maskOf(...digits) {
   let m = 0;
@@ -744,4 +779,124 @@ test('W6-S3-01: hintEliminatedMask[81] advances zero-note chains with targeted 2
   const hp2 = getSmartHint({ grid: gPN, manualNotes: notesPN, hintEliminatedMask: elimPN, mode: 'classic', pureNewsprint: true });
   assert.equal(hp2.technique, 'naked_single');
   assert.deepEqual(hp2.placements, [{ cell: 2, digit: 3 }]);
+});
+
+// ============================================================================
+// W6-S6-08: Isolated Transforms, Base-1000 513-Seed Bank, DLX & Minlex
+// ============================================================================
+
+test('W6-S6-08: isolated transformClassic vs. 2-automorphism transformAlphaVein (CD-WF3-09)', () => {
+  const introGrid = decodeIntroAlphaSeed();
+  const rng = createRng('w6-s6-08-transforms');
+
+  // Verify transformAlphaVein strictly uses {id, rot180} x 9! and preserves exact M_alpha topology
+  let sawIdentity = false;
+  let sawRotated = false;
+  for (let i = 0; i < 24; i++) {
+    const det = transformAlphaVeinDetailed(introGrid, rng);
+    if (det.rotated180) sawRotated = true;
+    else sawIdentity = true;
+    assert.equal(det.transposed, false, 'transformAlphaVein must NEVER transpose');
+
+    // Center hub (4,4) must stay empty; all other 8 M_alpha cells must stay filled & mapped by digitMap
+    assert.equal(det.grid[M_ALPHA_CENTER_CELL], 0);
+    for (const vc of M_ALPHA_CELLS_SORTED) {
+      const src = det.rotated180 ? rotate180(vc) : vc;
+      const expected = introGrid[src] === 0 ? 0 : det.digitMap[introGrid[src]];
+      assert.equal(det.grid[vc], expected, `M_alpha cell ${vc} violated under transformAlphaVein`);
+    }
+    // Preserve True Vein Necessity across every transform!
+    assert.equal(countSolutionsMvr(det.grid, 'vein', 2), 1);
+    assert.equal(countSolutionsMvr(det.grid, 'classic', 2), 2);
+  }
+  assert.equal(sawIdentity && sawRotated, true, 'Both identity and 180-deg automorphisms must occur');
+
+  // Verify transformClassic exercises full symmetry (including transpose & band/stack shuffles)
+  const classicHard = decodeBankSeed('classic', 'hard', 0);
+  let sawTransposed = false;
+  let movedMAlphaMask = false;
+  for (let i = 0; i < 24; i++) {
+    const det = transformClassicDetailed(classicHard, rng);
+    if (det.transposed) sawTransposed = true;
+    let origVeinClues = 0;
+    let newVeinClues = 0;
+    for (const vc of M_ALPHA_CELLS_SORTED) {
+      if (classicHard[vc] !== 0) origVeinClues++;
+      if (det.grid[vc] !== 0) newVeinClues++;
+    }
+    if (origVeinClues !== newVeinClues) movedMAlphaMask = true;
+    assert.equal(countSolutionsMvr(det.grid, 'classic', 2), 1);
+  }
+  assert.equal(sawTransposed, true, 'transformClassic must exercise transposition');
+  assert.equal(movedMAlphaMask, true, 'transformClassic must exercise band/stack/row/col shuffles');
+
+  // Verify transformSeed routes strictly by mode (never applies Classic shuffles to Vein)
+  const veinSeed = decodeBankSeed('vein', 'expert', 0);
+  for (let i = 0; i < 10; i++) {
+    const tr = transformSeed(veinSeed, 'vein', createRng(`vein-route-${i}`));
+    assert.equal(countSolutionsDlx(tr, 'vein', 2).count, 1);
+    assert.ok(countSolutionsDlx(tr, 'classic', 2).count >= 2);
+  }
+});
+
+test('W6-S6-08: 270-bit Base-1000 packed 513-seed bank size, roundtrip, #513 Primer & <2ms MRV latency', () => {
+  const packedFile = path.join(ROOT, 'src', 'data', 'seeds-packed.js');
+  const fileBytes = fs.statSync(packedFile).size;
+  assert.ok(fileBytes <= 27 * 1024, `seeds-packed.js is ${fileBytes} B > 27 KB ceiling`);
+
+  // Exact 513 seeds (64 x 4 x 2 + #513) with ladderStep === 0
+  assert.equal(SEED_BANK_META.totalSeeds, 513);
+  assert.equal(SEED_BANK_META.relaxationLadderStep, 0);
+  for (const mode of SEED_MODES) {
+    for (const tier of SEED_TIERS) {
+      assert.equal(getSeedCount(mode, tier), 64, `${mode}/${tier} must have 64 seeds`);
+      assert.equal(PACKED_BANKS[mode][tier].length, 64 * 45);
+    }
+  }
+  assert.equal(PACKED_INTRO_ALPHA.length, 45);
+
+  // Edge roundtrip tests: all 0s, all 9s, cycling 0..9
+  for (const fillFn of [() => 0, () => 9, (i) => i % 10]) {
+    const g = new Uint8Array(81);
+    for (let i = 0; i < 81; i++) g[i] = fillFn(i);
+    const enc = encodeSeed(g);
+    assert.equal(enc.length, 45);
+    assert.deepEqual(decodeSeed(enc), g);
+  }
+
+  // Seed #513 ("Alpha Fault Primer") curated contract
+  const intro = decodeIntroAlphaSeed();
+  assert.equal(intro[M_ALPHA_CENTER_CELL], 0, 'Seed #513 must leave center hub (4,4) empty');
+  assert.ok(POPCOUNT[derivedValidMask(intro, M_ALPHA_CENTER_CELL, 'classic')] >= 2, '(4,4) must not be a Classic single');
+  assert.equal(POPCOUNT[derivedValidMask(intro, M_ALPHA_CENTER_CELL, 'vein')], 1, '(4,4) must be an immediate Vein single');
+  const dlxIntroV = countSolutionsDlx(intro, 'vein', 2);
+  const dlxIntroC = countSolutionsDlx(intro, 'classic', 2);
+  assert.equal(dlxIntroV.count, 1);
+  assert.ok(dlxIntroC.count >= 2);
+  assert.equal(verifyZeroNoteHintConvergence(intro, 'vein', 1, dlxIntroV.solution).ok, true);
+
+  // Sample decode + transform + MRV solve across every bucket & verify DLX parity + < 2.0 ms latency
+  const rng = createRng('w6-s6-08-latency');
+  for (let w = 0; w < 6; w++) solveMvr(transformSeed(intro, 'vein', rng), 'vein');
+  const times = [];
+  for (const mode of SEED_MODES) {
+    for (const tier of SEED_TIERS) {
+      for (let idx = 0; idx < 4; idx++) {
+        const t0 = performance.now();
+        const g = decodeBankSeed(mode, tier, idx);
+        const tr = transformSeed(g, mode, rng);
+        const sol = solveMvr(tr, mode);
+        times.push(performance.now() - t0);
+        assert.ok(sol !== null);
+        const dlx = countSolutionsDlx(tr, mode, 2);
+        assert.equal(dlx.count, 1);
+        assert.deepEqual(sol, dlx.solution);
+        // Verify canonicalMinlex invariance under valid transform
+        assert.equal(canonicalMinlex(tr, mode), canonicalMinlex(g, mode));
+      }
+    }
+  }
+  times.sort((a, b) => a - b);
+  const p95 = times[(times.length * 0.95) | 0];
+  assert.ok(p95 < 2.0, `decode+transform+MRV p95 ${p95.toFixed(3)} ms exceeded 2.0 ms budget`);
 });
