@@ -1011,6 +1011,208 @@ test('W6-S3-02: dedicated ~250 B lastCleanBoardSnapshot survives >200 undo moves
   assert.equal(reloaded.getState().grid[cWrong], badDigit, '1 Undo reverses Rewind Clean atomically');
 });
 
+test('W6-S3-02: manual eraseCell() and placeDigit() overwrite undoably clear poisoned hintEliminatedMask', () => {
+  // Dynamically locate a (dateKey, cell, wrongDigit) pair where stepping Stage-3 Hints after a wrong digit
+  // populates hintEliminatedMask eliminating a true solution digit on an empty cell (independent of seed bank).
+  let scenario = null;
+  for (let dayOffset = 0; dayOffset < 8 && !scenario; dayOffset++) {
+    const dk = addDaysToDateKey('2026-12-04', dayOffset);
+    const probe = createGameState({ storage: createMemoryStorage(), dateKey: dk });
+    probe.openDaily({ mode: 'classic', tier: 'expert' });
+    const st0 = probe.getState();
+    const sol = solveMvr(st0.givens, 'classic');
+
+    for (let c = 0; c < 81 && !scenario; c++) {
+      if (st0.givens[c] !== 0) continue;
+      const vm = derivedValidMask(st0.grid, c, 'classic');
+      for (let d = 1; d <= 9 && !scenario; d++) {
+        if (d === sol[c] || !(vm & DIGIT_BIT[d])) continue;
+        const g = createGameState({ storage: createMemoryStorage(), dateKey: dk });
+        g.openDaily({ mode: 'classic', tier: 'expert' });
+        g.placeDigit(c, d);
+        for (let step = 0; step < 30; step++) {
+          const h = g.requestHint();
+          if (!h.ok || h.stage !== 1) break;
+          g.advanceHintToExplain();
+          const ap = g.applyActiveHint();
+          if (!ap.ok) break;
+          const cur = g.getState();
+          let poisonedCell = -1;
+          for (let i = 0; i < 81; i++) {
+            if (cur.grid[i] === 0 && (cur.hintEliminatedMask[i] & DIGIT_BIT[sol[i]]) !== 0) {
+              poisonedCell = i;
+              break;
+            }
+          }
+          if (poisonedCell >= 0) {
+            scenario = { dk, wrongCell: c, wrongDigit: d, steps: step + 1, poisonedCell, sol };
+            break;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(scenario !== null, 'Located a deterministic wrong-digit -> poisoned hintEliminatedMask scenario');
+
+  // Case A: Reconstruct scenario & manually erase wrong placement(s) via eraseCell()
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: scenario.dk });
+  game.openDaily({ mode: 'classic', tier: 'expert' });
+  const { wrongCell, wrongDigit, steps, poisonedCell, sol } = scenario;
+  game.placeDigit(wrongCell, wrongDigit);
+  for (let s = 0; s < steps; s++) {
+    const h = game.requestHint();
+    assert.equal(h.stage, 1);
+    game.advanceHintToExplain();
+    assert.equal(game.applyActiveHint().ok, true);
+  }
+
+  const poisonedBefore = game.getState();
+  assert.notEqual(
+    poisonedBefore.hintEliminatedMask[poisonedCell] & DIGIT_BIT[sol[poisonedCell]],
+    0,
+    'Precondition: hintEliminatedMask[poisonedCell] eliminates true solution digit',
+  );
+
+  // Placing into an EMPTY cell (prev === 0) must NOT wipe active hintEliminatedMask
+  const otherEmpty = poisonedBefore.grid.findIndex((v, i) => v === 0 && i !== poisonedCell);
+  assert.ok(otherEmpty >= 0);
+  game.placeDigit(otherEmpty, sol[otherEmpty]);
+  assert.deepEqual(
+    game.getState().hintEliminatedMask,
+    poisonedBefore.hintEliminatedMask,
+    'Placing into an empty cell (prev === 0) must preserve active hintEliminatedMask',
+  );
+  game.undo();
+
+  const wrongCells = [];
+  for (let i = 0; i < 81; i++) {
+    if (poisonedBefore.givens[i] === 0 && poisonedBefore.grid[i] !== 0 && poisonedBefore.grid[i] !== sol[i]) {
+      wrongCells.push(i);
+    }
+  }
+  assert.ok(wrongCells.includes(wrongCell));
+  const maskBeforeErase = game.getState().hintEliminatedMask.slice();
+
+  const erFirst = game.eraseCell(wrongCells[0]);
+  assert.equal(erFirst.ok, true);
+  assert.equal(erFirst.cleared, 'digit');
+  assert.ok(
+    game.getState().hintEliminatedMask.every((m) => m === 0),
+    'W6-S3-02: eraseCell() clearing a placed digit must clear hintEliminatedMask',
+  );
+
+  // Undo restores cleared hintEliminatedMask; Redo clears it again
+  assert.equal(game.undo().ok, true);
+  assert.deepEqual(
+    game.getState().hintEliminatedMask,
+    maskBeforeErase,
+    'Undo after eraseCell() must restore cleared hintEliminatedMask entries',
+  );
+  assert.equal(game.redo().ok, true);
+  assert.ok(game.getState().hintEliminatedMask.every((m) => m === 0), 'Redo re-clears hintEliminatedMask');
+
+  // Erase any remaining wrong placements so the entire grid is 100% clean
+  for (let k = 1; k < wrongCells.length; k++) {
+    game.eraseCell(wrongCells[k]);
+  }
+  const cleanAfterErase = game.getState();
+  assert.equal(game.proofreadBoard({ confirmed: true }).clean, true, 'Board is 100% error-free after manual erase');
+  assert.equal(game.clearMarkedErrors().reason, 'no_marked_errors');
+  const snapAfterErase = decodeCleanSnapshot(cleanAfterErase.lastCleanBoardSnapshot);
+  assert.ok(snapAfterErase !== null && snapAfterErase.moveCount > 0, 'lastCleanBoardSnapshot must refresh once board & mask are clean');
+  assert.ok(snapAfterErase.hintEliminatedMask.every((m) => m === 0));
+  const healthyHint = game.requestHint();
+  assert.equal(healthyHint.ok, true);
+  assert.equal(healthyHint.stage, 1, 'Clean board after manual erase must yield healthy Stage-1 Hint');
+
+  // Case B: Overwriting a wrong placed digit via placeDigit(cell, newDigit) (prev !== 0 && prev !== digit)
+  const gameB = createGameState({ storage: createMemoryStorage(), dateKey: scenario.dk });
+  gameB.openDaily({ mode: 'classic', tier: 'expert' });
+  gameB.placeDigit(wrongCell, wrongDigit);
+  for (let s = 0; s < steps; s++) {
+    gameB.requestHint();
+    gameB.advanceHintToExplain();
+    gameB.applyActiveHint();
+  }
+  const maskBeforeOverwrite = gameB.getState().hintEliminatedMask.slice();
+  assert.ok(maskBeforeOverwrite.some((m) => m !== 0));
+
+  const ovRes = gameB.placeDigit(wrongCell, sol[wrongCell]);
+  assert.equal(ovRes.ok, true);
+  assert.equal(ovRes.prev, wrongDigit);
+  assert.equal(ovRes.next, sol[wrongCell]);
+  assert.ok(
+    gameB.getState().hintEliminatedMask.every((m) => m === 0),
+    'W6-S3-02: placeDigit() overwriting a different digit must clear hintEliminatedMask',
+  );
+
+  // Undo restores BOTH overwritten digit AND cleared hintEliminatedMask
+  assert.equal(gameB.undo().ok, true);
+  assert.equal(gameB.getState().grid[wrongCell], wrongDigit);
+  assert.deepEqual(
+    gameB.getState().hintEliminatedMask,
+    maskBeforeOverwrite,
+    'Undo after digit overwrite must restore cleared hintEliminatedMask entries',
+  );
+  assert.equal(gameB.redo().ok, true);
+  assert.equal(gameB.getState().grid[wrongCell], sol[wrongCell]);
+  assert.ok(gameB.getState().hintEliminatedMask.every((m) => m === 0));
+});
+
+test('W6-S3-02: Move-0 Stage-1 Hint and confirmed Proofread arm firstMoveArmed and advance elapsedMs', () => {
+  // Case A: Move-0 Stage-1 Hint arms clock per wf-2/CONTRACT.md:153
+  let nowA = Date.UTC(2026, 11, 4, 17, 0, 0);
+  const gameA = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => nowA });
+  gameA.openDaily({ mode: 'classic', tier: 'easy' });
+  nowA += 4000;
+  assert.equal(gameA.getState().firstMoveArmed, false);
+  assert.equal(gameA.getState().elapsedMs, 0, 'Clock rests at 0:00 before firstMoveArm');
+
+  const h1 = gameA.requestHint();
+  assert.equal(h1.ok, true);
+  assert.equal(h1.stage, 1);
+  assert.equal(gameA.getState().firstMoveArmed, true, 'Move-0 Stage-1 Hint must arm firstMoveArmed');
+  nowA += 3500;
+  assert.equal(gameA.getState().elapsedMs, 3500, 'Move-0 Stage-1 Hint must start wall-clock elapsedMs');
+
+  // Case B: Pure Newsprint Move-0 Proofread leaves clock resting until confirmed, then arms on confirmation
+  let nowB = Date.UTC(2026, 11, 4, 17, 10, 0);
+  const gameB = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => nowB });
+  gameB.setPrefs({ pureNewsprint: true });
+  gameB.openDaily({ mode: 'classic', tier: 'easy' });
+  const unconfirmed = gameB.proofreadBoard();
+  assert.equal(unconfirmed.ok, false);
+  assert.equal(unconfirmed.needsConfirmation, true);
+  nowB += 5000;
+  assert.equal(gameB.getState().firstMoveArmed, false, 'Unconfirmed Pure Newsprint Proofread must not arm clock');
+  assert.equal(gameB.getState().elapsedMs, 0);
+
+  const confirmed = gameB.confirmPendingAction();
+  assert.equal(confirmed.ok, true);
+  assert.equal(gameB.getState().firstMoveArmed, true, 'Confirmed Move-0 Proofread must arm firstMoveArmed');
+  nowB += 2750;
+  assert.equal(gameB.getState().elapsedMs, 2750, 'Confirmed Move-0 Proofread must advance wall-clock elapsedMs');
+
+  // Case C: Standard mode Move-0 Proofread arms clock immediately; Relaxed mode stays untimed
+  let nowC = Date.UTC(2026, 11, 4, 17, 20, 0);
+  const gameC = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => nowC });
+  gameC.openDaily({ mode: 'classic', tier: 'medium' });
+  const stdPr = gameC.proofreadBoard();
+  assert.equal(stdPr.ok, true);
+  assert.equal(gameC.getState().firstMoveArmed, true);
+  nowC += 1500;
+  assert.equal(gameC.getState().elapsedMs, 1500);
+
+  let nowR = Date.UTC(2026, 11, 4, 17, 30, 0);
+  const gameR = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => nowR });
+  gameR.setPrefs({ relaxedDefault: true });
+  gameR.openDaily({ mode: 'classic', tier: 'easy' });
+  gameR.requestHint();
+  nowR += 4000;
+  assert.equal(gameR.getState().firstMoveArmed, true);
+  assert.equal(gameR.getState().elapsedMs, 0, 'Relaxed mode remains untimed after Move-0 Hint');
+});
+
 // ============================================================================
 // W6-S5-09: R5b Visible-State Sensory Firewall, 1500ms Cooldown, >9 Badge & Full Conflict
 // ============================================================================

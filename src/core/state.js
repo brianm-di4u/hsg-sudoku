@@ -926,6 +926,17 @@ export function createGameState(options = {}) {
     return { ok: true, cancelled: had };
   }
 
+  function clearHintEliminatedMaskUndoable(slot) {
+    const elimMaskChanges = [];
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (slot.hintEliminatedMask[i] !== 0) {
+        elimMaskChanges.push({ cell: i, prev: slot.hintEliminatedMask[i], next: 0 });
+        slot.hintEliminatedMask[i] = 0;
+      }
+    }
+    return elimMaskChanges;
+  }
+
   function pushUndo(slot, frame) {
     slot.undoStack.push(frame);
     if (slot.undoStack.length > BUDGETS.undoStackLimit) {
@@ -1058,9 +1069,13 @@ export function createGameState(options = {}) {
 
     const pre = captureSensoryPre(slot);
     slot.grid[cell] = digit;
+    // W6-S3-02: overwriting an existing digit invalidates prior hint eliminations derived under it (undoable)
+    const elimMaskChanges = prev !== 0 ? clearHintEliminatedMaskUndoable(slot) : null;
     slot.moveCount += 1;
     slot.updatedAt = nowFn();
-    pushUndo(slot, { k: 'd', c: cell, p: prev, n: digit });
+    const undoFrame = { k: 'd', c: cell, p: prev, n: digit };
+    if (elimMaskChanges && elimMaskChanges.length > 0) undoFrame.e = elimMaskChanges;
+    pushUndo(slot, undoFrame);
 
     // Clear stale proofread mark on edited cell unless Auto-Check immediately re-evaluates it
     ui.proofreadErrors[cell] = 0;
@@ -1165,10 +1180,14 @@ export function createGameState(options = {}) {
       slot.grid[cell] = 0;
       slot.smudges[cell] = 1;
       ui.proofreadErrors[cell] = 0;
+      // W6-S3-02: manually erasing a digit invalidates prior hint eliminations derived under it (undoable)
+      const elimMaskChanges = clearHintEliminatedMaskUndoable(slot);
       slot.boxEvents[CELL_BOX[cell]] = Math.max(slot.boxEvents[CELL_BOX[cell]], 1);
       slot.moveCount += 1;
       slot.updatedAt = nowFn();
-      pushUndo(slot, { k: 'e', c: cell, p: prevVal, ps: prevSmudge });
+      const undoFrame = { k: 'e', c: cell, p: prevVal, ps: prevSmudge };
+      if (elimMaskChanges.length > 0) undoFrame.e = elimMaskChanges;
+      pushUndo(slot, undoFrame);
       refreshCleanSnapshotIfClean(slot);
       const post = evaluateSensoryPost(slot, pre, false);
       persistNow();
@@ -1217,7 +1236,11 @@ export function createGameState(options = {}) {
     }
 
     // CD-WF6-01: Stage-1 Nudge immediately latches cleanInkEligible = false & pureNewsprintEligible = false,
-    // tracking nudgesUsed separately from hintsUsed!
+    // tracking nudgesUsed separately from hintsUsed! Also arms Move-0 clock per wf-2/CONTRACT.md:153.
+    if (!slot.firstMoveArmed) {
+      slot.firstMoveArmed = true;
+      startTimerIfEligible();
+    }
     markAssisted(slot);
     slot.nudgesUsed += 1;
     slot.updatedAt = nowFn();
@@ -1328,7 +1351,12 @@ export function createGameState(options = {}) {
       return { ok: false, needsConfirmation: true, confirmation: conf };
     }
 
-    flushWallClockTimer();
+    if (!slot.firstMoveArmed) {
+      slot.firstMoveArmed = true;
+      startTimerIfEligible();
+    } else {
+      flushWallClockTimer();
+    }
     const rt = ensureRuntimePuzzle(save.activeSlotIndex);
     const sol = readSolution(save.activeSlotIndex, 'proofread');
     markAssisted(slot);
@@ -1371,7 +1399,6 @@ export function createGameState(options = {}) {
 
     const gridChanges = [];
     const smudgeChanges = [];
-    const elimMaskChanges = [];
     for (let i = 0; i < CELL_COUNT; i++) {
       if (ui.proofreadErrors[i] === 1 && rt.givens[i] === 0 && slot.grid[i] !== 0) {
         const prevVal = slot.grid[i];
@@ -1386,12 +1413,7 @@ export function createGameState(options = {}) {
     if (gridChanges.length === 0) return { ok: false, reason: 'no_marked_errors' };
 
     // Clear hintEliminatedMask atomically (undoable) so no elimination derived under a wrong digit lingers
-    for (let i = 0; i < CELL_COUNT; i++) {
-      if (slot.hintEliminatedMask[i] !== 0) {
-        elimMaskChanges.push({ cell: i, prev: slot.hintEliminatedMask[i], next: 0 });
-        slot.hintEliminatedMask[i] = 0;
-      }
-    }
+    const elimMaskChanges = clearHintEliminatedMaskUndoable(slot);
 
     slot.moveCount += 1;
     slot.updatedAt = nowFn();
@@ -1453,10 +1475,22 @@ export function createGameState(options = {}) {
   function applyUndoFrame(slot, frame, isRedo) {
     if (frame.k === 'd') {
       slot.grid[frame.c] = isRedo ? frame.n : frame.p;
+      if (frame.e) {
+        for (let i = 0; i < frame.e.length; i++) {
+          const ch = frame.e[i];
+          slot.hintEliminatedMask[ch.cell] = isRedo ? ch.next : ch.prev;
+        }
+      }
       ui.proofreadErrors[frame.c] = 0;
     } else if (frame.k === 'e') {
       slot.grid[frame.c] = isRedo ? 0 : frame.p;
       slot.smudges[frame.c] = isRedo ? 1 : frame.ps;
+      if (frame.e) {
+        for (let i = 0; i < frame.e.length; i++) {
+          const ch = frame.e[i];
+          slot.hintEliminatedMask[ch.cell] = isRedo ? ch.next : ch.prev;
+        }
+      }
       ui.proofreadErrors[frame.c] = 0;
     } else if (frame.k === 'n') {
       slot.manualNotes[frame.c] = isRedo ? frame.n : frame.p;
