@@ -1539,3 +1539,551 @@ export function findNextStep(gridInput, mode = 'classic', hintEliminatedMask = n
   }
   return null;
 }
+
+// ============================================================================
+// W6-S3-01: Smart Hint Runtime Candidate Bridge (3-Way Stage-0, Stage 1-3,
+//           hintEliminatedMask[81], and Targeted 2-4-Cell Proof Notes).
+// Strictly NEVER accepts or reads any hidden solution[] array (CD-WF1-06, CD-WF6-01).
+// ============================================================================
+
+const hintCandScratch = new Uint16Array(CELL_COUNT);
+const hintDerivedScratch = new Uint16Array(CELL_COUNT);
+
+function uniqueSortedNums(arr) {
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    if (!seen.has(arr[i])) { seen.add(arr[i]); out.push(arr[i]); }
+  }
+  out.sort((a, b) => a - b);
+  return out;
+}
+
+// Stage-0 Branch 1: Observable board contradictions ONLY (zero hidden solution[] reads).
+// Checks: (1) visible peer duplicate, (2) 0-candidate empty cell, (3) 0-place unplaced digit in a house.
+export function detectObservableContradictions(gridInput, mode = 'classic', hintEliminatedMask = null) {
+  const vein = isVeinMode(mode);
+  const hCount = vein ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+
+  // 1. Visible peer duplicates across all active houses
+  const dupCells = [];
+  const dupHouses = [];
+  let dupDigit = 0;
+  for (let h = 0; h < hCount; h++) {
+    const cells = HOUSES[h].cells;
+    for (let d = 1; d <= 9; d++) {
+      let first = -1;
+      let count = 0;
+      for (let k = 0; k < 9; k++) {
+        const c = cells[k];
+        if ((gridInput[c] | 0) === d) {
+          if (count === 0) first = c;
+          else {
+            if (count === 1) dupCells.push(first);
+            dupCells.push(c);
+          }
+          count++;
+        }
+      }
+      if (count > 1) {
+        dupHouses.push(h);
+        if (dupDigit === 0) dupDigit = d;
+      }
+    }
+  }
+  if (dupCells.length > 0) {
+    const cells = uniqueSortedNums(dupCells);
+    const houses = uniqueSortedNums(dupHouses);
+    const houseLabel = HOUSES[houses[0]].label;
+    return {
+      kind: 'stage0',
+      stage0Kind: 'contradiction_duplicate',
+      isContradiction: true,
+      cleanInkSafe: true,
+      cells,
+      houses,
+      digit: dupDigit,
+      summary: `Duplicate ${dupDigit} visible in ${houseLabel}.`,
+      detail: `Resolve the conflicting ${dupDigit}s at ${cells.map(formatCellCoord).join(' and ')} before continuing.`,
+    };
+  }
+
+  // 2. Empty cell with 0 legal candidates (derived from placed digits, or after hintEliminatedMask)
+  fillDerivedCandidates(gridInput, mode, hintDerivedScratch);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const elim = hintEliminatedMask ? (hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
+    hintCandScratch[i] = hintDerivedScratch[i] & ~elim;
+  }
+
+  const deadDerived = [];
+  const deadEffective = [];
+  for (let c = 0; c < CELL_COUNT; c++) {
+    if ((gridInput[c] | 0) !== 0) continue;
+    if (hintDerivedScratch[c] === 0) deadDerived.push(c);
+    else if (hintCandScratch[c] === 0) deadEffective.push(c);
+  }
+  const deadCells = deadDerived.length > 0 ? deadDerived : deadEffective;
+  if (deadCells.length > 0) {
+    const c0 = deadCells[0];
+    const houses = vein && IS_VEIN_CELL[c0]
+      ? [CELL_ROW[c0], 9 + CELL_COL[c0], 18 + CELL_BOX[c0], VEIN_HOUSE_INDEX]
+      : [CELL_ROW[c0], 9 + CELL_COL[c0], 18 + CELL_BOX[c0]];
+    return {
+      kind: 'stage0',
+      stage0Kind: 'contradiction_empty_cell',
+      isContradiction: true,
+      cleanInkSafe: true,
+      cells: deadCells,
+      houses,
+      digit: 0,
+      summary: `${formatCellCoord(c0)} has no legal digits left.`,
+      detail: `An earlier placement blocks every number in ${formatCellCoord(c0)}. Undo or rub a recent entry.`,
+    };
+  }
+
+  // 3. Active house missing an unplaced digit with 0 valid empty cells left for it
+  for (let h = 0; h < hCount; h++) {
+    const cells = HOUSES[h].cells;
+    let placed = 0;
+    let available = 0;
+    for (let k = 0; k < 9; k++) {
+      const c = cells[k];
+      const v = gridInput[c] | 0;
+      if (v !== 0) placed |= DIGIT_BIT[v];
+      else available |= hintCandScratch[c];
+    }
+    const missing = ALL_DIGITS_MASK & ~(placed | available);
+    if (missing !== 0) {
+      const d = LOWEST_DIGIT[missing];
+      const emptyInHouse = [];
+      for (let k = 0; k < 9; k++) {
+        if ((gridInput[cells[k]] | 0) === 0) emptyInHouse.push(cells[k]);
+      }
+      return {
+        kind: 'stage0',
+        stage0Kind: 'contradiction_dead_house',
+        isContradiction: true,
+        cleanInkSafe: true,
+        cells: emptyInHouse,
+        houses: [h],
+        digit: d,
+        summary: `${HOUSES[h].label} has no legal square left for ${d}.`,
+        detail: `Current entries leave no valid home for ${d} in ${HOUSES[h].label}. Undo or rub a conflicting entry.`,
+      };
+    }
+  }
+
+  return null;
+}
+
+// Stage-0 Branch 2: Stale / incomplete manualNotes diagnostics (never mutates placements; zero solution[] reads).
+export function detectStaleManualNotes(
+  gridInput,
+  manualNotes,
+  mode = 'classic',
+  hintEliminatedMask = null,
+  nextStep = null,
+  pureNewsprint = false,
+) {
+  if (!manualNotes) return null;
+  const vein = isVeinMode(mode);
+  const hCount = vein ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+
+  fillDerivedCandidates(gridInput, mode, hintDerivedScratch);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const elim = hintEliminatedMask ? (hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
+    hintCandScratch[i] = hintDerivedScratch[i] & ~elim;
+  }
+
+  const repairMap = new Map();
+  const setRepair = (cell, nextMask) => {
+    const oldMask = manualNotes[cell] & ALL_DIGITS_MASK;
+    const clean = nextMask & ALL_DIGITS_MASK;
+    if (clean === oldMask) return;
+    repairMap.set(cell, {
+      cell,
+      oldMask,
+      newMask: clean,
+      addedMask: clean & ~oldMask,
+      removedMask: oldMask & ~clean,
+    });
+  };
+
+  for (let c = 0; c < CELL_COUNT; c++) {
+    if ((gridInput[c] | 0) !== 0) continue;
+    const note = manualNotes[c] & ALL_DIGITS_MASK;
+    if (note === 0) continue;
+    const derived = hintDerivedScratch[c];
+    const eff = hintCandScratch[c];
+    const visible = pureNewsprint ? note : (note & derived);
+
+    // (a) In Pure Newsprint (auto-prune OFF), visibly peer-blocked notes are stale
+    if (pureNewsprint && (note & ~derived) !== 0) {
+      const cleaned = note & derived;
+      setRepair(c, cleaned !== 0 ? cleaned : eff);
+      continue;
+    }
+
+    // (b) Noted cell has 0 overlap with effective legal candidates
+    if (visible === 0 || (visible & eff) === 0) {
+      setRepair(c, eff);
+    }
+  }
+
+  // (c) Fully-noted house missing an unplaced digit d from every empty cell's visible notes
+  for (let h = 0; h < hCount; h++) {
+    const cells = HOUSES[h].cells;
+    let placed = 0;
+    let allEmptyNoted = true;
+    let emptyCount = 0;
+    let notedUnion = 0;
+    for (let k = 0; k < 9; k++) {
+      const c = cells[k];
+      const v = gridInput[c] | 0;
+      if (v !== 0) { placed |= DIGIT_BIT[v]; continue; }
+      emptyCount++;
+      const note = manualNotes[c] & ALL_DIGITS_MASK;
+      if (note === 0) { allEmptyNoted = false; break; }
+      const vis = pureNewsprint ? note : (note & hintDerivedScratch[c]);
+      notedUnion |= vis;
+    }
+    if (!allEmptyNoted || emptyCount === 0) continue;
+    const missingDigits = (ALL_DIGITS_MASK & ~placed) & ~notedUnion;
+    if (missingDigits === 0) continue;
+    for (let k = 0; k < 9; k++) {
+      const c = cells[k];
+      if ((gridInput[c] | 0) !== 0) continue;
+      const add = missingDigits & hintCandScratch[c];
+      if (add !== 0) {
+        const prev = repairMap.has(c) ? repairMap.get(c).newMask : (manualNotes[c] & ALL_DIGITS_MASK);
+        setRepair(c, prev | add);
+      }
+    }
+  }
+
+  // (d) Next pure-logic placement (c, d) is missing from non-empty manualNotes[c]
+  if (nextStep && nextStep.kind === 'placement' && nextStep.placements.length > 0) {
+    const { cell, digit } = nextStep.placements[0];
+    const note = manualNotes[cell] & ALL_DIGITS_MASK;
+    if (note !== 0) {
+      const vis = pureNewsprint ? note : (note & hintDerivedScratch[cell]);
+      if ((vis & DIGIT_BIT[digit]) === 0) {
+        const prev = repairMap.has(cell) ? repairMap.get(cell).newMask : note;
+        setRepair(cell, prev | DIGIT_BIT[digit]);
+      }
+    }
+  }
+
+  if (repairMap.size === 0) return null;
+  const repairs = Array.from(repairMap.values()).sort((a, b) => a.cell - b.cell);
+  const cells = repairs.map((r) => r.cell);
+  return {
+    kind: 'stage0',
+    stage0Kind: 'stale_notes',
+    isContradiction: false,
+    cleanInkSafe: true,
+    cells,
+    houses: [],
+    repairs,
+    summary: `Pencil notes in ${cells.slice(0, 3).map(formatCellCoord).join(', ')}${cells.length > 3 ? ` (+${cells.length - 3})` : ''} are out of date.`,
+    detail: 'Repair only the affected pencil notes without altering your placed digits.',
+    applyLabel: 'Repair Blocking Notes',
+  };
+}
+
+function buildExplainText(step) {
+  const hNames = step.houses.map((h) => HOUSES[h].label);
+  const housePhrase = hNames.length > 0 ? hNames.join(' & ') : 'the grid';
+  if (step.kind === 'placement') {
+    const { cell, digit } = step.placements[0];
+    return `${step.techniqueLabel}: ${digit} is the only legal placement for ${formatCellCoord(cell)} via ${housePhrase}.`;
+  }
+  const elimDigits = uniqueSortedNums(step.eliminations.flatMap((e) => e.digits));
+  const targets = step.eliminations.map((e) => formatCellCoord(e.cell));
+  const targetText = targets.length <= 3 ? targets.join(', ') : `${targets.slice(0, 2).join(', ')} (+${targets.length - 2})`;
+  return `${step.techniqueLabel} in ${housePhrase}: remove ${elimDigits.join('/')} from ${targetText}.`;
+}
+
+// Compute targeted 2-4 proof-cell notes for Stage-3 Apply (NEVER an 81-cell auto-candidate dump).
+function buildTargetedProofNotes(step, manualNotes, pureNewsprint) {
+  const elimByCell = new Map();
+  for (let i = 0; i < step.eliminations.length; i++) {
+    const e = step.eliminations[i];
+    elimByCell.set(e.cell, (elimByCell.get(e.cell) || 0) | e.mask);
+  }
+
+  // Stage-2 transient overlay: 2-6 directly involved proof & target cells
+  const overlayIds = [];
+  const addUnique = (arr, id, limit) => {
+    if (arr.length >= limit || arr.includes(id)) return;
+    arr.push(id);
+  };
+  for (const c of step.proofCells) addUnique(overlayIds, c, 6);
+  for (const e of step.eliminations) addUnique(overlayIds, e.cell, 6);
+  for (const p of step.placements) addUnique(overlayIds, p.cell, 6);
+
+  const overlayNotes = overlayIds.map((c) => {
+    const eff = hintCandScratch[c];
+    const elimMask = elimByCell.get(c) || 0;
+    return {
+      cell: c,
+      mask: eff,
+      digits: maskToDigits(eff),
+      eliminatedMask: elimMask,
+    };
+  });
+
+  if (step.kind === 'placement') {
+    return { overlayNotes, seedProofNotes: [], willSeedNotes: false };
+  }
+
+  // Stage-3 targeted proof-note seeding: strictly 2-4 directly involved proof/target cells
+  const seedIds = [];
+  // Prioritize first target cell + up to 3 proof cells so total stays strictly in [2, 4]
+  if (step.eliminations.length > 0) addUnique(seedIds, step.eliminations[0].cell, 4);
+  for (const c of step.proofCells) addUnique(seedIds, c, 4);
+  for (const e of step.eliminations) addUnique(seedIds, e.cell, 4);
+
+  let willSeedNotes = false;
+  if (!pureNewsprint) {
+    for (let i = 0; i < seedIds.length; i++) {
+      const c = seedIds[i];
+      const existing = manualNotes ? (manualNotes[c] & hintDerivedScratch[c]) : 0;
+      const targetAfter = hintCandScratch[c] & ~(elimByCell.get(c) || 0);
+      if (existing === 0 || (existing & targetAfter) !== targetAfter) {
+        willSeedNotes = true;
+        break;
+      }
+    }
+  }
+
+  const seedProofNotes = seedIds.map((c) => {
+    const remaining = hintCandScratch[c] & ~(elimByCell.get(c) || 0);
+    return {
+      cell: c,
+      mask: remaining,
+      digits: maskToDigits(remaining),
+    };
+  });
+
+  return { overlayNotes, seedProofNotes, willSeedNotes };
+}
+
+// 3-Way Stage-0 + Stage 1/2/3 Smart Technique Hint entry point (zero hidden solution[] reads).
+export function getSmartHint({
+  grid,
+  manualNotes = null,
+  hintEliminatedMask = null,
+  mode = 'classic',
+  pureNewsprint = false,
+  maxTier = 4,
+}) {
+  // Check if board is already completely and legally solved
+  let emptyCount = 0;
+  for (let i = 0; i < CELL_COUNT; i++) if ((grid[i] | 0) === 0) emptyCount++;
+
+  // Stage-0 Branch 1: Observable contradiction ONLY
+  const contradiction = detectObservableContradictions(grid, mode, hintEliminatedMask);
+  if (contradiction) return contradiction;
+
+  if (emptyCount === 0) {
+    return {
+      kind: 'stage0',
+      stage0Kind: 'already_solved',
+      isContradiction: false,
+      cleanInkSafe: true,
+      cells: [],
+      houses: [],
+      summary: 'All 81 squares are filled without visible clashes.',
+      detail: 'Edition complete.',
+    };
+  }
+
+  // Compute next pure-logic step using effective candidates = derivedValidMask & ~hintEliminatedMask
+  const step = findNextStep(grid, mode, hintEliminatedMask, maxTier);
+
+  // Stage-0 Branch 2: Stale / incomplete manualNotes repair (never alters placements)
+  const stale = detectStaleManualNotes(grid, manualNotes, mode, hintEliminatedMask, step, pureNewsprint);
+  if (stale) return stale;
+
+  if (!step) {
+    return {
+      kind: 'stage0',
+      stage0Kind: 'no_logical_step',
+      isContradiction: false,
+      cleanInkSafe: true,
+      cells: [],
+      houses: [],
+      summary: 'No forward human-logic step found on this board state.',
+      detail: 'Use Editorial Proofread (Check) if you suspect an earlier unspotted mistake.',
+    };
+  }
+
+  // Refresh candidate scratches for exact proof-note masks
+  fillDerivedCandidates(grid, mode, hintDerivedScratch);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const elim = hintEliminatedMask ? (hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
+    hintCandScratch[i] = hintDerivedScratch[i] & ~elim;
+  }
+
+  const houseLabels = step.houses.map((h) => HOUSES[h].label);
+  const { overlayNotes, seedProofNotes, willSeedNotes } = buildTargetedProofNotes(step, manualNotes, pureNewsprint);
+  const explainText = buildExplainText(step);
+
+  let applyLabel = '';
+  if (step.kind === 'placement') {
+    const { cell, digit } = step.placements[0];
+    applyLabel = `Inscribe ${digit} at ${formatCellCoord(cell)}`;
+  } else {
+    const elimDigits = uniqueSortedNums(step.eliminations.flatMap((e) => e.digits)).join('/');
+    applyLabel = willSeedNotes
+      ? `Pencil Proof Notes & Remove ${elimDigits}`
+      : `Remove ${elimDigits}`;
+  }
+
+  return {
+    kind: step.kind,
+    stage0Kind: 'ok',
+    isContradiction: false,
+    cleanInkSafe: false, // CD-WF6-01: Stage-1 Nudge & beyond forfeit Clean Ink
+    technique: step.technique,
+    techniqueLabel: step.techniqueLabel,
+    tier: step.tier,
+    usesVein: step.usesVein,
+    houses: step.houses,
+    proofCells: step.proofCells,
+    placements: step.placements,
+    eliminations: step.eliminations,
+    stage1: {
+      technique: step.technique,
+      techniqueLabel: step.techniqueLabel,
+      tier: step.tier,
+      usesVein: step.usesVein,
+      houses: step.houses,
+      houseLabels,
+      nudgeText: `Look for a ${step.techniqueLabel}${houseLabels.length > 0 ? ` in ${houseLabels.join(' & ')}` : ''}.`,
+    },
+    stage2: {
+      proofCells: step.proofCells,
+      targetCells: step.kind === 'placement'
+        ? step.placements.map((p) => p.cell)
+        : step.eliminations.map((e) => e.cell),
+      overlayNotes,
+      explainText,
+      eliminatedDigits: step.kind === 'elimination'
+        ? uniqueSortedNums(step.eliminations.flatMap((e) => e.digits))
+        : [],
+    },
+    stage3: {
+      actionKind: step.kind,
+      applyLabel,
+      placements: step.placements,
+      eliminations: step.eliminations,
+      seedProofNotes,
+      willSeedNotes,
+    },
+  };
+}
+
+// Atomically execute Stage-0B note repair OR Stage-3 Hint Apply, returning a reversible delta.
+// Advances hintEliminatedMask[81] strictly on every elimination even when manualNotes is all 0.
+export function applyHintStep({
+  grid,
+  manualNotes = null,
+  hintEliminatedMask = null,
+  hint,
+  pureNewsprint = false,
+}) {
+  const delta = {
+    applied: false,
+    kind: hint ? (hint.stage0Kind === 'stale_notes' ? 'repair_notes' : hint.kind) : 'none',
+    gridChanges: [],
+    noteChanges: [],
+    elimMaskChanges: [],
+  };
+  if (!hint) return delta;
+
+  if (hint.stage0Kind === 'stale_notes' && manualNotes && hint.repairs) {
+    for (let i = 0; i < hint.repairs.length; i++) {
+      const r = hint.repairs[i];
+      const prev = manualNotes[r.cell] & ALL_DIGITS_MASK;
+      if (prev !== r.newMask) {
+        manualNotes[r.cell] = r.newMask;
+        delta.noteChanges.push({ cell: r.cell, prev, next: r.newMask });
+      }
+    }
+    delta.applied = delta.noteChanges.length > 0;
+    return delta;
+  }
+
+  if (hint.kind === 'placement' && hint.placements && hint.placements.length > 0) {
+    for (let i = 0; i < hint.placements.length; i++) {
+      const { cell, digit } = hint.placements[i];
+      const prevVal = grid[cell] | 0;
+      if (prevVal !== digit) {
+        grid[cell] = digit;
+        delta.gridChanges.push({ cell, prev: prevVal, next: digit });
+      }
+      if (hintEliminatedMask && hintEliminatedMask[cell] !== 0) {
+        const prevE = hintEliminatedMask[cell];
+        hintEliminatedMask[cell] = 0;
+        delta.elimMaskChanges.push({ cell, prev: prevE, next: 0 });
+      }
+    }
+    // Note: Under R7 & W6-S3-02, own-cell manualNotes[cell] stays hidden underneath grid[cell],
+    // and Pure Newsprint NEVER auto-prunes peer manualNotes[].
+    delta.applied = delta.gridChanges.length > 0;
+    return delta;
+  }
+
+  if (hint.kind === 'elimination' && hint.eliminations && hint.eliminations.length > 0) {
+    const prevNoteByCell = new Map();
+    const recordNoteChange = (cell, nextN) => {
+      const orig = prevNoteByCell.has(cell) ? prevNoteByCell.get(cell) : (manualNotes[cell] & ALL_DIGITS_MASK);
+      if (!prevNoteByCell.has(cell)) prevNoteByCell.set(cell, orig);
+      manualNotes[cell] = nextN;
+    };
+
+    for (let i = 0; i < hint.eliminations.length; i++) {
+      const { cell, mask } = hint.eliminations[i];
+      if (hintEliminatedMask) {
+        const prevE = hintEliminatedMask[cell] & ALL_DIGITS_MASK;
+        const nextE = prevE | (mask & ALL_DIGITS_MASK);
+        if (nextE !== prevE) {
+          hintEliminatedMask[cell] = nextE;
+          delta.elimMaskChanges.push({ cell, prev: prevE, next: nextE });
+        }
+      }
+      if (manualNotes && !pureNewsprint) {
+        const curN = manualNotes[cell] & ALL_DIGITS_MASK;
+        if (curN !== 0 && (curN & mask) !== 0) {
+          recordNoteChange(cell, curN & ~mask);
+        }
+      }
+    }
+
+    // Targeted 2-4-cell proof-note seeding (strictly <= 4 cells; never 81-cell dump; skipped in Pure Newsprint)
+    if (manualNotes && !pureNewsprint && hint.stage3 && hint.stage3.willSeedNotes && hint.stage3.seedProofNotes) {
+      const seeded = hint.stage3.seedProofNotes;
+      for (let i = 0; i < seeded.length; i++) {
+        const { cell, mask } = seeded[i];
+        if ((grid[cell] | 0) !== 0) continue;
+        const curN = manualNotes[cell] & ALL_DIGITS_MASK;
+        const nextN = curN === 0 ? mask : (curN | mask);
+        if (nextN !== curN) recordNoteChange(cell, nextN);
+      }
+    }
+
+    if (manualNotes) {
+      for (const [cell, prev] of prevNoteByCell.entries()) {
+        const next = manualNotes[cell] & ALL_DIGITS_MASK;
+        if (next !== prev) delta.noteChanges.push({ cell, prev, next });
+      }
+    }
+
+    delta.applied = delta.elimMaskChanges.length > 0 || delta.noteChanges.length > 0;
+    return delta;
+  }
+
+  return delta;
+}

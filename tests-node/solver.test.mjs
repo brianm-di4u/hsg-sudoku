@@ -15,8 +15,12 @@ import {
   DIGIT_BIT,
   TECHNIQUE_IDS,
   TECHNIQUE_META,
+  applyHintStep,
   derivedValidMask,
+  detectObservableContradictions,
+  detectStaleManualNotes,
   findNextStep,
+  getSmartHint,
   solveHuman,
 } from '../src/core/human-solver.js';
 
@@ -575,4 +579,169 @@ test('W6-S3-04: solveHuman 9! digit permutation & grid symmetry invariance on fu
     assert.equal(res.postCruxSingles, base.postCruxSingles);
     assert.equal(res.rounds, base.rounds);
   }
+});
+
+// ============================================================================
+// W6-S3-01: Smart Hint Runtime Candidate Bridge, 3-Way Stage-0 & Proof Notes
+// ============================================================================
+
+test('W6-S3-01: Stage-0 Branch 1 detects observable contradictions ONLY (zero hidden solution[] reads)', () => {
+  // 1. Visible Row duplicate
+  const gDup = new Uint8Array(81);
+  gDup[0] = 5;
+  gDup[4] = 5;
+  const hDup = getSmartHint({ grid: gDup, mode: 'classic' });
+  assert.equal(hDup.kind, 'stage0');
+  assert.equal(hDup.stage0Kind, 'contradiction_duplicate');
+  assert.equal(hDup.isContradiction, true);
+  assert.equal(hDup.cleanInkSafe, true);
+  assert.deepEqual(hDup.cells, [0, 4]);
+
+  // 2. Visible Thermal Vein duplicate (non-collinear M_alpha cells (1,1) and (4,4))
+  const gVeinDup = new Uint8Array(81);
+  gVeinDup[cellIndex(1, 1)] = 7;
+  gVeinDup[cellIndex(4, 4)] = 7;
+  assert.equal(detectObservableContradictions(gVeinDup, 'classic'), null, 'Not a duplicate in Classic');
+  const hVeinDup = getSmartHint({ grid: gVeinDup, mode: 'vein' });
+  assert.equal(hVeinDup.stage0Kind, 'contradiction_duplicate');
+  assert.deepEqual(hVeinDup.cells, [cellIndex(1, 1), cellIndex(4, 4)]);
+  assert.ok(hVeinDup.houses.includes(VEIN_HOUSE_INDEX));
+
+  // 3. Zero-candidate empty cell: surround (0,0) with 1..9 across Row 0 and Col 0
+  const gDead = new Uint8Array(81);
+  for (let c = 1; c <= 8; c++) gDead[cellIndex(0, c)] = c;
+  gDead[cellIndex(1, 0)] = 9;
+  const hDead = getSmartHint({ grid: gDead, mode: 'classic' });
+  assert.equal(hDead.stage0Kind, 'contradiction_empty_cell');
+  assert.deepEqual(hDead.cells, [0]);
+
+  // 4. Zero-place unplaced digit in a house (via hintEliminatedMask blocking digit 9 in Row 0)
+  const gDeadH = new Uint8Array(81);
+  const eDeadH = new Uint16Array(81);
+  for (let c = 0; c < 9; c++) eDeadH[c] = DIGIT_BIT[9];
+  const hDeadH = getSmartHint({ grid: gDeadH, hintEliminatedMask: eDeadH, mode: 'classic' });
+  assert.equal(hDeadH.stage0Kind, 'contradiction_dead_house');
+  assert.equal(hDeadH.digit, 9);
+
+  // 5. CD-WF6-01 zero-oracle proof: placing a HIDDEN wrong digit (no visible duplicate/0-cand)
+  //    MUST NOT trigger a Stage-0 contradiction (human-solver never reads hidden solution[]).
+  const sample = parseGrid(
+    '530070000' +
+    '600195000' +
+    '098000060' +
+    '800060003' +
+    '400803001' +
+    '700020006' +
+    '060000280' +
+    '000419005' +
+    '000080079',
+  );
+  // True value at (0,2) is 4; place 2 (legally peer-valid locally!) — zero observable contradiction!
+  const gHiddenWrong = Uint8Array.from(sample);
+  assert.ok((derivedValidMask(gHiddenWrong, 2, 'classic') & DIGIT_BIT[2]) !== 0);
+  gHiddenWrong[2] = 2;
+  assert.equal(detectObservableContradictions(gHiddenWrong, 'classic'), null);
+  const hNoOracle = getSmartHint({ grid: gHiddenWrong, mode: 'classic' });
+  assert.equal(hNoOracle.isContradiction, false, 'Free Stage-0 must NEVER peek hidden solution[]');
+});
+
+test('W6-S3-01: Stage-0 Branch 2 repairs stale/incomplete manualNotes without modifying placements', () => {
+  // Case A: Full House at (0,8) deduces digit 9, but user wrote manualNotes[8] = {1,2} (missing 9!)
+  const g = new Uint8Array(81);
+  for (let c = 0; c < 8; c++) g[c] = c + 1;
+  const notes = new Uint16Array(81);
+  notes[8] = maskOf(1, 2); // peer-blocked AND missing 9!
+  const hStale = getSmartHint({ grid: g, manualNotes: notes, mode: 'classic' });
+  assert.equal(hStale.kind, 'stage0');
+  assert.equal(hStale.stage0Kind, 'stale_notes');
+  assert.equal(hStale.cleanInkSafe, true);
+  assert.deepEqual(hStale.cells, [8]);
+
+  const gBefore = Uint8Array.from(g);
+  const delta = applyHintStep({ grid: g, manualNotes: notes, hint: hStale });
+  assert.equal(delta.applied, true);
+  assert.equal(delta.kind, 'repair_notes');
+  assert.deepEqual(g, gBefore, 'Note repair must NEVER alter board placements');
+  assert.ok((notes[8] & DIGIT_BIT[9]) !== 0, 'Repaired note must include valid candidate 9');
+
+  // After repair, next getSmartHint proceeds cleanly to Stage 1..3 placement!
+  const hNext = getSmartHint({ grid: g, manualNotes: notes, mode: 'classic' });
+  assert.equal(hNext.stage0Kind, 'ok');
+  assert.equal(hNext.kind, 'placement');
+  assert.equal(hNext.cleanInkSafe, false, 'CD-WF6-01: Stage-1 Nudge+ forfeits Clean Ink');
+
+  // Case B: Pure Newsprint stale peer-blocked note
+  const gPN = new Uint8Array(81);
+  gPN[0] = 5;
+  const notesPN = new Uint16Array(81);
+  notesPN[1] = maskOf(3, 5); // 5 is visibly blocked by (0,0)=5
+  assert.equal(detectStaleManualNotes(gPN, notesPN, 'classic', null, null, false), null, 'Standard R7 hides peer-blocked notes cleanly');
+  const stalePN = detectStaleManualNotes(gPN, notesPN, 'classic', null, null, true);
+  assert.ok(stalePN !== null && stalePN.stage0Kind === 'stale_notes');
+  applyHintStep({ grid: gPN, manualNotes: notesPN, hint: stalePN, pureNewsprint: true });
+  assert.equal(notesPN[1], maskOf(3), 'Pure Newsprint repair removes visibly peer-blocked note 5');
+});
+
+test('W6-S3-01: hintEliminatedMask[81] advances zero-note chains with targeted 2-4-cell proof notes', () => {
+  // Build a 2-step chain where Row 0 has a Naked Pair {1,2} at (0,0) & (0,1), and (0,2) has {1,2,9},
+  // while (0,3..8) hold 3..8 placed! Eliminating {1,2} from (0,2) immediately unlocks (0,2) = 9!
+  const grid = new Uint8Array(81);
+  grid[3] = 3; grid[4] = 4; grid[5] = 5; grid[6] = 6; grid[7] = 7; grid[8] = 8;
+  // Block 9 from (0,0) and (0,1) via Col 0 and Col 1 placements (3,0)=9? Wait: put 9 in Col 0 at (3,0) and Col 1 at (6,1)
+  grid[cellIndex(3, 0)] = 9;
+  grid[cellIndex(6, 1)] = 9;
+  // Now on Row 0: (0,0)={1,2}, (0,1)={1,2}, (0,2)={1,2,9} — wait: 9 is ALSO a Hidden Single in Row 0!
+  // To make Naked Pair strictly required BEFORE any Single, leave (0,3) empty too with {1,2,3} and place 4..8 at (0,4..8),
+  // put 3 at (3,0) and (6,1), put 9 at (3,0)? Even cleaner: use a clean candidate fixture via hintEliminatedMask!
+  const g2 = new Uint8Array(81);
+  const elim = new Uint16Array(81);
+  const notes = new Uint16Array(81); // ALL ZERO manualNotes!
+  // Put Naked Pair {1,2} across two boxes in Row 0: (0,0)={1,2}, (0,4)={1,2}, target (0,2)={1,2,3}, rest={3..9}
+  for (let c = 0; c < 9; c++) {
+    if (c === 0 || c === 4) elim[c] = ALL_DIGITS_MASK & ~maskOf(1, 2);
+    else if (c === 2) elim[c] = ALL_DIGITS_MASK & ~maskOf(1, 2, 3);
+    else elim[c] = ALL_DIGITS_MASK & ~maskOf(3, 4, 5, 6, 7, 8, 9);
+  }
+  // Step 1: Must return Naked Pair {1,2} eliminating {1,2} from (0,2) with targeted 2-4 proof notes!
+  const h1 = getSmartHint({ grid: g2, manualNotes: notes, hintEliminatedMask: elim, mode: 'classic' });
+  assert.equal(h1.stage0Kind, 'ok');
+  assert.equal(h1.technique, 'naked_pair');
+  assert.equal(h1.cleanInkSafe, false);
+  assert.equal(h1.stage3.willSeedNotes, true);
+  assert.match(h1.stage3.applyLabel, /^Pencil Proof Notes & Remove /);
+  assert.ok(h1.stage3.seedProofNotes.length >= 2 && h1.stage3.seedProofNotes.length <= 4, 'Strictly 2-4 proof cells seeded');
+
+  const d1 = applyHintStep({ grid: g2, manualNotes: notes, hintEliminatedMask: elim, hint: h1 });
+  assert.equal(d1.applied, true);
+  assert.ok((elim[2] & maskOf(1, 2)) === maskOf(1, 2), 'hintEliminatedMask[2] records removed {1,2}');
+  let seededCount = 0;
+  for (let i = 0; i < 81; i++) if (notes[i] !== 0) seededCount++;
+  assert.ok(seededCount >= 2 && seededCount <= 4, `Expected 2..4 seeded cells, never 81-cell dump (got ${seededCount})`);
+
+  // Step 2: Must strictly advance to Naked Single (0,2) = 3 (ZERO repeated identical hint!)
+  const h2 = getSmartHint({ grid: g2, manualNotes: notes, hintEliminatedMask: elim, mode: 'classic' });
+  assert.equal(h2.stage0Kind, 'ok');
+  assert.equal(h2.kind, 'placement');
+  assert.equal(h2.technique, 'naked_single');
+  assert.deepEqual(h2.placements, [{ cell: 2, digit: 3 }]);
+
+  // Pure Newsprint parity: hintEliminatedMask still advances chain with ZERO manualNotes mutations!
+  const gPN = new Uint8Array(81);
+  const elimPN = new Uint16Array(81);
+  const notesPN = new Uint16Array(81);
+  for (let c = 0; c < 9; c++) {
+    if (c === 0 || c === 4) elimPN[c] = ALL_DIGITS_MASK & ~maskOf(1, 2);
+    else if (c === 2) elimPN[c] = ALL_DIGITS_MASK & ~maskOf(1, 2, 3);
+    else elimPN[c] = ALL_DIGITS_MASK & ~maskOf(3, 4, 5, 6, 7, 8, 9);
+  }
+  const hp1 = getSmartHint({ grid: gPN, manualNotes: notesPN, hintEliminatedMask: elimPN, mode: 'classic', pureNewsprint: true });
+  assert.equal(hp1.technique, 'naked_pair');
+  assert.equal(hp1.stage3.willSeedNotes, false);
+  applyHintStep({ grid: gPN, manualNotes: notesPN, hintEliminatedMask: elimPN, hint: hp1, pureNewsprint: true });
+  let pnNotesCount = 0;
+  for (let i = 0; i < 81; i++) if (notesPN[i] !== 0) pnNotesCount++;
+  assert.equal(pnNotesCount, 0, 'Pure Newsprint Stage-3 Apply must never auto-seed or auto-prune manualNotes');
+  const hp2 = getSmartHint({ grid: gPN, manualNotes: notesPN, hintEliminatedMask: elimPN, mode: 'classic', pureNewsprint: true });
+  assert.equal(hp2.technique, 'naked_single');
+  assert.deepEqual(hp2.placements, [{ cell: 2, digit: 3 }]);
 });
