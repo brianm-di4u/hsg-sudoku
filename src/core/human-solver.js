@@ -1,0 +1,1541 @@
+// Layer 1: Fixed-point tier-monotonic Human Technique Solver for Classic & Alpha Fault Thermal Vein.
+// Imports strictly from Layer 0 (core/houses.js). Zero upward/circular imports; inline.mjs safe.
+// Uses pre-allocated Uint16Array(81) bitmasks (bits 0..8 -> digits 1..9) with zero per-step heap
+// allocations inside solveHuman().
+// Globally bans Unique Rectangles (UR), BUG+1, forcing chains > 4 strong links, and guessing (CD-WF1-03).
+// Never inspects Box <-> Vein locked intersections (|Vein ∩ Box| === 1, CD-WF1-04).
+
+import {
+  ADJ_CLASSIC,
+  ADJ_VEIN,
+  CELL_BOX,
+  CELL_COL,
+  CELL_COUNT,
+  CELL_ROW,
+  CLASSIC_HOUSE_COUNT,
+  HOUSES,
+  IS_VEIN_CELL,
+  M_ALPHA_BRIDGES,
+  M_ALPHA_CELLS_SORTED,
+  PEERS_CLASSIC,
+  PEERS_VEIN,
+  TOTAL_HOUSE_COUNT,
+  VEIN_HOUSE_INDEX,
+  cellCoords,
+  isVeinMode,
+} from './houses.js';
+
+export const ALL_DIGITS_MASK = 0x1ff;
+
+export const DIGIT_BIT = new Uint16Array(10);
+for (let d = 1; d <= 9; d++) DIGIT_BIT[d] = 1 << (d - 1);
+
+export const POPCOUNT = new Uint8Array(512);
+export const LOWEST_DIGIT = new Uint8Array(512);
+for (let m = 1; m < 512; m++) {
+  POPCOUNT[m] = POPCOUNT[m >> 1] + (m & 1);
+  let b = 0;
+  while (((m >> b) & 1) === 0) b++;
+  LOWEST_DIGIT[m] = b + 1;
+}
+
+export function maskToDigits(mask) {
+  const out = [];
+  for (let d = 1; d <= 9; d++) {
+    if (mask & DIGIT_BIT[d]) out.push(d);
+  }
+  return out;
+}
+
+export function formatCellCoord(idx) {
+  const [r, c] = cellCoords(idx);
+  return `R${r + 1}C${c + 1}`;
+}
+
+export const TECHNIQUE_META = Object.freeze({
+  full_house: Object.freeze({ tier: 1, rank: 1, usesVein: false, kind: 'placement', label: 'Full House' }),
+  hidden_single: Object.freeze({ tier: 1, rank: 2, usesVein: false, kind: 'placement', label: 'Hidden Single' }),
+  naked_single: Object.freeze({ tier: 1, rank: 3, usesVein: false, kind: 'placement', label: 'Naked Single' }),
+  full_house_vein: Object.freeze({ tier: 1, rank: 4, usesVein: true, kind: 'placement', label: 'Thermal Vein Full House' }),
+  hidden_single_vein: Object.freeze({ tier: 1, rank: 5, usesVein: true, kind: 'placement', label: 'Thermal Vein Hidden Single' }),
+  naked_single_vein: Object.freeze({ tier: 1, rank: 6, usesVein: true, kind: 'placement', label: 'Naked Single via Thermal Vein' }),
+  hidden_single_vein_peer: Object.freeze({ tier: 1, rank: 7, usesVein: true, kind: 'placement', label: 'Hidden Single via Thermal Vein' }),
+
+  locked_candidates_pointing: Object.freeze({ tier: 2, rank: 1, usesVein: false, kind: 'elimination', label: 'Locked Candidates (Pointing)' }),
+  locked_candidates_claiming: Object.freeze({ tier: 2, rank: 2, usesVein: false, kind: 'elimination', label: 'Locked Candidates (Claiming)' }),
+  naked_pair: Object.freeze({ tier: 2, rank: 3, usesVein: false, kind: 'elimination', label: 'Naked Pair' }),
+  hidden_pair: Object.freeze({ tier: 2, rank: 4, usesVein: false, kind: 'elimination', label: 'Hidden Pair' }),
+  locked_candidates_vein_pointing: Object.freeze({ tier: 2, rank: 5, usesVein: true, kind: 'elimination', label: 'Vein ↔ Line Pointing Pair' }),
+  locked_candidates_vein_claiming: Object.freeze({ tier: 2, rank: 6, usesVein: true, kind: 'elimination', label: 'Line ↔ Vein Claiming Pair' }),
+  naked_pair_vein: Object.freeze({ tier: 2, rank: 7, usesVein: true, kind: 'elimination', label: 'Thermal Vein Naked Pair' }),
+  hidden_pair_vein: Object.freeze({ tier: 2, rank: 8, usesVein: true, kind: 'elimination', label: 'Thermal Vein Hidden Pair' }),
+
+  naked_triple: Object.freeze({ tier: 3, rank: 1, usesVein: false, kind: 'elimination', label: 'Naked Triple' }),
+  hidden_triple: Object.freeze({ tier: 3, rank: 2, usesVein: false, kind: 'elimination', label: 'Hidden Triple' }),
+  naked_quad: Object.freeze({ tier: 3, rank: 3, usesVein: false, kind: 'elimination', label: 'Naked Quad' }),
+  x_wing: Object.freeze({ tier: 3, rank: 4, usesVein: false, kind: 'elimination', label: 'X-Wing' }),
+  skyscraper: Object.freeze({ tier: 3, rank: 5, usesVein: false, kind: 'elimination', label: 'Skyscraper' }),
+  two_string_kite: Object.freeze({ tier: 3, rank: 6, usesVein: false, kind: 'elimination', label: '2-String Kite' }),
+  naked_triple_vein: Object.freeze({ tier: 3, rank: 7, usesVein: true, kind: 'elimination', label: 'Thermal Vein Naked Triple' }),
+  hidden_triple_vein: Object.freeze({ tier: 3, rank: 8, usesVein: true, kind: 'elimination', label: 'Thermal Vein Hidden Triple' }),
+  naked_quad_vein: Object.freeze({ tier: 3, rank: 9, usesVein: true, kind: 'elimination', label: 'Thermal Vein Naked Quad' }),
+  vein_skyscraper: Object.freeze({ tier: 3, rank: 10, usesVein: true, kind: 'elimination', label: 'Vein-Bridged Skyscraper' }),
+  vein_two_string_kite: Object.freeze({ tier: 3, rank: 11, usesVein: true, kind: 'elimination', label: 'Vein-Bridged 2-String Kite' }),
+
+  xy_wing: Object.freeze({ tier: 4, rank: 1, usesVein: false, kind: 'elimination', label: 'XY-Wing' }),
+  xyz_wing: Object.freeze({ tier: 4, rank: 2, usesVein: false, kind: 'elimination', label: 'XYZ-Wing' }),
+  w_wing: Object.freeze({ tier: 4, rank: 3, usesVein: false, kind: 'elimination', label: 'W-Wing' }),
+  swordfish: Object.freeze({ tier: 4, rank: 4, usesVein: false, kind: 'elimination', label: 'Swordfish' }),
+  empty_rectangle: Object.freeze({ tier: 4, rank: 5, usesVein: false, kind: 'elimination', label: 'Empty Rectangle' }),
+  simple_coloring: Object.freeze({ tier: 4, rank: 6, usesVein: false, kind: 'elimination', label: 'Simple Coloring' }),
+  vein_xy_wing: Object.freeze({ tier: 4, rank: 7, usesVein: true, kind: 'elimination', label: 'Vein-Bridged XY-Wing' }),
+  vein_xyz_wing: Object.freeze({ tier: 4, rank: 8, usesVein: true, kind: 'elimination', label: 'Vein-Bridged XYZ-Wing' }),
+  vein_w_wing: Object.freeze({ tier: 4, rank: 9, usesVein: true, kind: 'elimination', label: 'Vein-Bridged W-Wing' }),
+  vein_simple_coloring: Object.freeze({ tier: 4, rank: 10, usesVein: true, kind: 'elimination', label: 'Vein-Bridged Simple Coloring' }),
+});
+
+export const TECHNIQUE_IDS = Object.freeze(Object.keys(TECHNIQUE_META));
+const TECH_IDX = Object.create(null);
+for (let i = 0; i < TECHNIQUE_IDS.length; i++) TECH_IDX[TECHNIQUE_IDS[i]] = i;
+
+// Precomputed 54 Box<->Line intersections and 4 M_alpha Vein<->Line bridges.
+const BOX_LINE_PAIRS = [];
+for (let b = 0; b < 9; b++) {
+  const boxHouse = 18 + b;
+  const boxCells = HOUSES[boxHouse].cells;
+  const br = ((b / 3) | 0) * 3;
+  const bc = (b % 3) * 3;
+  for (let axis = 0; axis < 2; axis++) {
+    for (let off = 0; off < 3; off++) {
+      const lineIdx = axis === 0 ? br + off : bc + off;
+      const lineHouse = axis === 0 ? lineIdx : 9 + lineIdx;
+      const lineCells = HOUSES[lineHouse].cells;
+      const inter = [];
+      const lineOnly = [];
+      const srcOnly = [];
+      for (let i = 0; i < 9; i++) {
+        const c = lineCells[i];
+        if (CELL_BOX[c] === b) inter.push(c);
+        else lineOnly.push(c);
+      }
+      for (let i = 0; i < 9; i++) {
+        const c = boxCells[i];
+        if ((axis === 0 ? CELL_ROW[c] : CELL_COL[c]) !== lineIdx) srcOnly.push(c);
+      }
+      BOX_LINE_PAIRS.push(Object.freeze({
+        srcHouse: boxHouse,
+        lineHouse,
+        inter: Uint8Array.from(inter),
+        lineOnly: Uint8Array.from(lineOnly),
+        srcOnly: Uint8Array.from(srcOnly),
+      }));
+    }
+  }
+}
+
+const VEIN_LINE_PAIRS = M_ALPHA_BRIDGES.map((br) => {
+  const set = new Set(br.cells);
+  const lineOnly = Array.from(HOUSES[br.houseIndex].cells).filter((c) => !set.has(c));
+  const srcOnly = M_ALPHA_CELLS_SORTED.filter((c) => !set.has(c));
+  return Object.freeze({
+    srcHouse: VEIN_HOUSE_INDEX,
+    lineHouse: br.houseIndex,
+    inter: Uint8Array.from(br.cells),
+    lineOnly: Uint8Array.from(lineOnly),
+    srcOnly: Uint8Array.from(srcOnly),
+  });
+});
+
+// Pre-allocated scratch buffers (zero per-step heap allocations in solveHuman).
+const workGrid = new Uint8Array(CELL_COUNT);
+const workElim = new Uint16Array(CELL_COUNT);
+const workCand = new Uint16Array(CELL_COUNT);
+const workClassicCand = new Uint16Array(CELL_COUNT);
+const roundPlace = new Uint8Array(CELL_COUNT);
+const roundElim = new Uint16Array(CELL_COUNT);
+const techCounts = new Uint16Array(TECHNIQUE_IDS.length);
+
+const tmpElimCell = new Uint8Array(CELL_COUNT);
+const tmpElimMask = new Uint16Array(CELL_COUNT);
+const rowDigitMask = new Uint16Array(9);
+const colDigitMask = new Uint16Array(9);
+const rowPairA = new Uint8Array(9);
+const rowPairB = new Uint8Array(9);
+const colPairA = new Uint8Array(9);
+const colPairB = new Uint8Array(9);
+const conjPairU = new Uint8Array(64);
+const conjPairV = new Uint8Array(64);
+const conjPairH = new Uint8Array(64);
+const conjAdj = new Uint8Array(CELL_COUNT * 8);
+const conjAdjHouse = new Uint8Array(CELL_COUNT * 8);
+const conjDeg = new Uint8Array(CELL_COUNT);
+const bfsDist = new Int8Array(CELL_COUNT);
+const bfsQueue = new Uint8Array(CELL_COUNT);
+const bfsParent = new Int8Array(CELL_COUNT);
+const bfsViaVein = new Uint8Array(CELL_COUNT);
+const bivalueList = new Uint8Array(CELL_COUNT);
+const trivalueList = new Uint8Array(CELL_COUNT);
+const emptyCells = new Uint8Array(9);
+const digitPosMask = new Uint16Array(10);
+const erCellList = new Uint8Array(9);
+const t1SeenScratch = new Uint8Array(CELL_COUNT);
+
+// Mutable capture state object (never reassigned export let).
+const stepCapture = {
+  active: false,
+  best: null,
+  batchElims: 0,
+};
+
+export function derivedValidMask(grid, idx, mode = 'classic') {
+  if (grid[idx] !== 0) return 0;
+  const peers = isVeinMode(mode) ? PEERS_VEIN[idx] : PEERS_CLASSIC[idx];
+  let used = 0;
+  for (let i = 0; i < peers.length; i++) {
+    const v = grid[peers[i]];
+    if (v >= 1 && v <= 9) used |= DIGIT_BIT[v];
+  }
+  return ALL_DIGITS_MASK & ~used;
+}
+
+export function fillDerivedCandidates(grid, mode, outCand) {
+  const peersTbl = isVeinMode(mode) ? PEERS_VEIN : PEERS_CLASSIC;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (grid[i] !== 0) { outCand[i] = 0; continue; }
+    const peers = peersTbl[i];
+    let used = 0;
+    for (let k = 0; k < peers.length; k++) {
+      const v = grid[peers[k]];
+      if (v >= 1 && v <= 9) used |= DIGIT_BIT[v];
+    }
+    outCand[i] = ALL_DIGITS_MASK & ~used;
+  }
+  return outCand;
+}
+
+export function fillEffectiveCandidates(grid, mode, hintEliminatedMask, outCand) {
+  fillDerivedCandidates(grid, mode, outCand);
+  if (hintEliminatedMask) {
+    for (let i = 0; i < CELL_COUNT; i++) outCand[i] &= ~hintEliminatedMask[i];
+  }
+  return outCand;
+}
+
+function recomputeWorkCandidates(vein) {
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (workGrid[i] !== 0) { workClassicCand[i] = 0; workCand[i] = 0; continue; }
+    const elim = workElim[i];
+    const cPeers = PEERS_CLASSIC[i];
+    let cUsed = 0;
+    for (let k = 0; k < cPeers.length; k++) {
+      const v = workGrid[cPeers[k]];
+      if (v !== 0) cUsed |= DIGIT_BIT[v];
+    }
+    const cMask = (ALL_DIGITS_MASK & ~cUsed) & ~elim;
+    workClassicCand[i] = cMask;
+    if (!vein || IS_VEIN_CELL[i] === 0) {
+      workCand[i] = cMask;
+    } else {
+      let vUsed = cUsed;
+      for (let k = 0; k < 9; k++) {
+        const vc = M_ALPHA_CELLS_SORTED[k];
+        if (vc !== i && workGrid[vc] !== 0) vUsed |= DIGIT_BIT[workGrid[vc]];
+      }
+      workCand[i] = (ALL_DIGITS_MASK & ~vUsed) & ~elim;
+    }
+  }
+}
+
+function isBetterStep(best, cand) {
+  if (!best) return true;
+  if (cand.rank !== best.rank) return cand.rank < best.rank;
+  if (cand.primaryCell !== best.primaryCell) return cand.primaryCell < best.primaryCell;
+  if (cand.primaryDigit !== best.primaryDigit) return cand.primaryDigit < best.primaryDigit;
+  const aLen = cand.targetKey.length;
+  const bLen = best.targetKey.length;
+  if (aLen !== bLen) return aLen > bLen;
+  for (let i = 0; i < aLen; i++) {
+    if (cand.targetKey[i] !== best.targetKey[i]) return cand.targetKey[i] < best.targetKey[i];
+  }
+  return false;
+}
+
+function buildStep(technique, houses, proofCells, placements, eliminations) {
+  const meta = TECHNIQUE_META[technique];
+  let primaryCell = 81;
+  let primaryDigit = 10;
+  const targetKey = [];
+  if (placements.length > 0) {
+    primaryCell = placements[0].cell;
+    primaryDigit = placements[0].digit;
+    targetKey.push(primaryCell * 10 + primaryDigit);
+  } else if (eliminations.length > 0) {
+    eliminations.sort((a, b) => a.cell - b.cell);
+    for (let i = 0; i < eliminations.length; i++) {
+      const e = eliminations[i];
+      const d = LOWEST_DIGIT[e.mask];
+      if (e.cell < primaryCell || (e.cell === primaryCell && d < primaryDigit)) {
+        primaryCell = e.cell;
+        primaryDigit = d;
+      }
+      targetKey.push(e.cell * 512 + e.mask);
+    }
+  }
+  return {
+    technique,
+    techniqueLabel: meta.label,
+    tier: meta.tier,
+    rank: meta.rank,
+    usesVein: meta.usesVein,
+    kind: meta.kind,
+    houses,
+    proofCells,
+    placements,
+    eliminations,
+    primaryCell,
+    primaryDigit,
+    targetKey,
+  };
+}
+
+// Unified zero-alloc batch / structured single-step emitter for elimination techniques.
+function emitElims(tech, nElims, housesFn, proofFn) {
+  if (nElims === 0) return;
+  if (!stepCapture.active) {
+    let hit = 0;
+    for (let i = 0; i < nElims; i++) {
+      const c = tmpElimCell[i];
+      const added = tmpElimMask[i] & ~roundElim[c];
+      if (added !== 0) {
+        roundElim[c] |= added;
+        stepCapture.batchElims += POPCOUNT[added];
+        hit++;
+      }
+    }
+    if (hit > 0) techCounts[TECH_IDX[tech]]++;
+    return;
+  }
+  const elims = [];
+  for (let i = 0; i < nElims; i++) {
+    const m = tmpElimMask[i];
+    elims.push({ cell: tmpElimCell[i], mask: m, digits: maskToDigits(m) });
+  }
+  const step = buildStep(tech, housesFn(), proofFn(), [], elims);
+  if (isBetterStep(stepCapture.best, step)) stepCapture.best = step;
+}
+
+function emitPlacement(tech, cell, digit, housesFn, proofFn) {
+  if (!stepCapture.active) {
+    if (roundPlace[cell] === 0) {
+      roundPlace[cell] = digit;
+      stepCapture.batchElims++;
+      techCounts[TECH_IDX[tech]]++;
+    }
+    return;
+  }
+  const step = buildStep(tech, housesFn(), proofFn(), [{ cell, digit }], []);
+  if (isBetterStep(stepCapture.best, step)) stepCapture.best = step;
+}
+
+// ============================================================================
+// TIER 1: Full House, Hidden Single, Naked Single (Classic vs. Thermal Vein)
+// ============================================================================
+
+function collectT1Classic() {
+  for (let h = 0; h < CLASSIC_HOUSE_COUNT; h++) {
+    const cells = HOUSES[h].cells;
+    let emptyIdx = -1;
+    let empties = 0;
+    let used = 0;
+    for (let k = 0; k < 9; k++) {
+      const c = cells[k];
+      const v = workGrid[c];
+      if (v === 0) { emptyIdx = c; empties++; }
+      else used |= DIGIT_BIT[v];
+    }
+    if (empties === 1) {
+      const rem = ALL_DIGITS_MASK & ~used;
+      if (POPCOUNT[rem] === 1 && (workClassicCand[emptyIdx] & rem) !== 0) {
+        emitPlacement('full_house', emptyIdx, LOWEST_DIGIT[rem], () => [h], () => [emptyIdx]);
+      }
+    }
+  }
+  if (stepCapture.active && stepCapture.best) return;
+
+  for (let h = 0; h < CLASSIC_HOUSE_COUNT; h++) {
+    const cells = HOUSES[h].cells;
+    let placed = 0;
+    for (let k = 0; k < 9; k++) {
+      const v = workGrid[cells[k]];
+      if (v !== 0) placed |= DIGIT_BIT[v];
+    }
+    for (let d = 1; d <= 9; d++) {
+      const bit = DIGIT_BIT[d];
+      if (placed & bit) continue;
+      let hitCell = -1;
+      let hits = 0;
+      for (let k = 0; k < 9; k++) {
+        const c = cells[k];
+        if (workClassicCand[c] & bit) { hitCell = c; hits++; if (hits > 1) break; }
+      }
+      if (hits === 1) emitPlacement('hidden_single', hitCell, d, () => [h], () => [hitCell]);
+    }
+  }
+  if (stepCapture.active && stepCapture.best) return;
+
+  for (let c = 0; c < CELL_COUNT; c++) {
+    if (workGrid[c] !== 0) continue;
+    const m = workClassicCand[c];
+    if (POPCOUNT[m] === 1) {
+      emitPlacement(
+        'naked_single',
+        c,
+        LOWEST_DIGIT[m],
+        () => [CELL_ROW[c], 9 + CELL_COL[c], 18 + CELL_BOX[c]],
+        () => [c],
+      );
+    }
+  }
+}
+
+function collectT1Vein() {
+  const vCells = HOUSES[VEIN_HOUSE_INDEX].cells;
+  let emptyIdx = -1;
+  let empties = 0;
+  let vUsed = 0;
+  for (let k = 0; k < 9; k++) {
+    const c = vCells[k];
+    const v = workGrid[c];
+    if (v === 0) { emptyIdx = c; empties++; }
+    else vUsed |= DIGIT_BIT[v];
+  }
+  if (empties === 1) {
+    const rem = ALL_DIGITS_MASK & ~vUsed;
+    if (POPCOUNT[rem] === 1 && (workCand[emptyIdx] & rem) !== 0) {
+      emitPlacement('full_house_vein', emptyIdx, LOWEST_DIGIT[rem], () => [VEIN_HOUSE_INDEX], () => [emptyIdx]);
+    }
+  }
+  if (stepCapture.active && stepCapture.best) return;
+
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    if (vUsed & bit) continue;
+    let hitCell = -1;
+    let hits = 0;
+    for (let k = 0; k < 9; k++) {
+      const c = vCells[k];
+      if (workCand[c] & bit) { hitCell = c; hits++; if (hits > 1) break; }
+    }
+    if (hits === 1) emitPlacement('hidden_single_vein', hitCell, d, () => [VEIN_HOUSE_INDEX], () => [hitCell]);
+  }
+  if (stepCapture.active && stepCapture.best) return;
+
+  for (let k = 0; k < 9; k++) {
+    const c = M_ALPHA_CELLS_SORTED[k];
+    if (workGrid[c] !== 0) continue;
+    const vm = workCand[c];
+    if (POPCOUNT[vm] === 1 && POPCOUNT[workClassicCand[c]] > 1) {
+      emitPlacement(
+        'naked_single_vein',
+        c,
+        LOWEST_DIGIT[vm],
+        () => [VEIN_HOUSE_INDEX, CELL_ROW[c], 9 + CELL_COL[c], 18 + CELL_BOX[c]],
+        () => {
+          const proof = [c];
+          const blocked = workClassicCand[c] & ~vm;
+          for (let j = 0; j < 9 && proof.length < 4; j++) {
+            const vc = M_ALPHA_CELLS_SORTED[j];
+            if (vc !== c && workGrid[vc] !== 0 && (blocked & DIGIT_BIT[workGrid[vc]])) proof.push(vc);
+          }
+          return proof;
+        },
+      );
+    }
+  }
+  if (stepCapture.active && stepCapture.best) return;
+
+  for (let h = 0; h < CLASSIC_HOUSE_COUNT; h++) {
+    const cells = HOUSES[h].cells;
+    let placed = 0;
+    for (let k = 0; k < 9; k++) {
+      const v = workGrid[cells[k]];
+      if (v !== 0) placed |= DIGIT_BIT[v];
+    }
+    for (let d = 1; d <= 9; d++) {
+      const bit = DIGIT_BIT[d];
+      if (placed & bit) continue;
+      let hitCell = -1;
+      let vHits = 0;
+      let cHits = 0;
+      let blockedCell = -1;
+      for (let k = 0; k < 9; k++) {
+        const c = cells[k];
+        if (workCand[c] & bit) { hitCell = c; vHits++; }
+        if (workClassicCand[c] & bit) {
+          cHits++;
+          if (!(workCand[c] & bit) && blockedCell < 0) blockedCell = c;
+        }
+      }
+      if (vHits === 1 && cHits > 1) {
+        emitPlacement(
+          'hidden_single_vein_peer',
+          hitCell,
+          d,
+          () => [h, VEIN_HOUSE_INDEX],
+          () => {
+            const proof = [hitCell];
+            if (blockedCell >= 0) proof.push(blockedCell);
+            for (let j = 0; j < 9; j++) {
+              const vc = M_ALPHA_CELLS_SORTED[j];
+              if (workGrid[vc] === d) { proof.push(vc); break; }
+            }
+            return proof;
+          },
+        );
+      }
+    }
+  }
+}
+
+// ============================================================================
+// TIER 2: Locked Candidates (Box<->Line & Vein<->Line), Naked/Hidden Pairs
+// ============================================================================
+
+function collectLockedCandidates(veinScope) {
+  const pairs = veinScope ? VEIN_LINE_PAIRS : BOX_LINE_PAIRS;
+  const ptTech = veinScope ? 'locked_candidates_vein_pointing' : 'locked_candidates_pointing';
+  const clTech = veinScope ? 'locked_candidates_vein_claiming' : 'locked_candidates_claiming';
+
+  for (let i = 0; i < pairs.length; i++) {
+    const p = pairs[i];
+    for (let d = 1; d <= 9; d++) {
+      const bit = DIGIT_BIT[d];
+      let ic = 0;
+      for (let k = 0; k < p.inter.length; k++) {
+        if (workCand[p.inter[k]] & bit) ic++;
+      }
+      if (ic < 2) continue;
+
+      let srcOut = false;
+      for (let k = 0; k < p.srcOnly.length; k++) {
+        if (workCand[p.srcOnly[k]] & bit) { srcOut = true; break; }
+      }
+      if (!srcOut) {
+        let n = 0;
+        for (let k = 0; k < p.lineOnly.length; k++) {
+          const c = p.lineOnly[k];
+          if (workCand[c] & bit) { tmpElimCell[n] = c; tmpElimMask[n++] = bit; }
+        }
+        emitElims(ptTech, n, () => [p.srcHouse, p.lineHouse], () => {
+          const pr = [];
+          for (let k = 0; k < p.inter.length; k++) if (workCand[p.inter[k]] & bit) pr.push(p.inter[k]);
+          return pr;
+        });
+      }
+
+      let lineOut = false;
+      for (let k = 0; k < p.lineOnly.length; k++) {
+        if (workCand[p.lineOnly[k]] & bit) { lineOut = true; break; }
+      }
+      if (!lineOut) {
+        let n = 0;
+        for (let k = 0; k < p.srcOnly.length; k++) {
+          const c = p.srcOnly[k];
+          if (workCand[c] & bit) { tmpElimCell[n] = c; tmpElimMask[n++] = bit; }
+        }
+        emitElims(clTech, n, () => [p.lineHouse, p.srcHouse], () => {
+          const pr = [];
+          for (let k = 0; k < p.inter.length; k++) if (workCand[p.inter[k]] & bit) pr.push(p.inter[k]);
+          return pr;
+        });
+      }
+    }
+  }
+}
+
+function collectNakedSubsets(hStart, hEnd, size, tech) {
+  for (let h = hStart; h < hEnd; h++) {
+    const cells = HOUSES[h].cells;
+    let nE = 0;
+    for (let k = 0; k < 9; k++) if (workCand[cells[k]] !== 0) emptyCells[nE++] = cells[k];
+    if (nE <= size) continue;
+
+    if (size === 2) {
+      for (let i = 0; i < nE; i++) {
+        const c1 = emptyCells[i];
+        const m1 = workCand[c1];
+        if (POPCOUNT[m1] !== 2) continue;
+        for (let j = i + 1; j < nE; j++) {
+          const c2 = emptyCells[j];
+          if (workCand[c2] !== m1) continue;
+          let n = 0;
+          for (let k = 0; k < nE; k++) {
+            if (k === i || k === j) continue;
+            const rem = workCand[emptyCells[k]] & m1;
+            if (rem !== 0) { tmpElimCell[n] = emptyCells[k]; tmpElimMask[n++] = rem; }
+          }
+          emitElims(tech, n, () => [h], () => [c1, c2]);
+        }
+      }
+    } else if (size === 3) {
+      for (let i = 0; i < nE; i++) {
+        const m1 = workCand[emptyCells[i]];
+        if (POPCOUNT[m1] < 2 || POPCOUNT[m1] > 3) continue;
+        for (let j = i + 1; j < nE; j++) {
+          const m2 = workCand[emptyCells[j]];
+          if (POPCOUNT[m2] < 2 || POPCOUNT[m2] > 3) continue;
+          const u12 = m1 | m2;
+          if (POPCOUNT[u12] > 3) continue;
+          for (let l = j + 1; l < nE; l++) {
+            const m3 = workCand[emptyCells[l]];
+            if (POPCOUNT[m3] < 2 || POPCOUNT[m3] > 3) continue;
+            const u = u12 | m3;
+            if (POPCOUNT[u] !== 3) continue;
+            let n = 0;
+            for (let k = 0; k < nE; k++) {
+              if (k === i || k === j || k === l) continue;
+              const rem = workCand[emptyCells[k]] & u;
+              if (rem !== 0) { tmpElimCell[n] = emptyCells[k]; tmpElimMask[n++] = rem; }
+            }
+            emitElims(tech, n, () => [h], () => [emptyCells[i], emptyCells[j], emptyCells[l]]);
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < nE; i++) {
+        const m1 = workCand[emptyCells[i]];
+        if (POPCOUNT[m1] < 2 || POPCOUNT[m1] > 4) continue;
+        for (let j = i + 1; j < nE; j++) {
+          const m2 = workCand[emptyCells[j]];
+          if (POPCOUNT[m2] < 2 || POPCOUNT[m2] > 4) continue;
+          const u12 = m1 | m2;
+          if (POPCOUNT[u12] > 4) continue;
+          for (let l = j + 1; l < nE; l++) {
+            const m3 = workCand[emptyCells[l]];
+            if (POPCOUNT[m3] < 2 || POPCOUNT[m3] > 4) continue;
+            const u123 = u12 | m3;
+            if (POPCOUNT[u123] > 4) continue;
+            for (let q = l + 1; q < nE; q++) {
+              const m4 = workCand[emptyCells[q]];
+              if (POPCOUNT[m4] < 2 || POPCOUNT[m4] > 4) continue;
+              const u = u123 | m4;
+              if (POPCOUNT[u] !== 4) continue;
+              let n = 0;
+              for (let k = 0; k < nE; k++) {
+                if (k === i || k === j || k === l || k === q) continue;
+                const rem = workCand[emptyCells[k]] & u;
+                if (rem !== 0) { tmpElimCell[n] = emptyCells[k]; tmpElimMask[n++] = rem; }
+              }
+              emitElims(tech, n, () => [h], () => [emptyCells[i], emptyCells[j], emptyCells[l], emptyCells[q]]);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+function collectHiddenSubsets(hStart, hEnd, size, tech) {
+  for (let h = hStart; h < hEnd; h++) {
+    const cells = HOUSES[h].cells;
+    for (let d = 1; d <= 9; d++) {
+      const bit = DIGIT_BIT[d];
+      let pm = 0;
+      for (let k = 0; k < 9; k++) if (workCand[cells[k]] & bit) pm |= (1 << k);
+      digitPosMask[d] = pm;
+    }
+
+    if (size === 2) {
+      for (let d1 = 1; d1 <= 8; d1++) {
+        const p1 = digitPosMask[d1];
+        if (POPCOUNT[p1] !== 2) continue;
+        for (let d2 = d1 + 1; d2 <= 9; d2++) {
+          if (digitPosMask[d2] !== p1) continue;
+          const keep = DIGIT_BIT[d1] | DIGIT_BIT[d2];
+          let n = 0;
+          for (let k = 0; k < 9; k++) {
+            if (p1 & (1 << k)) {
+              const rem = workCand[cells[k]] & ~keep;
+              if (rem !== 0) { tmpElimCell[n] = cells[k]; tmpElimMask[n++] = rem; }
+            }
+          }
+          emitElims(tech, n, () => [h], () => {
+            const pr = [];
+            for (let k = 0; k < 9; k++) if (p1 & (1 << k)) pr.push(cells[k]);
+            return pr;
+          });
+        }
+      }
+    } else {
+      for (let d1 = 1; d1 <= 7; d1++) {
+        const p1 = digitPosMask[d1];
+        if (POPCOUNT[p1] < 2 || POPCOUNT[p1] > 3) continue;
+        for (let d2 = d1 + 1; d2 <= 8; d2++) {
+          const p2 = digitPosMask[d2];
+          if (POPCOUNT[p2] < 2 || POPCOUNT[p2] > 3) continue;
+          const u12 = p1 | p2;
+          if (POPCOUNT[u12] > 3) continue;
+          for (let d3 = d2 + 1; d3 <= 9; d3++) {
+            const p3 = digitPosMask[d3];
+            if (POPCOUNT[p3] < 2 || POPCOUNT[p3] > 3) continue;
+            const uPos = u12 | p3;
+            if (POPCOUNT[uPos] !== 3) continue;
+            const keep = DIGIT_BIT[d1] | DIGIT_BIT[d2] | DIGIT_BIT[d3];
+            let n = 0;
+            for (let k = 0; k < 9; k++) {
+              if (uPos & (1 << k)) {
+                const rem = workCand[cells[k]] & ~keep;
+                if (rem !== 0) { tmpElimCell[n] = cells[k]; tmpElimMask[n++] = rem; }
+              }
+            }
+            emitElims(tech, n, () => [h], () => {
+              const pr = [];
+              for (let k = 0; k < 9; k++) if (uPos & (1 << k)) pr.push(cells[k]);
+              return pr;
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
+// ============================================================================
+// TIER 3 & 4 SHARED HELPERS: Line Masks & Conjugate Pairs
+// ============================================================================
+
+function buildLineDigitMasks(d) {
+  const bit = DIGIT_BIT[d];
+  rowDigitMask.fill(0);
+  colDigitMask.fill(0);
+  for (let r = 0; r < 9; r++) {
+    const base = r * 9;
+    let rm = 0;
+    for (let c = 0; c < 9; c++) {
+      if (workCand[base + c] & bit) { rm |= (1 << c); colDigitMask[c] |= (1 << r); }
+    }
+    rowDigitMask[r] = rm;
+  }
+}
+
+function buildConjugatePairs(d, hCount) {
+  const bit = DIGIT_BIT[d];
+  let count = 0;
+  for (let h = 0; h < hCount; h++) {
+    const cells = HOUSES[h].cells;
+    let u = -1;
+    let v = -1;
+    let hits = 0;
+    for (let k = 0; k < 9; k++) {
+      const c = cells[k];
+      if (workCand[c] & bit) {
+        if (hits === 0) u = c;
+        else if (hits === 1) v = c;
+        hits++;
+        if (hits > 2) break;
+      }
+    }
+    if (hits === 2) {
+      conjPairU[count] = u;
+      conjPairV[count] = v;
+      conjPairH[count] = h;
+      count++;
+    }
+  }
+  return count;
+}
+
+// ============================================================================
+// TIER 3: X-Wing, Skyscraper, 2-String Kite, Vein-Bridged Turbot Fish
+// ============================================================================
+
+function collectXWing() {
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    buildLineDigitMasks(d);
+    for (let axis = 0; axis < 2; axis++) {
+      const lm = axis === 0 ? rowDigitMask : colDigitMask;
+      for (let a1 = 0; a1 < 8; a1++) {
+        const m1 = lm[a1];
+        if (POPCOUNT[m1] !== 2) continue;
+        for (let a2 = a1 + 1; a2 < 9; a2++) {
+          if (lm[a2] !== m1) continue;
+          const b1 = LOWEST_DIGIT[m1] - 1;
+          const b2 = LOWEST_DIGIT[m1 & ~(1 << b1)] - 1;
+          let n = 0;
+          for (let a = 0; a < 9; a++) {
+            if (a === a1 || a === a2) continue;
+            const t1 = axis === 0 ? a * 9 + b1 : b1 * 9 + a;
+            const t2 = axis === 0 ? a * 9 + b2 : b2 * 9 + a;
+            if (workCand[t1] & bit) { tmpElimCell[n] = t1; tmpElimMask[n++] = bit; }
+            if (workCand[t2] & bit) { tmpElimCell[n] = t2; tmpElimMask[n++] = bit; }
+          }
+          emitElims(
+            'x_wing',
+            n,
+            () => (axis === 0 ? [a1, a2, 9 + b1, 9 + b2] : [9 + a1, 9 + a2, b1, b2]),
+            () => (axis === 0
+              ? [a1 * 9 + b1, a1 * 9 + b2, a2 * 9 + b1, a2 * 9 + b2]
+              : [b1 * 9 + a1, b1 * 9 + a2, b2 * 9 + a1, b2 * 9 + a2]),
+          );
+        }
+      }
+    }
+  }
+}
+
+function collectSkyscraper() {
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    buildLineDigitMasks(d);
+    for (let axis = 0; axis < 2; axis++) {
+      const lm = axis === 0 ? rowDigitMask : colDigitMask;
+      for (let a1 = 0; a1 < 8; a1++) {
+        const m1 = lm[a1];
+        if (POPCOUNT[m1] !== 2) continue;
+        for (let a2 = a1 + 1; a2 < 9; a2++) {
+          const m2 = lm[a2];
+          if (POPCOUNT[m2] !== 2) continue;
+          const shared = m1 & m2;
+          if (POPCOUNT[shared] !== 1) continue;
+          const sh = LOWEST_DIGIT[shared] - 1;
+          const b1 = LOWEST_DIGIT[m1 & ~shared] - 1;
+          const b2 = LOWEST_DIGIT[m2 & ~shared] - 1;
+          const roof1 = axis === 0 ? a1 * 9 + b1 : b1 * 9 + a1;
+          const roof2 = axis === 0 ? a2 * 9 + b2 : b2 * 9 + a2;
+          const base1 = axis === 0 ? a1 * 9 + sh : sh * 9 + a1;
+          const base2 = axis === 0 ? a2 * 9 + sh : sh * 9 + a2;
+          const peers1 = PEERS_CLASSIC[roof1];
+          const off2 = roof2 * CELL_COUNT;
+          let n = 0;
+          for (let k = 0; k < peers1.length; k++) {
+            const t = peers1[k];
+            if (t !== roof2 && ADJ_CLASSIC[off2 + t] === 1 && (workCand[t] & bit)) {
+              tmpElimCell[n] = t;
+              tmpElimMask[n++] = bit;
+            }
+          }
+          emitElims(
+            'skyscraper',
+            n,
+            () => (axis === 0 ? [a1, a2, 9 + sh] : [9 + a1, 9 + a2, sh]),
+            () => [base1, roof1, base2, roof2].sort((x, y) => x - y),
+          );
+        }
+      }
+    }
+  }
+}
+
+function collectTwoStringKite() {
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    buildLineDigitMasks(d);
+    let rCnt = 0;
+    let cCnt = 0;
+    for (let i = 0; i < 9; i++) {
+      const rm = rowDigitMask[i];
+      if (POPCOUNT[rm] === 2) {
+        const c1 = LOWEST_DIGIT[rm] - 1;
+        const c2 = LOWEST_DIGIT[rm & ~(1 << c1)] - 1;
+        rowPairA[rCnt] = i * 9 + c1;
+        rowPairB[rCnt++] = i * 9 + c2;
+      }
+      const cm = colDigitMask[i];
+      if (POPCOUNT[cm] === 2) {
+        const r1 = LOWEST_DIGIT[cm] - 1;
+        const r2 = LOWEST_DIGIT[cm & ~(1 << r1)] - 1;
+        colPairA[cCnt] = r1 * 9 + i;
+        colPairB[cCnt++] = r2 * 9 + i;
+      }
+    }
+
+    for (let ri = 0; ri < rCnt; ri++) {
+      const ra = rowPairA[ri];
+      const rb = rowPairB[ri];
+      for (let ci = 0; ci < cCnt; ci++) {
+        const ca = colPairA[ci];
+        const cb = colPairB[ci];
+        if (ra === ca || ra === cb || rb === ca || rb === cb) continue;
+        for (let m = 0; m < 4; m++) {
+          const linkR = (m & 1) ? rb : ra;
+          const freeR = (m & 1) ? ra : rb;
+          const linkC = (m & 2) ? cb : ca;
+          const freeC = (m & 2) ? ca : cb;
+          if (CELL_BOX[linkR] !== CELL_BOX[linkC]) continue;
+          const peersR = PEERS_CLASSIC[freeR];
+          const offC = freeC * CELL_COUNT;
+          let n = 0;
+          for (let k = 0; k < peersR.length; k++) {
+            const t = peersR[k];
+            if (t !== freeC && t !== linkR && t !== linkC && ADJ_CLASSIC[offC + t] === 1 && (workCand[t] & bit)) {
+              tmpElimCell[n] = t;
+              tmpElimMask[n++] = bit;
+            }
+          }
+          emitElims(
+            'two_string_kite',
+            n,
+            () => [CELL_ROW[freeR], 9 + CELL_COL[freeC], 18 + CELL_BOX[linkR]],
+            () => [freeR, linkR, linkC, freeC].sort((x, y) => x - y),
+          );
+        }
+      }
+    }
+  }
+}
+
+function collectVeinTurbotFish() {
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    const pCnt = buildConjugatePairs(d, TOTAL_HOUSE_COUNT);
+    if (pCnt < 2) continue;
+    for (let i = 0; i < pCnt; i++) {
+      const u1 = conjPairU[i];
+      const v1 = conjPairV[i];
+      const h1 = conjPairH[i];
+      for (let j = i + 1; j < pCnt; j++) {
+        const u2 = conjPairU[j];
+        const v2 = conjPairV[j];
+        const h2 = conjPairH[j];
+        if (u1 === u2 || u1 === v2 || v1 === u2 || v1 === v2) continue;
+        const pairVein = (h1 === VEIN_HOUSE_INDEX || h2 === VEIN_HOUSE_INDEX);
+        const parallel = (h1 < 9 && h2 < 9) || (h1 >= 9 && h1 < 18 && h2 >= 9 && h2 < 18);
+        const tech = parallel ? 'vein_skyscraper' : 'vein_two_string_kite';
+
+        for (let m = 0; m < 4; m++) {
+          const end1 = (m & 1) ? v1 : u1;
+          const free1 = (m & 1) ? u1 : v1;
+          const end2 = (m & 2) ? v2 : u2;
+          const free2 = (m & 2) ? u2 : v2;
+          if (ADJ_VEIN[end1 * CELL_COUNT + end2] !== 1) continue;
+          const weakVein = ADJ_CLASSIC[end1 * CELL_COUNT + end2] === 0;
+          const peers1 = PEERS_VEIN[free1];
+          const off1 = free1 * CELL_COUNT;
+          const off2 = free2 * CELL_COUNT;
+          let n = 0;
+          for (let k = 0; k < peers1.length; k++) {
+            const t = peers1[k];
+            if (t === free2 || t === end1 || t === end2) continue;
+            if (ADJ_VEIN[off2 + t] !== 1 || !(workCand[t] & bit)) continue;
+            if (!pairVein && !weakVein && ADJ_CLASSIC[off1 + t] === 1 && ADJ_CLASSIC[off2 + t] === 1) continue;
+            tmpElimCell[n] = t;
+            tmpElimMask[n++] = bit;
+          }
+          emitElims(
+            tech,
+            n,
+            () => {
+              const hs = [h1];
+              if (h2 !== h1) hs.push(h2);
+              if (!hs.includes(VEIN_HOUSE_INDEX)) hs.push(VEIN_HOUSE_INDEX);
+              return hs;
+            },
+            () => [free1, end1, end2, free2].sort((x, y) => x - y),
+          );
+        }
+      }
+    }
+  }
+}
+
+// ============================================================================
+// TIER 4: XY-Wing, XYZ-Wing, W-Wing, Swordfish, Empty Rectangle, Simple Coloring
+// ============================================================================
+
+function collectXYWing(veinScope) {
+  const tech = veinScope ? 'vein_xy_wing' : 'xy_wing';
+  const adj = veinScope ? ADJ_VEIN : ADJ_CLASSIC;
+  const peersTbl = veinScope ? PEERS_VEIN : PEERS_CLASSIC;
+  let bCnt = 0;
+  for (let c = 0; c < CELL_COUNT; c++) if (POPCOUNT[workCand[c]] === 2) bivalueList[bCnt++] = c;
+  if (bCnt < 3) return;
+
+  for (let pi = 0; pi < bCnt; pi++) {
+    const p = bivalueList[pi];
+    const mP = workCand[p];
+    const pOff = p * CELL_COUNT;
+    for (let i = 0; i < bCnt; i++) {
+      if (i === pi) continue;
+      const w1 = bivalueList[i];
+      if (adj[pOff + w1] !== 1) continue;
+      const m1 = workCand[w1];
+      const sh1 = mP & m1;
+      if (POPCOUNT[sh1] !== 1) continue;
+      const zBit = m1 & ~mP;
+      const need2 = (mP & ~sh1) | zBit;
+      for (let j = i + 1; j < bCnt; j++) {
+        if (j === pi) continue;
+        const w2 = bivalueList[j];
+        if (workCand[w2] !== need2 || adj[pOff + w2] !== 1) continue;
+        const edgeVein = veinScope && (ADJ_CLASSIC[pOff + w1] === 0 || ADJ_CLASSIC[pOff + w2] === 0);
+        const peers1 = peersTbl[w1];
+        const off1 = w1 * CELL_COUNT;
+        const off2 = w2 * CELL_COUNT;
+        let n = 0;
+        for (let k = 0; k < peers1.length; k++) {
+          const t = peers1[k];
+          if (t === p || t === w2 || adj[off2 + t] !== 1 || !(workCand[t] & zBit)) continue;
+          if (veinScope && !edgeVein && ADJ_CLASSIC[off1 + t] === 1 && ADJ_CLASSIC[off2 + t] === 1) continue;
+          tmpElimCell[n] = t;
+          tmpElimMask[n++] = zBit;
+        }
+        emitElims(tech, n, () => (veinScope ? [VEIN_HOUSE_INDEX] : []), () => [p, w1, w2]);
+      }
+    }
+  }
+}
+
+function collectXYZWing(veinScope) {
+  const tech = veinScope ? 'vein_xyz_wing' : 'xyz_wing';
+  const adj = veinScope ? ADJ_VEIN : ADJ_CLASSIC;
+  const peersTbl = veinScope ? PEERS_VEIN : PEERS_CLASSIC;
+  let bCnt = 0;
+  let tCnt = 0;
+  for (let c = 0; c < CELL_COUNT; c++) {
+    const pc = POPCOUNT[workCand[c]];
+    if (pc === 2) bivalueList[bCnt++] = c;
+    else if (pc === 3) trivalueList[tCnt++] = c;
+  }
+  if (bCnt < 2 || tCnt < 1) return;
+
+  for (let pi = 0; pi < tCnt; pi++) {
+    const p = trivalueList[pi];
+    const mP = workCand[p];
+    const pOff = p * CELL_COUNT;
+    for (let i = 0; i < bCnt; i++) {
+      const w1 = bivalueList[i];
+      if (adj[pOff + w1] !== 1) continue;
+      const m1 = workCand[w1];
+      if ((m1 & mP) !== m1) continue;
+      for (let j = i + 1; j < bCnt; j++) {
+        const w2 = bivalueList[j];
+        if (adj[pOff + w2] !== 1) continue;
+        const m2 = workCand[w2];
+        if (m2 === m1 || (m2 & mP) !== m2) continue;
+        const zBit = m1 & m2;
+        if (POPCOUNT[zBit] !== 1) continue;
+        const edgeVein = veinScope && (ADJ_CLASSIC[pOff + w1] === 0 || ADJ_CLASSIC[pOff + w2] === 0);
+        const peersP = peersTbl[p];
+        const off1 = w1 * CELL_COUNT;
+        const off2 = w2 * CELL_COUNT;
+        let n = 0;
+        for (let k = 0; k < peersP.length; k++) {
+          const t = peersP[k];
+          if (t === w1 || t === w2 || adj[off1 + t] !== 1 || adj[off2 + t] !== 1 || !(workCand[t] & zBit)) continue;
+          if (
+            veinScope && !edgeVein &&
+            ADJ_CLASSIC[pOff + t] === 1 && ADJ_CLASSIC[off1 + t] === 1 && ADJ_CLASSIC[off2 + t] === 1
+          ) continue;
+          tmpElimCell[n] = t;
+          tmpElimMask[n++] = zBit;
+        }
+        emitElims(tech, n, () => (veinScope ? [VEIN_HOUSE_INDEX] : []), () => [p, w1, w2]);
+      }
+    }
+  }
+}
+
+function collectWWing(veinScope) {
+  const tech = veinScope ? 'vein_w_wing' : 'w_wing';
+  const adj = veinScope ? ADJ_VEIN : ADJ_CLASSIC;
+  const peersTbl = veinScope ? PEERS_VEIN : PEERS_CLASSIC;
+  const hCount = veinScope ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+  let bCnt = 0;
+  for (let c = 0; c < CELL_COUNT; c++) if (POPCOUNT[workCand[c]] === 2) bivalueList[bCnt++] = c;
+  if (bCnt < 2) return;
+
+  for (let linkD = 1; linkD <= 9; linkD++) {
+    const linkBit = DIGIT_BIT[linkD];
+    const pCnt = buildConjugatePairs(linkD, hCount);
+    if (pCnt === 0) continue;
+    for (let i = 0; i < bCnt; i++) {
+      const a = bivalueList[i];
+      const m = workCand[a];
+      if (!(m & linkBit)) continue;
+      const elimBit = m & ~linkBit;
+      const aOff = a * CELL_COUNT;
+      for (let j = i + 1; j < bCnt; j++) {
+        const b = bivalueList[j];
+        if (workCand[b] !== m) continue;
+        const bOff = b * CELL_COUNT;
+        for (let pi = 0; pi < pCnt; pi++) {
+          const u = conjPairU[pi];
+          const v = conjPairV[pi];
+          const h = conjPairH[pi];
+          if (u === a || u === b || v === a || v === b) continue;
+          const p1 = adj[aOff + u] === 1 && adj[bOff + v] === 1;
+          const p2 = adj[aOff + v] === 1 && adj[bOff + u] === 1;
+          if (!p1 && !p2) continue;
+          const c1 = h !== VEIN_HOUSE_INDEX && ADJ_CLASSIC[aOff + u] === 1 && ADJ_CLASSIC[bOff + v] === 1;
+          const c2 = h !== VEIN_HOUSE_INDEX && ADJ_CLASSIC[aOff + v] === 1 && ADJ_CLASSIC[bOff + u] === 1;
+          const linkVein = !(c1 || c2);
+          const peersA = peersTbl[a];
+          let n = 0;
+          for (let k = 0; k < peersA.length; k++) {
+            const t = peersA[k];
+            if (t === b || adj[bOff + t] !== 1 || !(workCand[t] & elimBit)) continue;
+            if (veinScope && !linkVein && ADJ_CLASSIC[aOff + t] === 1 && ADJ_CLASSIC[bOff + t] === 1) continue;
+            tmpElimCell[n] = t;
+            tmpElimMask[n++] = elimBit;
+          }
+          emitElims(
+            tech,
+            n,
+            () => (veinScope && h !== VEIN_HOUSE_INDEX ? [h, VEIN_HOUSE_INDEX] : [h]),
+            () => [a, b, u, v],
+          );
+        }
+      }
+    }
+  }
+}
+
+function collectSwordfish() {
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    buildLineDigitMasks(d);
+    for (let axis = 0; axis < 2; axis++) {
+      const lm = axis === 0 ? rowDigitMask : colDigitMask;
+      for (let a1 = 0; a1 < 7; a1++) {
+        const m1 = lm[a1];
+        if (POPCOUNT[m1] < 2 || POPCOUNT[m1] > 3) continue;
+        for (let a2 = a1 + 1; a2 < 8; a2++) {
+          const m2 = lm[a2];
+          if (POPCOUNT[m2] < 2 || POPCOUNT[m2] > 3) continue;
+          const u12 = m1 | m2;
+          if (POPCOUNT[u12] > 3) continue;
+          for (let a3 = a2 + 1; a3 < 9; a3++) {
+            const m3 = lm[a3];
+            if (POPCOUNT[m3] < 2 || POPCOUNT[m3] > 3) continue;
+            const u = u12 | m3;
+            if (POPCOUNT[u] !== 3) continue;
+            let n = 0;
+            for (let b = 0; b < 9; b++) {
+              if (!(u & (1 << b))) continue;
+              for (let a = 0; a < 9; a++) {
+                if (a === a1 || a === a2 || a === a3) continue;
+                const t = axis === 0 ? a * 9 + b : b * 9 + a;
+                if (workCand[t] & bit) { tmpElimCell[n] = t; tmpElimMask[n++] = bit; }
+              }
+            }
+            emitElims(
+              'swordfish',
+              n,
+              () => {
+                const hs = axis === 0 ? [a1, a2, a3] : [9 + a1, 9 + a2, 9 + a3];
+                for (let b = 0; b < 9; b++) if (u & (1 << b)) hs.push(axis === 0 ? 9 + b : b);
+                return hs;
+              },
+              () => {
+                const pr = [];
+                for (let b = 0; b < 9; b++) {
+                  if (!(u & (1 << b))) continue;
+                  if (m1 & (1 << b)) pr.push(axis === 0 ? a1 * 9 + b : b * 9 + a1);
+                  if (m2 & (1 << b)) pr.push(axis === 0 ? a2 * 9 + b : b * 9 + a2);
+                  if (m3 & (1 << b)) pr.push(axis === 0 ? a3 * 9 + b : b * 9 + a3);
+                }
+                return pr;
+              },
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+function collectEmptyRectangle() {
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    buildLineDigitMasks(d);
+    for (let b = 0; b < 9; b++) {
+      const boxCells = HOUSES[18 + b].cells;
+      let bCnt = 0;
+      let rM = 0;
+      let cM = 0;
+      for (let k = 0; k < 9; k++) {
+        const c = boxCells[k];
+        if (workCand[c] & bit) {
+          erCellList[bCnt++] = c;
+          rM |= (1 << CELL_ROW[c]);
+          cM |= (1 << CELL_COL[c]);
+        }
+      }
+      if (bCnt < 2 || POPCOUNT[rM] < 2 || POPCOUNT[cM] < 2) continue;
+      const br = ((b / 3) | 0) * 3;
+      const bc = (b % 3) * 3;
+
+      for (let dr = 0; dr < 3; dr++) {
+        const erR = br + dr;
+        for (let dc = 0; dc < 3; dc++) {
+          const erC = bc + dc;
+          let ok = true;
+          for (let k = 0; k < bCnt; k++) {
+            if (CELL_ROW[erCellList[k]] !== erR && CELL_COL[erCellList[k]] !== erC) { ok = false; break; }
+          }
+          if (!ok) continue;
+
+          for (let axis = 0; axis < 2; axis++) {
+            // axis 0: external col pair hitting erR; axis 1: external row pair hitting erC
+            const lm = axis === 0 ? colDigitMask : rowDigitMask;
+            const bStart = axis === 0 ? bc : br;
+            const erLine = axis === 0 ? erR : erC;
+            for (let line = 0; line < 9; line++) {
+              if (line >= bStart && line < bStart + 3) continue;
+              const m = lm[line];
+              if (POPCOUNT[m] !== 2 || !(m & (1 << erLine))) continue;
+              const other = LOWEST_DIGIT[m & ~(1 << erLine)] - 1;
+              const uCell = axis === 0 ? erR * 9 + line : line * 9 + erC;
+              const vCell = axis === 0 ? other * 9 + line : line * 9 + other;
+              if (CELL_BOX[vCell] === b) continue;
+              const target = axis === 0 ? other * 9 + erC : erR * 9 + other;
+              if (CELL_BOX[target] === b || target === vCell || !(workCand[target] & bit)) continue;
+              tmpElimCell[0] = target;
+              tmpElimMask[0] = bit;
+              emitElims(
+                'empty_rectangle',
+                1,
+                () => [18 + b, axis === 0 ? 9 + line : line, erR, 9 + erC],
+                () => {
+                  const pr = [uCell, vCell];
+                  for (let k = 0; k < bCnt && pr.length < 4; k++) pr.push(erCellList[k]);
+                  return pr;
+                },
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// Simple Coloring (<= 4 strong links, CD-WF1-03 compliant).
+// Exact shortest-path parity (dist 1/3 Trap, dist 2/4 Wrap) guarantees 9! & symmetry invariance.
+function collectSimpleColoring(veinScope) {
+  const tech = veinScope ? 'vein_simple_coloring' : 'simple_coloring';
+  const adj = veinScope ? ADJ_VEIN : ADJ_CLASSIC;
+  const peersTbl = veinScope ? PEERS_VEIN : PEERS_CLASSIC;
+  const hCount = veinScope ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+
+  for (let d = 1; d <= 9; d++) {
+    const bit = DIGIT_BIT[d];
+    const pCnt = buildConjugatePairs(d, hCount);
+    if (pCnt < 1) continue;
+    if (!veinScope && pCnt < 2) continue;
+
+    conjDeg.fill(0);
+    for (let i = 0; i < pCnt; i++) {
+      const u = conjPairU[i];
+      const v = conjPairV[i];
+      const h = conjPairH[i];
+      for (let dir = 0; dir < 2; dir++) {
+        const a = dir === 0 ? u : v;
+        const b = dir === 0 ? v : u;
+        const da = conjDeg[a];
+        let found = -1;
+        for (let k = 0; k < da; k++) if (conjAdj[a * 8 + k] === b) { found = k; break; }
+        if (found < 0 && da < 8) {
+          conjAdj[a * 8 + da] = b;
+          conjAdjHouse[a * 8 + da] = h;
+          conjDeg[a] = da + 1;
+        } else if (found >= 0 && conjAdjHouse[a * 8 + found] === VEIN_HOUSE_INDEX && h !== VEIN_HOUSE_INDEX) {
+          conjAdjHouse[a * 8 + found] = h;
+        }
+      }
+    }
+
+    for (let s = 0; s < CELL_COUNT; s++) {
+      if (conjDeg[s] === 0) continue;
+      bfsDist.fill(-1);
+      bfsViaVein.fill(0);
+      bfsDist[s] = 0;
+      bfsParent[s] = -1;
+      let qH = 0;
+      let qT = 0;
+      bfsQueue[qT++] = s;
+      while (qH < qT) {
+        const cur = bfsQueue[qH++];
+        const dist = bfsDist[cur];
+        if (dist >= 4) continue;
+        const deg = conjDeg[cur];
+        const base = cur * 8;
+        const curV = bfsViaVein[cur];
+        for (let k = 0; k < deg; k++) {
+          const nxt = conjAdj[base + k];
+          const nxtV = curV | (conjAdjHouse[base + k] === VEIN_HOUSE_INDEX ? 1 : 0);
+          if (bfsDist[nxt] === -1) {
+            bfsDist[nxt] = dist + 1;
+            bfsParent[nxt] = cur;
+            bfsViaVein[nxt] = nxtV;
+            bfsQueue[qT++] = nxt;
+          } else if (bfsDist[nxt] === dist + 1 && bfsViaVein[nxt] === 1 && nxtV === 0) {
+            bfsViaVein[nxt] = 0;
+            bfsParent[nxt] = cur;
+          }
+        }
+      }
+
+      const sOff = s * CELL_COUNT;
+      const peersS = peersTbl[s];
+      for (let t = s + 1; t < CELL_COUNT; t++) {
+        const dist = bfsDist[t];
+        if (dist <= 0) continue;
+        const pathVein = bfsViaVein[t] === 1;
+        if (dist === 2 || dist === 4) {
+          if (adj[sOff + t] !== 1) continue;
+          if (veinScope && !pathVein && ADJ_CLASSIC[sOff + t] === 1) continue;
+          let n = 0;
+          if (workCand[s] & bit) { tmpElimCell[n] = s; tmpElimMask[n++] = bit; }
+          if (workCand[t] & bit) { tmpElimCell[n] = t; tmpElimMask[n++] = bit; }
+          emitElims(
+            tech,
+            n,
+            () => (veinScope ? [VEIN_HOUSE_INDEX] : []),
+            () => {
+              const pr = [];
+              let cur = t;
+              while (cur >= 0 && pr.length < 4) { pr.push(cur); cur = bfsParent[cur]; }
+              return pr;
+            },
+          );
+        } else if (dist === 1 || dist === 3) {
+          const tOff = t * CELL_COUNT;
+          let n = 0;
+          for (let k = 0; k < peersS.length; k++) {
+            const w = peersS[k];
+            if (w === t || adj[tOff + w] !== 1 || !(workCand[w] & bit)) continue;
+            if (veinScope && !pathVein && ADJ_CLASSIC[sOff + w] === 1 && ADJ_CLASSIC[tOff + w] === 1) continue;
+            tmpElimCell[n] = w;
+            tmpElimMask[n++] = bit;
+          }
+          emitElims(
+            tech,
+            n,
+            () => (veinScope ? [VEIN_HOUSE_INDEX] : []),
+            () => {
+              const pr = [];
+              let cur = t;
+              while (cur >= 0 && pr.length < 4) { pr.push(cur); cur = bfsParent[cur]; }
+              return pr;
+            },
+          );
+        }
+      }
+    }
+  }
+}
+
+// ============================================================================
+// DISPATCHERS & PUBLIC API
+// ============================================================================
+
+function runTierScope(tier, veinScope, singleStep) {
+  stepCapture.active = singleStep;
+  stepCapture.best = null;
+  stepCapture.batchElims = 0;
+
+  if (tier === 1) {
+    if (!singleStep) roundPlace.fill(0);
+    if (veinScope) collectT1Vein();
+    else collectT1Classic();
+    return singleStep ? stepCapture.best : stepCapture.batchElims;
+  }
+
+  if (!singleStep) roundElim.fill(0);
+  const hStart = veinScope ? VEIN_HOUSE_INDEX : 0;
+  const hEnd = veinScope ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
+
+  if (tier === 2) {
+    collectLockedCandidates(veinScope);
+    if (singleStep && stepCapture.best) return stepCapture.best;
+    collectNakedSubsets(hStart, hEnd, 2, veinScope ? 'naked_pair_vein' : 'naked_pair');
+    if (singleStep && stepCapture.best) return stepCapture.best;
+    collectHiddenSubsets(hStart, hEnd, 2, veinScope ? 'hidden_pair_vein' : 'hidden_pair');
+    return singleStep ? stepCapture.best : stepCapture.batchElims;
+  }
+
+  if (tier === 3) {
+    collectNakedSubsets(hStart, hEnd, 3, veinScope ? 'naked_triple_vein' : 'naked_triple');
+    if (singleStep && stepCapture.best) return stepCapture.best;
+    collectHiddenSubsets(hStart, hEnd, 3, veinScope ? 'hidden_triple_vein' : 'hidden_triple');
+    if (singleStep && stepCapture.best) return stepCapture.best;
+    collectNakedSubsets(hStart, hEnd, 4, veinScope ? 'naked_quad_vein' : 'naked_quad');
+    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (!veinScope) {
+      collectXWing();
+      if (singleStep && stepCapture.best) return stepCapture.best;
+      collectSkyscraper();
+      if (singleStep && stepCapture.best) return stepCapture.best;
+      collectTwoStringKite();
+    } else {
+      collectVeinTurbotFish();
+    }
+    return singleStep ? stepCapture.best : stepCapture.batchElims;
+  }
+
+  collectXYWing(veinScope);
+  if (singleStep && stepCapture.best) return stepCapture.best;
+  collectXYZWing(veinScope);
+  if (singleStep && stepCapture.best) return stepCapture.best;
+  collectWWing(veinScope);
+  if (singleStep && stepCapture.best) return stepCapture.best;
+  if (!veinScope) {
+    collectSwordfish();
+    if (singleStep && stepCapture.best) return stepCapture.best;
+    collectEmptyRectangle();
+    if (singleStep && stepCapture.best) return stepCapture.best;
+  }
+  collectSimpleColoring(veinScope);
+  return singleStep ? stepCapture.best : stepCapture.batchElims;
+}
+
+export function solveHuman(gridInput, mode = 'classic', opts = {}) {
+  const vein = isVeinMode(mode);
+  const maxAllowedTier = opts.maxTier || 4;
+  let givenCount = 0;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const v = gridInput[i] | 0;
+    workGrid[i] = v;
+    workElim[i] = opts.hintEliminatedMask ? (opts.hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
+    if (v !== 0) givenCount++;
+  }
+  techCounts.fill(0);
+
+  const peersTbl = vein ? PEERS_VEIN : PEERS_CLASSIC;
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const v = workGrid[i];
+    if (v === 0) continue;
+    const peers = peersTbl[i];
+    for (let k = 0; k < peers.length; k++) {
+      if (workGrid[peers[k]] === v) {
+        return {
+          solved: false,
+          mode: vein ? 'vein' : 'classic',
+          givenCount,
+          filledCount: givenCount,
+          maxTier: 0,
+          maxVeinTier: 0,
+          veinSteps: 0,
+          turn1Singles: 0,
+          postCruxSingles: CELL_COUNT - givenCount,
+          cruxProgress: 0,
+          rounds: 0,
+          techniquesUsed: {},
+          solution: null,
+        };
+      }
+    }
+  }
+
+  recomputeWorkCandidates(vein);
+  let turn1Singles = 0;
+  t1SeenScratch.fill(0);
+  runTierScope(1, false, false);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    if (roundPlace[i] !== 0) { t1SeenScratch[i] = 1; turn1Singles++; }
+  }
+  if (vein) {
+    runTierScope(1, true, false);
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (roundPlace[i] !== 0 && t1SeenScratch[i] === 0) { t1SeenScratch[i] = 1; turn1Singles++; }
+    }
+  }
+  techCounts.fill(0);
+
+  let filled = givenCount;
+  let maxTier = 0;
+  let maxVeinTier = 0;
+  let veinSteps = 0;
+  let rounds = 0;
+  let lastNonT1Filled = givenCount;
+  let lastMaxTierFilled = givenCount;
+  let sawNonT1 = false;
+
+  while (filled < CELL_COUNT) {
+    recomputeWorkCandidates(vein);
+    let dead = false;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (workGrid[i] === 0 && workCand[i] === 0) { dead = true; break; }
+    }
+    if (dead) break;
+
+    let applied = false;
+    for (let tier = 1; !applied && tier <= maxAllowedTier; tier++) {
+      const scopes = vein ? 2 : 1;
+      for (let sc = 0; sc < scopes; sc++) {
+        const veinScope = sc === 1;
+        const count = runTierScope(tier, veinScope, false);
+        if (count > 0) {
+          if (tier === 1) {
+            for (let i = 0; i < CELL_COUNT; i++) {
+              if (roundPlace[i] !== 0 && workGrid[i] === 0) {
+                workGrid[i] = roundPlace[i];
+                workElim[i] = 0;
+                filled++;
+              }
+            }
+          } else {
+            for (let i = 0; i < CELL_COUNT; i++) workElim[i] |= roundElim[i];
+            if (tier > maxTier) lastMaxTierFilled = filled;
+            else if (tier === maxTier) lastMaxTierFilled = filled;
+            lastNonT1Filled = filled;
+            sawNonT1 = true;
+          }
+          if (tier > maxTier) maxTier = tier;
+          if (veinScope) {
+            if (tier > maxVeinTier) maxVeinTier = tier;
+            veinSteps++;
+          }
+          rounds++;
+          applied = true;
+          break;
+        }
+      }
+    }
+    if (!applied) break;
+  }
+
+  const solved = filled === CELL_COUNT;
+  const totalBlanks = CELL_COUNT - givenCount;
+  const techniquesUsed = {};
+  for (let i = 0; i < TECHNIQUE_IDS.length; i++) {
+    if (techCounts[i] > 0) techniquesUsed[TECHNIQUE_IDS[i]] = techCounts[i];
+  }
+
+  return {
+    solved,
+    mode: vein ? 'vein' : 'classic',
+    givenCount,
+    filledCount: filled,
+    maxTier,
+    maxVeinTier,
+    veinSteps,
+    turn1Singles,
+    postCruxSingles: solved ? (sawNonT1 ? (CELL_COUNT - lastNonT1Filled) : 0) : (CELL_COUNT - filled),
+    cruxProgress: totalBlanks > 0 && sawNonT1 ? (lastMaxTierFilled - givenCount) / totalBlanks : 0,
+    rounds,
+    techniquesUsed,
+    solution: solved ? Uint8Array.from(workGrid) : null,
+  };
+}
+
+export function findNextStep(gridInput, mode = 'classic', hintEliminatedMask = null, maxAllowedTier = 4) {
+  const vein = isVeinMode(mode);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    workGrid[i] = gridInput[i] | 0;
+    workElim[i] = hintEliminatedMask ? (hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
+  }
+  recomputeWorkCandidates(vein);
+
+  for (let tier = 1; tier <= maxAllowedTier; tier++) {
+    const cStep = runTierScope(tier, false, true);
+    if (cStep) return cStep;
+    if (vein) {
+      const vStep = runTierScope(tier, true, true);
+      if (vStep) return vStep;
+    }
+  }
+  return null;
+}

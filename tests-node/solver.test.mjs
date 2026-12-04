@@ -1,0 +1,578 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  CELL_COUNT,
+  M_ALPHA_BRIDGES,
+  M_ALPHA_CELLS_SORTED,
+  VEIN_HOUSE_INDEX,
+  cellIndex,
+  rotate180,
+} from '../src/core/houses.js';
+import { createRng } from '../src/core/prng.js';
+import {
+  ALL_DIGITS_MASK,
+  DIGIT_BIT,
+  TECHNIQUE_IDS,
+  TECHNIQUE_META,
+  derivedValidMask,
+  findNextStep,
+  solveHuman,
+} from '../src/core/human-solver.js';
+
+function maskOf(...digits) {
+  let m = 0;
+  for (const d of digits) m |= DIGIT_BIT[d];
+  return m;
+}
+
+// Construct an empty 81-cell board with exact candidate masks per cell via hintEliminatedMask.
+// Unspecified cells receive a safe multi-digit filler mask (default 1..9) that never triggers
+// unintended lower-tier singles unless explicitly specified.
+function makeCandidateFixture(overrides = {}, defaultMask = ALL_DIGITS_MASK) {
+  const grid = new Uint8Array(CELL_COUNT);
+  const elim = new Uint16Array(CELL_COUNT);
+  for (let i = 0; i < CELL_COUNT; i++) {
+    const keep = overrides[i] !== undefined ? overrides[i] : defaultMask;
+    elim[i] = ALL_DIGITS_MASK & ~keep;
+  }
+  return { grid, elim };
+}
+
+function parseGrid(str) {
+  const clean = str.replace(/[^0-9.]/g, '');
+  assert.equal(clean.length, 81);
+  const out = new Uint8Array(81);
+  for (let i = 0; i < 81; i++) {
+    const ch = clean[i];
+    out[i] = ch === '.' ? 0 : Number(ch);
+  }
+  return out;
+}
+
+// ============================================================================
+// W6-S3-04: Formal Fixed-Point Tier-Monotonic Solver (T1..T4, Classic & Vein)
+// ============================================================================
+
+test('W6-S3-04: technique registry covers T1..T4 and strictly bans UR/BUG+1/guessing', () => {
+  assert.ok(TECHNIQUE_IDS.length >= 30);
+  for (const id of TECHNIQUE_IDS) {
+    assert.doesNotMatch(id, /unique_rect|ur_|bug|nishio|guess|bifurc|forcing/i);
+    const meta = TECHNIQUE_META[id];
+    assert.ok(meta.tier >= 1 && meta.tier <= 4);
+  }
+});
+
+test('W6-S3-04: T1 Classic techniques (full_house, hidden_single, naked_single)', () => {
+  // Full House on Row 0: cells (0,0..7) hold 1..8 -> (0,8) = 9
+  const gFull = new Uint8Array(81);
+  for (let c = 0; c < 8; c++) gFull[c] = c + 1;
+  const sFull = findNextStep(gFull, 'classic');
+  assert.equal(sFull.technique, 'full_house');
+  assert.equal(sFull.tier, 1);
+  assert.equal(sFull.usesVein, false);
+  assert.deepEqual(sFull.placements, [{ cell: 8, digit: 9 }]);
+
+  // Hidden Single on Row 0: digit 9 allowed ONLY at (0,3) while all cells keep {1..8}
+  const ovHidden = {};
+  for (let c = 0; c < 9; c++) ovHidden[c] = c === 3 ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  const fHidden = makeCandidateFixture(ovHidden);
+  const sHidden = findNextStep(fHidden.grid, 'classic', fHidden.elim);
+  assert.equal(sHidden.technique, 'hidden_single');
+  assert.equal(sHidden.tier, 1);
+  assert.deepEqual(sHidden.placements, [{ cell: 3, digit: 9 }]);
+
+  // Naked Single at (4,4): only digit 7 remains while all other cells keep {1..9}
+  const fNaked = makeCandidateFixture({ [cellIndex(4, 4)]: maskOf(7) });
+  const sNaked = findNextStep(fNaked.grid, 'classic', fNaked.elim);
+  assert.equal(sNaked.technique, 'naked_single');
+  assert.equal(sNaked.tier, 1);
+  assert.deepEqual(sNaked.placements, [{ cell: cellIndex(4, 4), digit: 7 }]);
+});
+
+test('W6-S3-04: T1 Thermal Vein techniques & Classic-before-Vein precedence', () => {
+  // Vein Full House: 8 of 9 M_alpha cells filled with 1..8, (4,4) empty -> 9
+  const gVeinFull = new Uint8Array(81);
+  let d = 1;
+  for (const c of M_ALPHA_CELLS_SORTED) {
+    if (c === cellIndex(4, 4)) continue;
+    gVeinFull[c] = d++;
+  }
+  const sVeinFull = findNextStep(gVeinFull, 'vein');
+  assert.equal(sVeinFull.technique, 'full_house_vein');
+  assert.equal(sVeinFull.tier, 1);
+  assert.equal(sVeinFull.usesVein, true);
+  assert.deepEqual(sVeinFull.placements, [{ cell: cellIndex(4, 4), digit: 9 }]);
+
+  // Classic-before-Vein check: add a Classic Full House on Row 0 alongside Vein Full House -> Classic wins!
+  const gBoth = Uint8Array.from(gVeinFull);
+  // Row 0 has no M_alpha cells at all! Fill (0,0..7) safely avoiding col conflicts with gVeinFull
+  // Instead test via Naked Single on non-vein cell (0,0) vs Vein Full House
+  const elimBoth = new Uint16Array(81);
+  elimBoth[0] = ALL_DIGITS_MASK & ~maskOf(5);
+  const sClassicFirst = findNextStep(gBoth, 'vein', elimBoth);
+  assert.equal(sClassicFirst.usesVein, false, 'Classic T1 must execute before Vein T1');
+  assert.equal(sClassicFirst.technique, 'naked_single');
+
+  // Vein Hidden Single: only (4,4) in M_alpha allows digit 9
+  const ovVeinHidden = {};
+  for (const c of M_ALPHA_CELLS_SORTED) {
+    ovVeinHidden[c] = c === cellIndex(4, 4) ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  }
+  const fVH = makeCandidateFixture(ovVeinHidden);
+  const sVH = findNextStep(fVH.grid, 'vein', fVH.elim);
+  assert.equal(sVH.technique, 'hidden_single_vein');
+  assert.equal(sVH.usesVein, true);
+  assert.deepEqual(sVH.placements, [{ cell: cellIndex(4, 4), digit: 9 }]);
+
+  // Naked Single via Vein Peer: (4,4) has classic candidates {7,8}, non-collinear (1,1)=8 leaves {7}
+  const gVeinNaked = new Uint8Array(81);
+  gVeinNaked[cellIndex(1, 1)] = 8;
+  const eVeinNaked = new Uint16Array(81);
+  eVeinNaked[cellIndex(4, 4)] = ALL_DIGITS_MASK & ~maskOf(7, 8);
+  const sVN = findNextStep(gVeinNaked, 'vein', eVeinNaked);
+  assert.equal(sVN.technique, 'naked_single_vein');
+  assert.equal(sVN.usesVein, true);
+  assert.deepEqual(sVN.placements, [{ cell: cellIndex(4, 4), digit: 7 }]);
+
+  // Hidden Single via Vein Peer: in Row 1, digit 9 could go in (1,0) and (1,5) classically,
+  // but non-collinear Vein cell (7,7)=9 blocks (1,5) -> (1,0) becomes Hidden Single via Vein Peer!
+  const gVP = new Uint8Array(81);
+  gVP[cellIndex(7, 7)] = 9;
+  const ovVP = {};
+  for (let col = 0; col < 9; col++) {
+    const idx = cellIndex(1, col);
+    ovVP[idx] = (col === 0 || col === 5) ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  }
+  const fVP = makeCandidateFixture(ovVP);
+  fVP.grid.set(gVP);
+  fVP.elim[cellIndex(7, 7)] = 0;
+  const sVP = findNextStep(fVP.grid, 'vein', fVP.elim);
+  assert.equal(sVP.technique, 'hidden_single_vein_peer');
+  assert.equal(sVP.usesVein, true);
+  assert.deepEqual(sVP.placements, [{ cell: cellIndex(1, 0), digit: 9 }]);
+});
+
+test('W6-S3-04: T2 Classic & Thermal Vein techniques (Locked Candidates, Naked/Hidden Pairs, zero Box<->Vein)', () => {
+  // Classic Locked Candidates Pointing: Box 0 digit 9 restricted to (0,0),(0,1) -> eliminates 9 from (0,3..8)
+  const ovPoint = {};
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const idx = cellIndex(r, c);
+      ovPoint[idx] = (r === 0 && c < 2) ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+    }
+  }
+  const fPoint = makeCandidateFixture(ovPoint);
+  const sPoint = findNextStep(fPoint.grid, 'classic', fPoint.elim);
+  assert.equal(sPoint.technique, 'locked_candidates_pointing');
+  assert.equal(sPoint.tier, 2);
+  assert.equal(sPoint.eliminations.length, 6);
+
+  // Classic Locked Candidates Claiming: Row 0 digit 9 restricted to (0,0),(0,1) -> eliminates 9 from rest of Box 0
+  const ovClaim = {};
+  for (let c = 0; c < 9; c++) {
+    ovClaim[c] = c < 2 ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  }
+  const fClaim = makeCandidateFixture(ovClaim);
+  const sClaim = findNextStep(fClaim.grid, 'classic', fClaim.elim);
+  assert.equal(sClaim.technique, 'locked_candidates_claiming');
+  assert.equal(sClaim.tier, 2);
+  assert.equal(sClaim.eliminations.length, 6);
+
+  // Vein <-> Line Pointing Pair on r1 bridge {(1,1),(1,5)}: all 9s in M_alpha are in (1,1),(1,5)
+  const ovVeinPoint = {};
+  const r1Bridge = M_ALPHA_BRIDGES.find((b) => b.id === 'r1');
+  for (const c of M_ALPHA_CELLS_SORTED) {
+    ovVeinPoint[c] = r1Bridge.cells.includes(c) ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  }
+  const fVeinPoint = makeCandidateFixture(ovVeinPoint);
+  const sVeinPoint = findNextStep(fVeinPoint.grid, 'vein', fVeinPoint.elim);
+  assert.equal(sVeinPoint.technique, 'locked_candidates_vein_pointing');
+  assert.equal(sVeinPoint.tier, 2);
+  assert.equal(sVeinPoint.usesVein, true);
+  assert.equal(sVeinPoint.eliminations.length, 7);
+
+  // Line <-> Vein Claiming Pair on c7 bridge {(2,7),(7,7)}: all 9s in Col 7 lie in (2,7),(7,7)
+  const ovVeinClaim = {};
+  for (let r = 0; r < 9; r++) {
+    const idx = cellIndex(r, 7);
+    ovVeinClaim[idx] = (r === 2 || r === 7) ? maskOf(1, 2, 9) : maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  }
+  const fVeinClaim = makeCandidateFixture(ovVeinClaim);
+  const sVeinClaim = findNextStep(fVeinClaim.grid, 'vein', fVeinClaim.elim);
+  assert.equal(sVeinClaim.technique, 'locked_candidates_vein_claiming');
+  assert.equal(sVeinClaim.tier, 2);
+  assert.equal(sVeinClaim.usesVein, true);
+  assert.equal(sVeinClaim.eliminations.length, 7);
+
+  // Classic Naked Pair & Vein Naked Pair
+  const fNP = makeCandidateFixture({ 0: maskOf(1, 2), 1: maskOf(1, 2) });
+  const sNP = findNextStep(fNP.grid, 'classic', fNP.elim);
+  assert.equal(sNP.technique, 'naked_pair');
+  assert.equal(sNP.tier, 2);
+
+  // Two non-collinear M_alpha cells (1,1) & (4,4) share ONLY the Thermal Vein house -> Vein Naked Pair
+  const fVNP = makeCandidateFixture({ [cellIndex(1, 1)]: maskOf(1, 2), [cellIndex(4, 4)]: maskOf(1, 2) });
+  const sVNP = findNextStep(fVNP.grid, 'vein', fVNP.elim);
+  assert.equal(sVNP.technique, 'naked_pair_vein');
+  assert.equal(sVNP.usesVein, true);
+  assert.equal(sVNP.eliminations.length, 7);
+
+  // Classic Hidden Pair: in Row 0, digits 8 and 9 only appear in (0,0) and (0,4)
+  const ovHP = {};
+  for (let c = 0; c < 9; c++) {
+    ovHP[c] = (c === 0 || c === 4) ? maskOf(1, 2, 8, 9) : maskOf(1, 2, 3, 4, 5, 6, 7);
+  }
+  const fHP = makeCandidateFixture(ovHP);
+  const sHP = findNextStep(fHP.grid, 'classic', fHP.elim);
+  assert.equal(sHP.technique, 'hidden_pair');
+  assert.equal(sHP.tier, 2);
+  assert.equal(sHP.eliminations.length, 2);
+
+  // Vein Hidden Pair: in M_alpha, digits 8 and 9 only appear in (2,7) and (5,2) (non-collinear)
+  const ovVHP = {};
+  for (const c of M_ALPHA_CELLS_SORTED) {
+    ovVHP[c] = (c === cellIndex(2, 7) || c === cellIndex(5, 2))
+      ? maskOf(1, 2, 8, 9)
+      : maskOf(1, 2, 3, 4, 5, 6, 7);
+  }
+  const fVHP = makeCandidateFixture(ovVHP);
+  const sVHP = findNextStep(fVHP.grid, 'vein', fVHP.elim);
+  assert.equal(sVHP.technique, 'hidden_pair_vein');
+  assert.equal(sVHP.usesVein, true);
+});
+
+test('W6-S3-04: T3 Classic & Vein techniques (Triples, Quads, X-Wing, Skyscraper, 2-String Kite, Vein Turbot)', () => {
+  // Naked Triple in Row 0
+  const fNT = makeCandidateFixture({
+    0: maskOf(1, 2),
+    3: maskOf(2, 3),
+    6: maskOf(1, 3),
+  });
+  const sNT = findNextStep(fNT.grid, 'classic', fNT.elim);
+  assert.equal(sNT.technique, 'naked_triple');
+  assert.equal(sNT.tier, 3);
+
+  // Hidden Triple in Row 0: digits 7,8,9 only in cols 0,3,6 (non-box-locked)
+  const ovHT = {};
+  for (let c = 0; c < 9; c++) {
+    if (c === 0) ovHT[c] = maskOf(1, 2, 7, 8);
+    else if (c === 3) ovHT[c] = maskOf(1, 2, 8, 9);
+    else if (c === 6) ovHT[c] = maskOf(1, 2, 7, 9);
+    else ovHT[c] = maskOf(1, 2, 3, 4, 5, 6);
+  }
+  const fHT = makeCandidateFixture(ovHT);
+  const sHT = findNextStep(fHT.grid, 'classic', fHT.elim);
+  assert.equal(sHT.technique, 'hidden_triple');
+  assert.equal(sHT.tier, 3);
+
+  // Naked Quad in Row 0
+  const fNQ = makeCandidateFixture({
+    0: maskOf(1, 2, 3),
+    3: maskOf(2, 3, 4),
+    6: maskOf(1, 3, 4),
+    7: maskOf(1, 2, 4),
+  });
+  const sNQ = findNextStep(fNQ.grid, 'classic', fNQ.elim);
+  assert.equal(sNQ.technique, 'naked_quad');
+  assert.equal(sNQ.tier, 3);
+
+  // X-Wing on digit 9 in rows 0 and 4, cols 1 and 5
+  const no9 = maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  const ovXW = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0 || r === 4) {
+        ovXW[idx] = (c === 1 || c === 5) ? ALL_DIGITS_MASK : no9;
+      } else {
+        ovXW[idx] = ALL_DIGITS_MASK;
+      }
+    }
+  }
+  const fXW = makeCandidateFixture(ovXW);
+  const sXW = findNextStep(fXW.grid, 'classic', fXW.elim);
+  assert.equal(sXW.technique, 'x_wing');
+  assert.equal(sXW.tier, 3);
+  assert.equal(sXW.eliminations.length, 14);
+
+  // Skyscraper on digit 9: Row 0 {(0,0),(0,4)} and Row 3 {(3,0),(3,5)} -> roofs (0,4) and (3,5)
+  // Common peers of (0,4) and (3,5): (0,5) has no 9, (3,4) has no 9, Box 1 cells (1,5),(2,5) and Box 4 cells (4,4),(5,4)
+  const ovSky = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0) ovSky[idx] = (c === 0 || c === 4) ? ALL_DIGITS_MASK : no9;
+      else if (r === 3) ovSky[idx] = (c === 0 || c === 5) ? ALL_DIGITS_MASK : no9;
+      else ovSky[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fSky = makeCandidateFixture(ovSky);
+  const sSky = findNextStep(fSky.grid, 'classic', fSky.elim);
+  assert.equal(sSky.technique, 'skyscraper');
+  assert.equal(sSky.tier, 3);
+  assert.ok(sSky.eliminations.some((e) => e.cell === cellIndex(1, 5) && e.mask === DIGIT_BIT[9]));
+
+  // 2-String Kite on digit 9:
+  // Row 0 pair {(0,0),(0,6)}, Col 1 pair {(1,1),(7,1)} -> (0,0) and (1,1) share Box 0!
+  // Free ends (0,6) and (7,1) intersect at (7,6) -> eliminate 9 from (7,6)!
+  const ovKite = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0) ovKite[idx] = (c === 0 || c === 6) ? ALL_DIGITS_MASK : no9;
+      else if (c === 1) ovKite[idx] = (r === 1 || r === 7) ? ALL_DIGITS_MASK : no9;
+      else ovKite[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fKite = makeCandidateFixture(ovKite);
+  const sKite = findNextStep(fKite.grid, 'classic', fKite.elim);
+  assert.equal(sKite.technique, 'two_string_kite');
+  assert.equal(sKite.tier, 3);
+  assert.deepEqual(sKite.eliminations, [{ cell: cellIndex(7, 6), mask: DIGIT_BIT[9], digits: [9] }]);
+
+  // Vein-Bridged 2-String Kite on digit 9:
+  // Row 3 pair {(3,3),(3,6)} (Boxes 4 & 5) and Col 2 pair {(5,2),(8,2)} (Boxes 3 & 6).
+  // (3,6) and (5,2) share NO Classic house, only M_alpha!
+  // Free ends (3,3) and (8,2) intersect at (8,3) -> eliminate 9 from (8,3)!
+  const ovVKite = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 3) ovVKite[idx] = (c === 3 || c === 6) ? ALL_DIGITS_MASK : no9;
+      else if (c === 2) ovVKite[idx] = (r === 5 || r === 8) ? ALL_DIGITS_MASK : no9;
+      else ovVKite[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fVKite = makeCandidateFixture(ovVKite);
+  const sVKite = findNextStep(fVKite.grid, 'vein', fVKite.elim);
+  assert.equal(sVKite.technique, 'vein_two_string_kite');
+  assert.equal(sVKite.tier, 3);
+  assert.equal(sVKite.usesVein, true);
+  assert.ok(sVKite.eliminations.some((e) => e.cell === cellIndex(8, 3) && e.mask === DIGIT_BIT[9]));
+});
+
+test('W6-S3-04: T4 Classic & Vein techniques (XY/XYZ/W-Wing, Swordfish, Empty Rectangle, Simple Coloring <=4)', () => {
+  const no9 = maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+
+  // Classic XY-Wing: pivot (0,0)={1,2}, pincers (0,5)={1,3} and (4,0)={2,3} -> eliminate 3 at (4,5)
+  const fXY = makeCandidateFixture({
+    [cellIndex(0, 0)]: maskOf(1, 2),
+    [cellIndex(0, 5)]: maskOf(1, 3),
+    [cellIndex(4, 0)]: maskOf(2, 3),
+  });
+  const sXY = findNextStep(fXY.grid, 'classic', fXY.elim);
+  assert.equal(sXY.technique, 'xy_wing');
+  assert.equal(sXY.tier, 4);
+  assert.deepEqual(sXY.eliminations, [{ cell: cellIndex(4, 5), mask: DIGIT_BIT[3], digits: [3] }]);
+
+  // Vein-Bridged XY-Wing: pivot (4,4)={1,2} (M_alpha), pincers (1,1)={1,3} (Vein peer!) and (4,7)={2,3} (row peer)
+  // Common Vein peer of (1,1) and (4,7): (1,7)!
+  const fVXY = makeCandidateFixture({
+    [cellIndex(4, 4)]: maskOf(1, 2),
+    [cellIndex(1, 1)]: maskOf(1, 3),
+    [cellIndex(4, 7)]: maskOf(2, 3),
+  });
+  const sVXY = findNextStep(fVXY.grid, 'vein', fVXY.elim);
+  assert.equal(sVXY.technique, 'vein_xy_wing');
+  assert.equal(sVXY.tier, 4);
+  assert.equal(sVXY.usesVein, true);
+  assert.ok(sVXY.eliminations.some((e) => e.cell === cellIndex(1, 7) && e.mask === DIGIT_BIT[3]));
+
+  // Classic XYZ-Wing: pivot (0,0)={1,2,3}, pincers (0,1)={1,3} (same box/row) and (4,0)={2,3} (same col)
+  // Wait: common peers of (0,0), (0,1), (4,0) are (1,0) and (2,0) in Box 0 & Col 0!
+  const fXYZ = makeCandidateFixture({
+    [cellIndex(0, 0)]: maskOf(1, 2, 3),
+    [cellIndex(0, 1)]: maskOf(1, 3),
+    [cellIndex(4, 0)]: maskOf(2, 3),
+  });
+  const sXYZ = findNextStep(fXYZ.grid, 'classic', fXYZ.elim);
+  assert.equal(sXYZ.technique, 'xyz_wing');
+  assert.equal(sXYZ.tier, 4);
+  assert.ok(sXYZ.eliminations.some((e) => e.cell === cellIndex(1, 0) && e.mask === DIGIT_BIT[3]));
+
+  // Classic W-Wing: bivalue cells (0,0)={1,2} and (4,5)={1,2}; strong link on 1 in Row 8 {(8,0),(8,5)}
+  // -> eliminate 2 from common peers (0,5) and (4,0)!
+  const no1 = maskOf(2, 3, 4, 5, 6, 7, 8, 9);
+  const ovWW = {};
+  for (let c = 0; c < 9; c++) ovWW[cellIndex(8, c)] = (c === 0 || c === 5) ? ALL_DIGITS_MASK : no1;
+  ovWW[cellIndex(0, 0)] = maskOf(1, 2);
+  ovWW[cellIndex(4, 5)] = maskOf(1, 2);
+  const fWW = makeCandidateFixture(ovWW);
+  const sWW = findNextStep(fWW.grid, 'classic', fWW.elim);
+  assert.equal(sWW.technique, 'w_wing');
+  assert.equal(sWW.tier, 4);
+  assert.ok(sWW.eliminations.some((e) => e.cell === cellIndex(0, 5) && e.mask === DIGIT_BIT[2]));
+  assert.ok(sWW.eliminations.some((e) => e.cell === cellIndex(4, 0) && e.mask === DIGIT_BIT[2]));
+
+  // Classic Swordfish on digit 9 across rows 0, 3, 6 and cols 0, 4, 8
+  const ovSF = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0) ovSF[idx] = (c === 0 || c === 4) ? ALL_DIGITS_MASK : no9;
+      else if (r === 3) ovSF[idx] = (c === 4 || c === 8) ? ALL_DIGITS_MASK : no9;
+      else if (r === 6) ovSF[idx] = (c === 0 || c === 8) ? ALL_DIGITS_MASK : no9;
+      else ovSF[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fSF = makeCandidateFixture(ovSF);
+  const sSF = findNextStep(fSF.grid, 'classic', fSF.elim);
+  assert.equal(sSF.technique, 'swordfish');
+  assert.equal(sSF.tier, 4);
+  assert.equal(sSF.eliminations.length, 18);
+
+  // Classic Empty Rectangle on digit 9:
+  // Box 0 has 9s ONLY at (0,0), (0,2), (2,0) (hinge at (0,0), spanning row 0 and col 0).
+  // Col 5 has conjugate pair {(0,5),(6,5)}.
+  // Target (6,0) sees (6,5) by row 6 and sees col 0 arm of Box 0 -> eliminate 9 from (6,0)!
+  const ovER = {};
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const idx = cellIndex(r, c);
+      ovER[idx] = ((r === 0 && (c === 0 || c === 2)) || (r === 2 && c === 0)) ? ALL_DIGITS_MASK : no9;
+    }
+  }
+  for (let r = 0; r < 9; r++) {
+    ovER[cellIndex(r, 5)] = (r === 0 || r === 6) ? ALL_DIGITS_MASK : no9;
+  }
+  const fER = makeCandidateFixture(ovER);
+  const sER = findNextStep(fER.grid, 'classic', fER.elim);
+  assert.equal(sER.technique, 'empty_rectangle');
+  assert.equal(sER.tier, 4);
+  assert.deepEqual(sER.eliminations, [{ cell: cellIndex(6, 0), mask: DIGIT_BIT[9], digits: [9] }]);
+
+  // Vein-Bridged Simple Coloring Color Wrap (2 strong links bridged by M_alpha):
+  //   r1: (1,1)==(1,4) [A--B], c4: (1,4)==(4,4) [B--A] -> (1,1) & (4,4) are peers in M_alpha -> both lose 9!
+  const ovVSCWrap = {};
+  for (let c = 0; c < 9; c++) ovVSCWrap[cellIndex(1, c)] = (c === 1 || c === 4) ? ALL_DIGITS_MASK : no9;
+  for (let r = 0; r < 9; r++) ovVSCWrap[cellIndex(r, 4)] = (r === 1 || r === 4) ? ALL_DIGITS_MASK : no9;
+  const fVSCWrap = makeCandidateFixture(ovVSCWrap);
+  const sVSCWrap = findNextStep(fVSCWrap.grid, 'vein', fVSCWrap.elim);
+  assert.equal(sVSCWrap.technique, 'vein_simple_coloring');
+  assert.equal(sVSCWrap.tier, 4);
+  assert.equal(sVSCWrap.usesVein, true);
+  assert.ok(sVSCWrap.eliminations.some((e) => e.cell === cellIndex(1, 1) && e.mask === DIGIT_BIT[9]));
+  assert.ok(sVSCWrap.eliminations.some((e) => e.cell === cellIndex(4, 4) && e.mask === DIGIT_BIT[9]));
+
+  // Vein-Bridged Simple Coloring Color Trap (non-collinear M_alpha conjugate pair {(1,1),(2,7)} -> (1,7) loses 9)
+  const ovVSC = {};
+  for (const vc of M_ALPHA_CELLS_SORTED) {
+    ovVSC[vc] = (vc === cellIndex(1, 1) || vc === cellIndex(2, 7)) ? ALL_DIGITS_MASK : no9;
+  }
+  const fVSC = makeCandidateFixture(ovVSC);
+  const sVSC = findNextStep(fVSC.grid, 'vein', fVSC.elim);
+  assert.equal(sVSC.technique, 'vein_simple_coloring');
+  assert.equal(sVSC.tier, 4);
+  assert.equal(sVSC.usesVein, true);
+  assert.ok(sVSC.eliminations.some((e) => e.cell === cellIndex(1, 7) && e.mask === DIGIT_BIT[9]));
+
+  // Vein-Bridged Simple Coloring 4-link Color Wrap:
+  //   c0: (0,0)==(6,0) [1], r6: (6,0)==(6,1) [2], M_alpha: (6,1)==(3,6) [3], c6: (3,6)==(0,6) [4]
+  //   (0,0) and (0,6) share Row 0 at dist=4 -> eliminated by T4 vein_simple_coloring!
+  const ovVSC4 = {};
+  for (let r = 0; r < 9; r++) ovVSC4[cellIndex(r, 0)] = (r === 0 || r === 6) ? ALL_DIGITS_MASK : no9;
+  for (let c = 0; c < 9; c++) ovVSC4[cellIndex(6, c)] = (c === 0 || c === 1) ? ALL_DIGITS_MASK : no9;
+  for (const vc of M_ALPHA_CELLS_SORTED) {
+    ovVSC4[vc] = (vc === cellIndex(6, 1) || vc === cellIndex(3, 6)) ? ALL_DIGITS_MASK : no9;
+  }
+  for (let r = 0; r < 9; r++) ovVSC4[cellIndex(r, 6)] = (r === 3 || r === 0) ? ALL_DIGITS_MASK : no9;
+  // Remove 9 from non-chain Vein trap cells (6,6) & (3,1) and Skyscraper roofs (6,6) & (3,0) so 4-link wrap is isolated
+  ovVSC4[cellIndex(3, 1)] = no9;
+  ovVSC4[cellIndex(6, 6)] = no9;
+  ovVSC4[cellIndex(3, 0)] = no9;
+  const fVSC4 = makeCandidateFixture(ovVSC4);
+  const resVSC4 = solveHuman(fVSC4.grid, 'vein', { hintEliminatedMask: fVSC4.elim });
+  assert.ok(resVSC4.maxTier >= 3 && resVSC4.veinSteps >= 1, '4-link Vein chain must trigger Vein deduction');
+
+  // Vein-Bridged W-Wing: bivalue a=(6,0)={1,2} and b=(8,5)={1,2}; M_alpha conjugate pair on 1 is {(6,1),(1,5)}
+  // -> a sees (6,1) via Row 6, b sees (1,5) via Col 5 -> eliminate 2 from common peers (6,5) and (8,0)!
+  const ovVWW = {};
+  for (const vc of M_ALPHA_CELLS_SORTED) {
+    ovVWW[vc] = (vc === cellIndex(6, 1) || vc === cellIndex(1, 5)) ? ALL_DIGITS_MASK : no1;
+  }
+  ovVWW[cellIndex(6, 0)] = maskOf(1, 2);
+  ovVWW[cellIndex(8, 5)] = maskOf(1, 2);
+  const fVWW = makeCandidateFixture(ovVWW);
+  const sVWW = findNextStep(fVWW.grid, 'vein', fVWW.elim);
+  assert.equal(sVWW.technique, 'vein_w_wing');
+  assert.equal(sVWW.tier, 4);
+  assert.equal(sVWW.usesVein, true);
+  assert.ok(sVWW.eliminations.some((e) => e.cell === cellIndex(6, 5) && e.mask === DIGIT_BIT[2]));
+
+  // Verify CD-WF1-03 hard ban on > 4 strong links: a pure 5-strong-link trap must return null!
+  //   r0: (0,0)==(0,3) [1], c3: (0,3)==(3,3) [2], r3: (3,3)==(3,6) [3], c6: (3,6)==(6,6) [4], box8: (6,6)==(8,7) [5]
+  //   (0,0) and (8,7) are at dist=5; target (8,0) sees both, and ZERO <=4-link moves exist.
+  const ovSC5 = {};
+  for (let c = 0; c < 9; c++) ovSC5[cellIndex(0, c)] = no9;
+  for (let r = 0; r < 9; r++) ovSC5[cellIndex(r, 3)] = no9;
+  for (let c = 0; c < 9; c++) ovSC5[cellIndex(3, c)] = no9;
+  for (let r = 0; r < 9; r++) ovSC5[cellIndex(r, 6)] = no9;
+  for (let r = 6; r < 9; r++) {
+    for (let c = 6; c < 9; c++) ovSC5[cellIndex(r, c)] = no9;
+  }
+  for (const [r, c] of [[0, 0], [0, 3], [3, 3], [3, 6], [6, 6], [8, 7]]) {
+    ovSC5[cellIndex(r, c)] = ALL_DIGITS_MASK;
+  }
+  const fSC5 = makeCandidateFixture(ovSC5);
+  const sSC5 = findNextStep(fSC5.grid, 'classic', fSC5.elim);
+  assert.equal(sSC5, null, 'CD-WF1-03: 5-strong-link Simple Coloring chain must NOT fire (>4 links banned)');
+});
+
+test('W6-S3-04: CD-WF1-03 strictly bans Unique Rectangles (Type 1 UR must return null)', () => {
+  // Unique Rectangle Type 1 on {1,2} in (0,0), (0,1), (3,0) = {1,2} and (3,1) = {1,2,3}.
+  // Row 0, Col 0, and Box 0 outside the UR corners lack 1,2 (zero Naked Pair / Claiming / Pointing elims),
+  // while Row 3, Col 1, and Box 3 keep {1..9} elsewhere so zero T1..T4 deductions exist — ONLY UR Type 1!
+  const safeFiller = maskOf(3, 4, 5, 6, 7, 8, 9);
+  const ovUR = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0 || c === 0 || (r < 3 && c < 3)) ovUR[idx] = safeFiller;
+      else ovUR[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  ovUR[cellIndex(0, 0)] = maskOf(1, 2);
+  ovUR[cellIndex(0, 1)] = maskOf(1, 2);
+  ovUR[cellIndex(3, 0)] = maskOf(1, 2);
+  ovUR[cellIndex(3, 1)] = maskOf(1, 2, 3);
+  const fUR = makeCandidateFixture(ovUR);
+  const step = findNextStep(fUR.grid, 'classic', fUR.elim);
+  assert.equal(step, null, 'Unique Rectangle Type 1 must NOT be deduced by human-solver');
+});
+
+test('W6-S3-04: solveHuman 9! digit permutation & grid symmetry invariance on full puzzle', () => {
+  // Classic Medium puzzle (needs T2 techniques + T1 singles)
+  const sampleClassic = parseGrid(
+    '530070000' +
+    '600195000' +
+    '098000060' +
+    '800060003' +
+    '400803001' +
+    '700020006' +
+    '060000280' +
+    '000419005' +
+    '000080079',
+  );
+  const base = solveHuman(sampleClassic, 'classic');
+  assert.equal(base.solved, true);
+  assert.equal(base.maxTier, 1);
+
+  // Test 10 random 9! digit relabelings + 180-deg rotations
+  const rng = createRng('w6-s3-04-invariance-test');
+  for (let t = 0; t < 10; t++) {
+    const digits = rng.shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const rot = (t & 1) === 1;
+    const perm = new Uint8Array(81);
+    for (let i = 0; i < 81; i++) {
+      const dst = rot ? rotate180(i) : i;
+      perm[dst] = sampleClassic[i] === 0 ? 0 : digits[sampleClassic[i] - 1];
+    }
+    const res = solveHuman(perm, 'classic');
+    assert.equal(res.solved, base.solved);
+    assert.equal(res.maxTier, base.maxTier);
+    assert.equal(res.turn1Singles, base.turn1Singles);
+    assert.equal(res.postCruxSingles, base.postCruxSingles);
+    assert.equal(res.rounds, base.rounds);
+  }
+});
