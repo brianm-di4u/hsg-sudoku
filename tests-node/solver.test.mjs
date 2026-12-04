@@ -616,6 +616,46 @@ test('W6-S3-04: solveHuman 9! digit permutation & grid symmetry invariance on fu
   }
 });
 
+test('W6-S3-04: solveHuman() executes Classic deductions strictly before Thermal Vein at every tier', () => {
+  // Tier 1 simultaneous Classic + Vein Full House on center hub (4,4):
+  // Classic Full House must fire first (veinSteps === 0, maxVeinTier === 0, zero full_house_vein credit).
+  const solvedVein = solveMvr(decodeIntroAlphaSeed(), 'vein');
+  assert.ok(solvedVein !== null);
+  const gT1 = Uint8Array.from(solvedVein);
+  gT1[M_ALPHA_CENTER_CELL] = 0;
+  const rT1 = solveHuman(gT1, 'vein');
+  assert.equal(rT1.solved, true);
+  assert.equal(rT1.maxTier, 1);
+  assert.equal(rT1.veinSteps, 0, 'solveHuman() must credit Classic T1 before Vein T1');
+  assert.equal(rT1.maxVeinTier, 0);
+  assert.ok((rT1.techniquesUsed.full_house || 0) >= 1, 'Expected Classic full_house credit');
+  assert.equal(rT1.techniquesUsed.full_house_vein, undefined, 'Vein full_house_vein must not preempt Classic');
+
+  // Tier 2 mutual-preemption on the r1 bridge {(1,1),(1,5)} vs Box 0 {(1,1),(1,2)} for digit 9:
+  // Both Classic Pointing (Box 0 -> Row 1) and Vein Pointing (M_alpha -> Row 1) exist simultaneously at T2.
+  // Classic Pointing MUST run first, removing 9 from (1,5) so M_alpha resolves via T1 hidden_single_vein instead of T2 Vein!
+  const no9 = maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  const ovT2 = {};
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      const idx = cellIndex(r, c);
+      ovT2[idx] = (r === 1 && (c === 1 || c === 2)) ? ALL_DIGITS_MASK : no9;
+    }
+  }
+  for (const vc of M_ALPHA_CELLS_SORTED) {
+    ovT2[vc] = (vc === cellIndex(1, 1) || vc === cellIndex(1, 5)) ? ALL_DIGITS_MASK : no9;
+  }
+  const fT2 = makeCandidateFixture(ovT2);
+  const rT2 = solveHuman(fT2.grid, 'vein', { hintEliminatedMask: fT2.elim, maxTier: 2 });
+  assert.ok((rT2.techniquesUsed.locked_candidates_pointing || 0) >= 1, 'Classic T2 Pointing must execute first');
+  assert.equal(
+    rT2.techniquesUsed.locked_candidates_vein_pointing,
+    undefined,
+    'Vein T2 Pointing must not preempt Classic T2 Pointing inside solveHuman()',
+  );
+  assert.ok(rT2.maxVeinTier <= 1, `Expected maxVeinTier <= 1 when Classic T2 runs first (got ${rT2.maxVeinTier})`);
+});
+
 // ============================================================================
 // W6-S3-01: Smart Hint Runtime Candidate Bridge, 3-Way Stage-0 & Proof Notes
 // ============================================================================
