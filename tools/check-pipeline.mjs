@@ -1,18 +1,815 @@
 #!/usr/bin/env node
-// Scaffold pipeline check stub — expanded across WF-7 Waves 1-3.
+// Pure-Node (<1 s) static & mathematical pipeline gate for Central Avenue Sudoku (hsg-sudoku).
+// Verifies:
+//   (1) 8-layer downward-only acyclic ES import DAG across src/**/*.js, L4 audio isolation,
+//       zero inline.mjs forbidden exports, src/index.html & package.json hygiene;
+//   (2) Compiled index.html <= 195 KB soft / <= 220 KB hard (<= 65 KB gzipped) + telemetry;
+//   (3) assets/manifest.json parity, WebP <= 220 KB, opaquePaperInteriorPx === 0, zero vendor/*.woff2;
+//   (4) 544-pair linear-RGB Machado 2009 CVD contrast >= 4.50:1 (clean + bipolar grain),
+//       calibrated HC hairlines (#786F5D/#8E8475), HC digit hierarchy, Night RM refusal (#38312B);
+//   (5) Exact 33-62px WF-6 Section 3.1 sub-cell radial clearance math (0.0px overlap);
+//   (6) Strict LF line endings & zero external https:// / http:// URLs in built index.html.
+
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
+import {
+  BUDGETS,
+  DAG_LAYERS,
+  LIGHTING_PRESETS,
+  MATERIAL_CONFIG,
+  PALETTES,
+  computeRadialGeometry,
+} from '../src/core/config.js';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const htmlPath = path.join(root, 'index.html');
-if (!fs.existsSync(htmlPath)) {
-  console.error('FAIL: index.html missing (run npm run build)');
-  process.exit(1);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SRC_DIR = path.join(ROOT, 'src');
+
+// Machado, Oliveira, Fernandes (2009) severity 1.0 CVD simulation matrices in linear RGB.
+const MACHADO_MATRICES = {
+  normal: [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ],
+  protanopia: [
+    [0.152286, 1.052583, -0.204868],
+    [0.114503, 0.786281, 0.099216],
+    [-0.003882, -0.048116, 1.051998],
+  ],
+  deuteranopia: [
+    [0.367322, 0.860646, -0.227968],
+    [0.280085, 0.672501, 0.047413],
+    [-0.011820, 0.042940, 0.968881],
+  ],
+  tritanopia: [
+    [1.255528, -0.076749, -0.178779],
+    [-0.078411, 0.930809, 0.147602],
+    [0.004733, 0.691367, 0.303900],
+  ],
+};
+
+function toPosix(relPath) {
+  return relPath.split(path.sep).join('/');
 }
-const bytes = fs.statSync(htmlPath).size;
-if (bytes > 220 * 1024) {
-  console.error(`FAIL: index.html ${bytes} B exceeds 220 KB hard budget`);
-  process.exit(1);
+
+function walkFiles(dir, filterFn = null, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, filterFn, out);
+    } else if (!filterFn || filterFn(full)) {
+      out.push(full);
+    }
+  }
+  return out;
 }
-console.log(`OK check-pipeline (scaffold): index.html=${(bytes / 1024).toFixed(2)} KB <= 220 KB`);
+
+function skipQuoted(code, start) {
+  const quote = code[start];
+  for (let i = start + 1; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === quote) return i + 1;
+    if (quote === '`' && ch === '$' && code[i + 1] === '{') {
+      let depth = 1;
+      for (i += 2; i < code.length && depth > 0; i++) {
+        const inner = code[i];
+        if (inner === '"' || inner === "'" || inner === '`') {
+          i = skipQuoted(code, i) - 1;
+          continue;
+        }
+        if (inner === '{') depth++;
+        else if (inner === '}') depth--;
+      }
+      i--;
+    }
+  }
+  return code.length;
+}
+
+function blankCommentsAndStrings(code, keepStrings = false) {
+  let out = '';
+  for (let i = 0; i < code.length;) {
+    const ch = code[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const end = skipQuoted(code, i);
+      out += keepStrings ? code.slice(i, end) : code.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '/') {
+      const nl = code.indexOf('\n', i);
+      const end = nl < 0 ? code.length : nl;
+      out += code.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '*') {
+      const close = code.indexOf('*/', i + 2);
+      const end = close < 0 ? code.length : close + 2;
+      out += code.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function hexToRgb(hex) {
+  const clean = hex.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    throw new Error(`invalid 6-digit hex color: ${hex}`);
+  }
+  const n = parseInt(clean.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function srgbChannelToLinear(c255) {
+  const v = c255 / 255;
+  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+function simulateLinearCvd(linRgb, mode) {
+  const m = MACHADO_MATRICES[mode];
+  return [
+    Math.min(1, Math.max(0, m[0][0] * linRgb[0] + m[0][1] * linRgb[1] + m[0][2] * linRgb[2])),
+    Math.min(1, Math.max(0, m[1][0] * linRgb[0] + m[1][1] * linRgb[1] + m[1][2] * linRgb[2])),
+    Math.min(1, Math.max(0, m[2][0] * linRgb[0] + m[2][1] * linRgb[1] + m[2][2] * linRgb[2])),
+  ];
+}
+
+function relativeLuminanceLinear(linRgb) {
+  return 0.2126 * linRgb[0] + 0.7152 * linRgb[1] + 0.0722 * linRgb[2];
+}
+
+function contrastRatioRgb(rgbA, rgbB, mode = 'normal') {
+  const linA = simulateLinearCvd(rgbA.map(srgbChannelToLinear), mode);
+  const linB = simulateLinearCvd(rgbB.map(srgbChannelToLinear), mode);
+  const l1 = relativeLuminanceLinear(linA);
+  const l2 = relativeLuminanceLinear(linB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function blendRgb(rgb, targetRgb, alpha) {
+  return [
+    rgb[0] * (1 - alpha) + targetRgb[0] * alpha,
+    rgb[1] * (1 - alpha) + targetRgb[1] * alpha,
+    rgb[2] * (1 - alpha) + targetRgb[2] * alpha,
+  ];
+}
+
+function collectHexStrings(obj, prefix = '', out = []) {
+  for (const [k, v] of Object.entries(obj)) {
+    const keyPath = prefix ? `${prefix}.${k}` : k;
+    if (typeof v === 'string' && v.startsWith('#')) {
+      out.push([keyPath, v]);
+    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+      collectHexStrings(v, keyPath, out);
+    }
+  }
+  return out;
+}
+
+export function runPipelineChecks(rootDir = ROOT, opts = {}) {
+  const palettes = opts.palettes || PALETTES;
+  const materialConfig = opts.materialConfig || MATERIAL_CONFIG;
+  const lightingPresets = opts.lightingPresets || LIGHTING_PRESETS;
+  const budgets = opts.budgets || BUDGETS;
+  const dagLayers = opts.dagLayers || DAG_LAYERS;
+  const radialFn = opts.radialFn || computeRadialGeometry;
+  const t0 = performance.now();
+  const srcDir = path.join(rootDir, 'src');
+  const failures = [];
+  const warnings = [];
+  const telemetry = {};
+
+  // --- (1) Package.json & src/index.html Hygiene ---
+  const pkgPath = path.join(rootDir, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    failures.push('package.json missing');
+  } else {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    if (pkg.type !== 'module') failures.push(`package.json "type" must be "module" (got ${pkg.type})`);
+    if (pkg.license !== 'MIT') failures.push(`package.json "license" must be "MIT" (got ${pkg.license})`);
+    const scripts = pkg.scripts || {};
+    for (const req of ['build', 'check', 'facts', 'sim', 'test:node', 'pretest', 'test']) {
+      if (!scripts[req]) failures.push(`package.json missing required script "${req}"`);
+    }
+  }
+
+  const srcHtmlPath = path.join(srcDir, 'index.html');
+  if (!fs.existsSync(srcHtmlPath)) {
+    failures.push('src/index.html missing');
+  } else {
+    const srcHtml = fs.readFileSync(srcHtmlPath, 'utf8');
+    if (!/<html\b[^>]*\blang=["']en["']/i.test(srcHtml)) {
+      failures.push('src/index.html missing <html lang="en">');
+    }
+    if (!/<meta\b[^>]*\bname=["']description["'][^>]*\bcontent=["'][^"']+["']/i.test(srcHtml)) {
+      failures.push('src/index.html missing non-empty <meta name="description">');
+    }
+    if (/<link\b[^>]*href=["'][^"']*vendor\//i.test(srcHtml)) {
+      failures.push('CD-WF3-10 violation: static <link> referencing vendor/ in src/index.html');
+    }
+  }
+
+  // --- (1b) 8-Layer Downward-Only Acyclic ES Module DAG & inline.mjs Forbidden Exports ---
+  const jsFiles = walkFiles(srcDir, (f) => f.endsWith('.js')).sort();
+  const graph = new Map();
+  const srcBytesBySubsystem = {};
+
+  for (const absFile of jsFiles) {
+    const rel = toPosix(path.relative(srcDir, absFile));
+    const subsystem = rel.includes('/') ? rel.split('/')[0] : 'root';
+    const raw = fs.readFileSync(absFile, 'utf8');
+    srcBytesBySubsystem[subsystem] = (srcBytesBySubsystem[subsystem] || 0) + Buffer.byteLength(raw, 'utf8');
+
+    const layer = dagLayers[rel];
+    if (layer === undefined) {
+      failures.push(`DAG violation: unclassified module src/${rel} is not in canonical 8-layer DAG_LAYERS`);
+    }
+
+    const noComments = blankCommentsAndStrings(raw, true);
+    const blanked = blankCommentsAndStrings(raw, false);
+    const deps = [];
+
+    // Extract static relative imports (comments stripped, strings preserved; never cross ';')
+    const importRe = /^\s*import\s+(?:['"]([^'"]+)['"]|[^;'"]+?\s+from\s+['"]([^'"]+)['"])\s*;?/gm;
+    let match;
+    while ((match = importRe.exec(noComments)) !== null) {
+      const spec = match[1] || match[2];
+      if (/^(https?:)?\/\//i.test(spec)) {
+        failures.push(`DAG violation: remote import "${spec}" in src/${rel}`);
+        continue;
+      }
+      if (!spec.startsWith('.')) {
+        failures.push(`DAG violation: bare import "${spec}" in src/${rel} (inline.mjs requires relative paths)`);
+        continue;
+      }
+      const resolved = path.resolve(path.dirname(absFile), spec);
+      if (!fs.existsSync(resolved)) {
+        failures.push(`DAG violation: missing import target "${spec}" in src/${rel}`);
+        continue;
+      }
+      const depRel = toPosix(path.relative(srcDir, resolved));
+      deps.push(depRel);
+      const depLayer = dagLayers[depRel];
+      if (layer !== undefined && depLayer !== undefined && depLayer > layer) {
+        failures.push(`DAG violation: upward import src/${rel} (L${layer}) -> src/${depRel} (L${depLayer})`);
+      }
+      if (rel === 'audio/webaudio-engine.js' && depLayer !== 0 && depRel !== 'render/glyph-rigs.js') {
+        failures.push(`DAG L4 isolation violation: src/${rel} may only import L0 or render/glyph-rigs.js (imported src/${depRel})`);
+      }
+    }
+    graph.set(rel, deps);
+
+    // Check inline.mjs forbidden export forms (comments & strings blanked)
+    if (/^\s*export\s+\*\s+from\b/m.test(blanked) || /^\s*export\s*\{[^}]*\}\s*from\b/m.test(blanked)) {
+      failures.push(`inline.mjs forbidden re-export ("export * / export ... from") in src/${rel}`);
+    }
+    const exportLetRe = /^\s*export\s+let\s+([\w$]+)\s*(=[^;\n]*)?/gm;
+    while ((match = exportLetRe.exec(blanked)) !== null) {
+      const varName = match[1];
+      const afterDecl = blanked.slice(match.index + match[0].length);
+      const reassignRe = new RegExp(`\\b${varName}\\s*(?:=(?!=)|[+\\-*/%&|^]=|\\+\\+|--)`);
+      const isReassigned = reassignRe.test(afterDecl);
+      const initRhs = (match[2] || '').trim();
+      const looksNonObject = !initRhs || /^=\s*(?:[^\{\[\w]|true\b|false\b|null\b|undefined\b|\d)/.test(initRhs);
+      if (isReassigned || looksNonObject) {
+        failures.push(`inline.mjs forbidden "export let ${varName}" in src/${rel} (export mutable const object instead)`);
+      }
+    }
+  }
+
+  // DFS cycle detection over src/**/*.js
+  const visitState = new Map(); // 0=unvisited, 1=visiting, 2=done
+  const dfsStack = [];
+  function dfs(node) {
+    visitState.set(node, 1);
+    dfsStack.push(node);
+    for (const dep of graph.get(node) || []) {
+      const st = visitState.get(dep) || 0;
+      if (st === 1) {
+        const cycleStart = dfsStack.indexOf(dep);
+        failures.push(`DAG circular import: ${[...dfsStack.slice(cycleStart), dep].join(' -> ')}`);
+      } else if (st === 0) {
+        dfs(dep);
+      }
+    }
+    dfsStack.pop();
+    visitState.set(node, 2);
+  }
+  for (const node of graph.keys()) {
+    if (!visitState.get(node)) dfs(node);
+  }
+
+  // Record CSS source bytes too
+  const cssFiles = walkFiles(path.join(srcDir, 'styles'), (f) => f.endsWith('.css'));
+  srcBytesBySubsystem.styles = cssFiles.reduce((sum, f) => sum + fs.statSync(f).size, 0);
+
+  // --- (2) Compiled index.html Byte Budgets & Per-Subsystem Telemetry ---
+  const htmlPath = path.join(rootDir, 'index.html');
+  if (!fs.existsSync(htmlPath)) {
+    failures.push('index.html missing (run npm.cmd run build)');
+  } else {
+    const htmlBuf = fs.readFileSync(htmlPath);
+    const htmlText = htmlBuf.toString('utf8');
+    const rawBytes = htmlBuf.length;
+    const gzipBytes = zlib.gzipSync(htmlBuf, { level: 9 }).length;
+
+    const styleBytes = (htmlText.match(/<style>[\s\S]*?<\/style>/gi) || [])
+      .reduce((sum, m) => sum + Buffer.byteLength(m, 'utf8'), 0);
+    const scriptMatches = htmlText.match(/<script>[\s\S]*?<\/script>/gi) || [];
+    let manifestInlineBytes = 0;
+    let jsBundleBytes = 0;
+    for (const s of scriptMatches) {
+      const len = Buffer.byteLength(s, 'utf8');
+      if (s.includes('const ART_MANIFEST =')) manifestInlineBytes += len;
+      else jsBundleBytes += len;
+    }
+
+    telemetry.indexHtml = {
+      rawBytes,
+      gzipBytes,
+      styleBytes,
+      manifestInlineBytes,
+      jsBundleBytes,
+      shellBytes: Math.max(0, rawBytes - styleBytes - manifestInlineBytes - jsBundleBytes),
+      srcBytesBySubsystem,
+    };
+
+    if (rawBytes > budgets.indexHtmlHardBytes) {
+      failures.push(`index.html raw ${(rawBytes / 1024).toFixed(2)} KB exceeds 220 KB hard budget`);
+    } else if (rawBytes > budgets.indexHtmlSoftBytes) {
+      warnings.push(`index.html raw ${(rawBytes / 1024).toFixed(2)} KB exceeds 195 KB soft target (<= 220 KB hard)`);
+    }
+    if (gzipBytes > budgets.indexHtmlGzipHardBytes) {
+      failures.push(`index.html gzip ${(gzipBytes / 1024).toFixed(2)} KB exceeds 65 KB hard budget`);
+    }
+
+    // --- (6b) Zero External URLs in Built index.html ---
+    const urlRe = /https?:\/\/[^\s"'<>\\)]+/gi;
+    const allowedNamespaces = new Set([
+      'http://www.w3.org/2000/svg',
+      'http://www.w3.org/1999/xlink',
+    ]);
+    const foundUrls = [];
+    let uMatch;
+    while ((uMatch = urlRe.exec(htmlText)) !== null) {
+      const url = uMatch[0];
+      if (!allowedNamespaces.has(url)) foundUrls.push(url);
+    }
+    if (foundUrls.length > 0) {
+      failures.push(`Built index.html contains external URL(s): ${foundUrls.slice(0, 5).join(', ')}`);
+    }
+  }
+
+  // --- (3) assets/manifest.json Parity & Zero Raw vendor/*.woff2 ---
+  const assetsDir = path.join(rootDir, 'assets');
+  const manifestPath = path.join(assetsDir, 'manifest.json');
+  let webpTotalBytes = 0;
+  let manifestAssetCount = 0;
+
+  if (!fs.existsSync(manifestPath)) {
+    failures.push('assets/manifest.json missing');
+  } else {
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch (err) {
+      failures.push(`assets/manifest.json invalid JSON: ${err.message}`);
+    }
+    if (manifest && (typeof manifest !== 'object' || Array.isArray(manifest))) {
+      failures.push('assets/manifest.json must be a JSON object');
+    } else if (manifest) {
+      const diskWebps = walkFiles(assetsDir, (f) => f.endsWith('.webp'))
+        .map((f) => path.basename(f))
+        .sort();
+      const manifestFiles = new Set();
+      const assetKeys = [];
+
+      for (const [key, entry] of Object.entries(manifest)) {
+        if (!entry || typeof entry !== 'object' || !('file' in entry)) continue;
+        assetKeys.push(key);
+        manifestAssetCount++;
+        manifestFiles.add(entry.file);
+        const assetPath = path.join(assetsDir, entry.file);
+        if (!fs.existsSync(assetPath)) {
+          failures.push(`assets/manifest.json references missing file assets/${entry.file}`);
+          continue;
+        }
+        const actualBytes = fs.statSync(assetPath).size;
+        if (typeof entry.bytes === 'number' && entry.bytes !== actualBytes) {
+          failures.push(`assets/manifest.json byte mismatch for ${entry.file}: manifest=${entry.bytes} disk=${actualBytes}`);
+        }
+        if ('opaquePaperInteriorPx' in entry && entry.opaquePaperInteriorPx !== 0) {
+          failures.push(`CD-WF6-05 violation: ${entry.file} has opaquePaperInteriorPx=${entry.opaquePaperInteriorPx} (must be 0)`);
+        }
+      }
+
+      for (const webpName of diskWebps) {
+        const size = fs.statSync(path.join(assetsDir, webpName)).size;
+        webpTotalBytes += size;
+        if (!manifestFiles.has(webpName)) {
+          failures.push(`assets/${webpName} is not listed in assets/manifest.json`);
+        }
+      }
+
+      if (webpTotalBytes > budgets.webpTotalHardBytes) {
+        failures.push(`assets/*.webp total ${(webpTotalBytes / 1024).toFixed(2)} KB exceeds 220 KB hard budget`);
+      }
+
+      const artSpecPath = path.join(rootDir, 'art-src', 'art.json');
+      if (fs.existsSync(artSpecPath)) {
+        const artSpec = JSON.parse(fs.readFileSync(artSpecPath, 'utf8'));
+        const specNames = (artSpec.items || []).map((i) => i.name).sort();
+        const manNames = assetKeys.slice().sort();
+        if (JSON.stringify(specNames) !== JSON.stringify(manNames)) {
+          failures.push(`art-src/art.json (${specNames.join(',')}) != assets/manifest.json (${manNames.join(',')})`);
+        }
+      }
+    }
+  }
+
+  const vendorDir = path.join(rootDir, 'vendor');
+  if (fs.existsSync(vendorDir)) {
+    const rawWoff2 = walkFiles(vendorDir, (f) => f.toLowerCase().endsWith('.woff2'));
+    if (rawWoff2.length > 0) {
+      failures.push(`CD-WF3-10 violation: raw *.woff2 banned in vendor/ (${rawWoff2.map((f) => path.basename(f)).join(', ')})`);
+    }
+    const fontCssPath = path.join(vendorDir, 'masthead-font.css');
+    if (fs.existsSync(fontCssPath)) {
+      const fontCssBytes = fs.statSync(fontCssPath).size;
+      if (fontCssBytes > budgets.fontCssHardBytes) {
+        failures.push(`vendor/masthead-font.css ${(fontCssBytes / 1024).toFixed(2)} KB exceeds 48 KB budget`);
+      }
+      if (!fs.existsSync(path.join(vendorDir, 'OFL.txt'))) {
+        failures.push('CD-WF3-10 violation: vendor/OFL.txt required whenever vendor/masthead-font.css is shipped');
+      }
+    }
+  }
+
+  const artFontsDir = path.join(rootDir, 'art-src', 'fonts');
+  if (fs.existsSync(artFontsDir)) {
+    for (const entry of fs.readdirSync(artFontsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.woff2')) {
+        const size = fs.statSync(path.join(artFontsDir, entry.name)).size;
+        if (size > budgets.fontWoff2HardBytes) {
+          failures.push(`art-src/fonts/${entry.name} ${(size / 1024).toFixed(2)} KB exceeds 35 KB subset budget`);
+        }
+      }
+    }
+  }
+
+  telemetry.assets = { manifestAssetCount, webpTotalBytes };
+
+  // --- (4) 544-Pair Linear-RGB Machado 2009 CVD Contrast + HC Hairlines + Night RM Refusal ---
+  for (const [keyPath, hex] of collectHexStrings(palettes)) {
+    const upper = hex.toUpperCase();
+    if (upper === '#000000' || upper === '#FFFFFF') {
+      failures.push(`CD-WF2-01 violation: pure ${upper} banned in PALETTES.${keyPath}`);
+    }
+  }
+  if (materialConfig.hintDimGrainAlphaDay !== 0) {
+    failures.push(`CD-WF3-03 violation: MATERIAL_CONFIG.hintDimGrainAlphaDay must be 0 (got ${materialConfig.hintDimGrainAlphaDay})`);
+  }
+  for (const pol of ['daylight', 'night_lamp']) {
+    if (lightingPresets[pol].layer2VignetteAlpha !== 0 || lightingPresets[pol].layer2FoldAlpha !== 0) {
+      failures.push(`CD-WF3-03 violation: Layer-2 active-grid vignette/fold must be 0.0 in LIGHTING_PRESETS.${pol}`);
+    }
+  }
+
+  const cvdModes = Object.keys(MACHADO_MATRICES);
+  let totalPairs = 0;
+  let dayMinClean = Infinity;
+  let dayMinGrain = Infinity;
+  let nightMinClean = Infinity;
+  let nightMinGrain = Infinity;
+
+  for (const polKey of ['daylight', 'night_lamp']) {
+    const pal = palettes[polKey];
+    const isDay = polKey === 'daylight';
+    const worstGrainTarget = isDay ? [0, 0, 0] : [255, 255, 255];
+
+    for (const [fgName, fgHex] of Object.entries(pal.foregrounds)) {
+      const fgRgb = hexToRgb(fgHex);
+      for (const surfName of pal.distinctSurfaces) {
+        const bgHex = pal.surfaces[surfName];
+        const bgRgb = hexToRgb(bgHex);
+        const grainAlpha = isDay
+          ? (surfName === 'cell_hint_dim'
+            ? materialConfig.hintDimGrainAlphaDay
+            : (surfName === 'sheet_bg' ? materialConfig.marginGrainAlphaDay : materialConfig.boardGrainAlphaDay))
+          : (surfName === 'sheet_bg' ? materialConfig.marginGrainAlphaNight : materialConfig.boardGrainAlphaNight);
+        const bgPerturbed = grainAlpha > 0 ? blendRgb(bgRgb, worstGrainTarget, grainAlpha) : bgRgb;
+
+        for (const mode of cvdModes) {
+          totalPairs++;
+          const crClean = contrastRatioRgb(fgRgb, bgRgb, mode);
+          const crGrain = contrastRatioRgb(fgRgb, bgPerturbed, mode);
+          if (isDay) {
+            if (crClean < dayMinClean) dayMinClean = crClean;
+            if (crGrain < dayMinGrain) dayMinGrain = crGrain;
+          } else {
+            if (crClean < nightMinClean) nightMinClean = crClean;
+            if (crGrain < nightMinGrain) nightMinGrain = crGrain;
+          }
+          if (crClean < 4.5) {
+            failures.push(`CVD fail (clean): ${polKey}.${fgName}(${fgHex}) on ${surfName}(${bgHex}) [${mode}] = ${crClean.toFixed(3)}:1 < 4.50:1`);
+          }
+          if (crGrain < 4.5) {
+            failures.push(`CVD fail (grain α=${grainAlpha}): ${polKey}.${fgName}(${fgHex}) on ${surfName}(${bgHex}) [${mode}] = ${crGrain.toFixed(3)}:1 < 4.50:1`);
+          }
+        }
+      }
+    }
+  }
+
+  if (totalPairs !== 544) {
+    failures.push(`CVD matrix count mismatch: expected 544 pairs (256 Day + 288 Night), got ${totalPairs}`);
+  }
+
+  // Calibrated High-Contrast hairlines (#786F5D Day / #8E8475 Night) & HC digit hierarchy
+  const hcDayHair = palettes.daylight.highContrast.grid_hairline;
+  const hcNightHair = palettes.night_lamp.highContrast.grid_hairline;
+  if (hcDayHair.toUpperCase() !== '#786F5D') {
+    failures.push(`CD-WF6-04 violation: Daylight HC hairline must be #786F5D (got ${hcDayHair})`);
+  }
+  if (hcNightHair.toUpperCase() !== '#8E8475') {
+    failures.push(`CD-WF6-04 violation: Night Lamp HC hairline must be #8E8475 (got ${hcNightHair})`);
+  }
+
+  let hcDayHairMin = Infinity;
+  let hcDayHairMax = 0;
+  for (const surfName of palettes.daylight.distinctSurfaces) {
+    const bgRgb = hexToRgb(palettes.daylight.surfaces[surfName]);
+    for (const mode of cvdModes) {
+      const r = contrastRatioRgb(hexToRgb(hcDayHair), bgRgb, mode);
+      if (r < hcDayHairMin) hcDayHairMin = r;
+      if (r > hcDayHairMax) hcDayHairMax = r;
+    }
+  }
+  if (hcDayHairMin < 3.0 || hcDayHairMax >= 5.10) {
+    failures.push(`Daylight HC hairline ${hcDayHair} out of [3.00, 5.10) subordinate band: min=${hcDayHairMin.toFixed(3)} max=${hcDayHairMax.toFixed(3)}`);
+  }
+
+  let hcNightHairMin = Infinity;
+  let hcNightHairMax = 0;
+  for (const surfName of palettes.night_lamp.distinctSurfaces) {
+    const bgRgb = hexToRgb(palettes.night_lamp.surfaces[surfName]);
+    for (const mode of cvdModes) {
+      const r = contrastRatioRgb(hexToRgb(hcNightHair), bgRgb, mode);
+      if (r < hcNightHairMin) hcNightHairMin = r;
+      if (r > hcNightHairMax) hcNightHairMax = r;
+    }
+  }
+  if (hcNightHairMin < 3.0 || hcNightHairMax >= 5.64) {
+    failures.push(`Night HC hairline ${hcNightHair} out of [3.00, 5.64) subordinate band: min=${hcNightHairMin.toFixed(3)} max=${hcNightHairMax.toFixed(3)}`);
+  }
+
+  // Verify HC hierarchy: Given > Player > Notes > Hairline on cell_bg + AAA (>=7.0:1) for Player/Notes
+  for (const polKey of ['daylight', 'night_lamp']) {
+    const pal = palettes[polKey];
+    const cellBg = hexToRgb(pal.surfaces.cell_bg);
+    const crGiven = contrastRatioRgb(hexToRgb(pal.highContrast.given_digit), cellBg, 'normal');
+    const crPlayer = contrastRatioRgb(hexToRgb(pal.highContrast.player_digit), cellBg, 'normal');
+    const crNotes = contrastRatioRgb(hexToRgb(pal.highContrast.notes_3x3), cellBg, 'normal');
+    const crHair = contrastRatioRgb(hexToRgb(pal.highContrast.grid_hairline), cellBg, 'normal');
+    if (!(crGiven > crPlayer && crPlayer > crNotes && crNotes > crHair)) {
+      failures.push(`${polKey} HC hierarchy broken (must be Given > Player > Notes > Hairline): ${crGiven.toFixed(2)}, ${crPlayer.toFixed(2)}, ${crNotes.toFixed(2)}, ${crHair.toFixed(2)}`);
+    }
+    for (const mode of cvdModes) {
+      const nCvd = contrastRatioRgb(hexToRgb(pal.highContrast.notes_3x3), cellBg, mode);
+      if (nCvd < 7.0) {
+        failures.push(`${polKey} HC notes_3x3 [${mode}] = ${nCvd.toFixed(3)}:1 < 7.00:1 AAA`);
+      }
+    }
+  }
+
+  // Night RM refusal (#38312B) & Day RM refusal (#EFE5CF)
+  const nightRmFill = palettes.night_lamp.accents.rm_refusal_fill;
+  if (nightRmFill.toUpperCase() !== '#38312B') {
+    failures.push(`CD-WF6-08 violation: Night RM refusal fill must be #38312B (got ${nightRmFill})`);
+  }
+  const nightRmDeltaCr = contrastRatioRgb(hexToRgb(nightRmFill), hexToRgb(palettes.night_lamp.surfaces.cell_bg), 'normal');
+  if (nightRmDeltaCr < 1.25) {
+    failures.push(`Night RM refusal ${nightRmFill} vs cell_bg CR=${nightRmDeltaCr.toFixed(3)} < 1.25`);
+  }
+  let nightRmTextMin = Infinity;
+  for (const k of ['given_digit', 'player_digit', 'notes_3x3']) {
+    const fgRgb = hexToRgb(palettes.night_lamp.foregrounds[k]);
+    for (const mode of cvdModes) {
+      const r = contrastRatioRgb(fgRgb, hexToRgb(nightRmFill), mode);
+      if (r < nightRmTextMin) nightRmTextMin = r;
+      if (r < 5.60) {
+        failures.push(`Night RM refusal ${nightRmFill} contrast fail for ${k} [${mode}] = ${r.toFixed(3)}:1 < 5.60:1`);
+      }
+    }
+  }
+  const dayRmFill = palettes.daylight.accents.rm_refusal_fill;
+  for (const k of ['given_digit', 'player_digit', 'notes_3x3']) {
+    const fgRgb = hexToRgb(palettes.daylight.foregrounds[k]);
+    for (const mode of cvdModes) {
+      const r = contrastRatioRgb(fgRgb, hexToRgb(dayRmFill), mode);
+      if (r < 4.90) {
+        failures.push(`Day RM refusal ${dayRmFill} contrast fail for ${k} [${mode}] = ${r.toFixed(3)}:1 < 4.90:1`);
+      }
+    }
+  }
+
+  // Verify WF-5 Chrome semantic slip & keycap contrast under linear-RGB Machado CVD
+  for (const polKey of ['daylight', 'night_lamp']) {
+    const ch = palettes[polKey].chrome;
+    const chromePairs = [
+      ['keycap_retired_fg', 'keycap_retired_bg', 4.5],
+      ['keycap_disabled_fg', 'keycap_disabled_bg', 4.5],
+      ['slip_proofread_fg', 'slip_proofread_bg', 4.5],
+      ['slip_hint_fg', 'slip_hint_bg', 4.5],
+      ['slip_vein_fg', 'slip_vein_bg', 4.5],
+      ['slip_danger_fg', 'slip_danger_bg', 4.5],
+      ['keycap_border', 'sheet_bg', 4.5],
+      ['disabled_border', 'sheet_bg', 3.0],
+    ];
+    for (const [fgK, bgK, minCr] of chromePairs) {
+      for (const mode of cvdModes) {
+        const r = contrastRatioRgb(hexToRgb(ch[fgK]), hexToRgb(ch[bgK]), mode);
+        if (r < minCr) {
+          failures.push(`Chrome CVD fail: ${polKey}.chrome.${fgK} on ${bgK} [${mode}] = ${r.toFixed(3)}:1 < ${minCr.toFixed(2)}:1`);
+        }
+      }
+    }
+  }
+
+  telemetry.cvd = {
+    totalPairs,
+    dayMinClean: Number(dayMinClean.toFixed(3)),
+    dayMinGrain: Number(dayMinGrain.toFixed(3)),
+    nightMinClean: Number(nightMinClean.toFixed(3)),
+    nightMinGrain: Number(nightMinGrain.toFixed(3)),
+    hcDayHairMin: Number(hcDayHairMin.toFixed(3)),
+    hcNightHairMin: Number(hcNightHairMin.toFixed(3)),
+    nightRmDeltaCr: Number(nightRmDeltaCr.toFixed(3)),
+    nightRmTextMin: Number(nightRmTextMin.toFixed(3)),
+  };
+
+  // --- (5) Exact 33-62px Radial Clearance Math (wf-6/CONTRACT.md Section 3.1) ---
+  const EPS = 1e-9;
+  const radialWorst = {
+    focusNeighborClear: Infinity,
+    hintVeinWallClear: Infinity,
+    hintSideNoteClear: Infinity,
+    conflictVeinClear: Infinity,
+    caretWallClear: Infinity,
+    caretChamferClear: Infinity,
+    caretNotchClear: Infinity,
+  };
+
+  for (let c = 33; c <= 62; c++) {
+    const g = radialFn(c);
+    const expectCompact = c < 42;
+    const expectMOut = expectCompact ? 1.75 : 2.0;
+    const expectHalo = expectCompact ? 0.75 : 1.0;
+
+    if (Math.abs(g.mOut - expectMOut) > EPS || Math.abs(g.haloEnd - expectHalo) > EPS) {
+      failures.push(`Radial c=${c}: expected mOut=${expectMOut}/halo=${expectHalo}, got ${g.mOut}/${g.haloEnd}`);
+    }
+    if (g.mOut <= g.haloEnd) {
+      failures.push(`Radial c=${c}: M_alpha mOut=${g.mOut} collides with Focus haloEnd=${g.haloEnd}`);
+    }
+    if (c < 42 && g.hcMAlphaBoost !== 0) {
+      failures.push(`CD-WF6-04 violation c=${c}: HC M_alpha boost must be 0 for c < 42 (got ${g.hcMAlphaBoost})`);
+    }
+    if (c < 38 && g.hcNoteBoost !== 0) {
+      failures.push(`CD-WF6-04 violation c=${c}: HC 3x3 note boost must be 0 for c < 38 (got ${g.hcNoteBoost})`);
+    }
+
+    // 1. Edge-matched Focus Ring (0.0px board overhang, >= +0.25px clear of neighbor M_alpha)
+    const maxBoxOut = expectCompact ? 2.0 : 2.5;
+    if (g.focusBoxOut > maxBoxOut + EPS) {
+      failures.push(`Radial c=${c}: focusBoxOut=${g.focusBoxOut} exceeds ${maxBoxOut}px box-rule limit`);
+    }
+    const focusNeighborClear = g.haloEnd - (g.focusHairOut - 1.0);
+    radialWorst.focusNeighborClear = Math.min(radialWorst.focusNeighborClear, focusNeighborClear);
+    if (focusNeighborClear < 0.25 - EPS) {
+      failures.push(`Radial c=${c}: Focus hairline intrudes into neighbor M_alpha (clear=${focusNeighborClear.toFixed(3)}px < 0.25px)`);
+    }
+
+    // 2. Vein-aware Smart Hint [ ] brackets inside intact M_alpha walls
+    const hintVeinWallClear = g.hintVeinOuter - g.mOut;
+    radialWorst.hintVeinWallClear = Math.min(radialWorst.hintVeinWallClear, hintVeinWallClear);
+    if (hintVeinWallClear < 0.35 - EPS) {
+      failures.push(`Radial c=${c}: Vein Hint [ ] overlaps M_alpha wall (clear=${hintVeinWallClear.toFixed(3)}px < 0.35px)`);
+    }
+    const maxHintInner = g.mOut + (expectCompact ? 1.25 : 1.35);
+    if (g.hintVeinInner > maxHintInner + EPS) {
+      failures.push(`Radial c=${c}: Vein Hint inner=${g.hintVeinInner} exceeds ${maxHintInner}px`);
+    }
+    const noteGlyphHalfPad = (g.slotWidth - 0.59 * g.noteMaxHeight) * 0.5;
+    const noteOuterEdge = g.zoneCInset + noteGlyphHalfPad;
+    const hintSideNoteClear = noteOuterEdge - g.hintVeinInner;
+    radialWorst.hintSideNoteClear = Math.min(radialWorst.hintSideNoteClear, hintSideNoteClear);
+    if (hintSideNoteClear < 1.20) {
+      failures.push(`Radial c=${c}: Vein Hint [ ] too close to 3x3 side notes (clear=${hintSideNoteClear.toFixed(3)}px < 1.20px)`);
+    }
+
+    // 3. Conflict grease-pencil oval (0.39*c, stroke 1.6px)
+    if (Math.abs(g.conflictRadius - 0.39 * c) > EPS || Math.abs(g.conflictStrokeW - 1.6) > EPS) {
+      failures.push(`Radial c=${c}: Conflict oval must use r=0.39*c & strokeW=1.6`);
+    }
+    const conflictVeinClear = (c * 0.5 - g.mOut) - (g.conflictRadius + g.conflictStrokeW * 0.5);
+    radialWorst.conflictVeinClear = Math.min(radialWorst.conflictVeinClear, conflictVeinClear);
+    if (conflictVeinClear < 0.80) {
+      failures.push(`Radial c=${c}: Conflict oval overlaps M_alpha (clear=${conflictVeinClear.toFixed(3)}px < 0.80px)`);
+    }
+
+    // 4. Outer-right-edge P-F01 Proofread '^' caret anchor
+    const caretWallClear = (c - g.mOut) - g.proofreadRightEdge;
+    radialWorst.caretWallClear = Math.min(radialWorst.caretWallClear, caretWallClear);
+    if (caretWallClear < 0.75 - EPS) {
+      failures.push(`Radial c=${c}: Proofread '^' caret right edge breaches +0.75px M_alpha right-wall clearance (clear=${caretWallClear.toFixed(3)}px)`);
+    }
+    const halfStroke = g.proofreadStrokeW * 0.5;
+    const chamferConst = c - 2 * g.mOut - g.bevel;
+    const peakChamferClear = (chamferConst - (g.proofreadPeakX - g.proofreadPeakY)) / Math.SQRT2 - halfStroke;
+    const legChamferClear = (chamferConst - ((g.proofreadPeakX + g.proofreadHalfW) - (g.proofreadPeakY + g.proofreadLegH))) / Math.SQRT2 - halfStroke;
+    const caretChamferClear = Math.min(peakChamferClear, legChamferClear);
+    radialWorst.caretChamferClear = Math.min(radialWorst.caretChamferClear, caretChamferClear);
+    if (caretChamferClear < 0.90) {
+      failures.push(`Radial c=${c}: Proofread '^' caret collides with M_alpha 45-deg chamfer (clear=${caretChamferClear.toFixed(3)}px < 0.90px)`);
+    }
+    const caretNotchClear = g.proofreadLeftEdge - (c * 0.5 + 2.0);
+    radialWorst.caretNotchClear = Math.min(radialWorst.caretNotchClear, caretNotchClear);
+    if (caretNotchClear < 1.50) {
+      failures.push(`Radial c=${c}: Proofread '^' caret collides with top-center Conflict '//' notch (clear=${caretNotchClear.toFixed(3)}px < 1.50px)`);
+    }
+  }
+
+  telemetry.radialWorst = Object.fromEntries(
+    Object.entries(radialWorst).map(([k, v]) => [k, Number(v.toFixed(3))]),
+  );
+
+  // --- (6a) Strict LF Line Endings Across Repo Source/Tool/Test/Built Text Files ---
+  const lfCandidates = [
+    path.join(rootDir, 'package.json'),
+    path.join(rootDir, 'assets', 'manifest.json'),
+    path.join(rootDir, 'index.html'),
+    ...walkFiles(srcDir, (f) => /\.(js|mjs|css|html|json)$/i.test(f)),
+    ...walkFiles(path.join(rootDir, 'tools'), (f) => /\.(js|mjs|json)$/i.test(f)),
+    ...walkFiles(path.join(rootDir, 'tests'), (f) => /\.(js|mjs|json)$/i.test(f)),
+    ...walkFiles(path.join(rootDir, 'tests-node'), (f) => /\.(js|mjs|json)$/i.test(f)),
+  ];
+  const crlfFiles = [];
+  for (const f of lfCandidates) {
+    if (!fs.existsSync(f)) continue;
+    const buf = fs.readFileSync(f);
+    if (buf.includes(0x0d)) crlfFiles.push(toPosix(path.relative(rootDir, f)));
+  }
+  if (crlfFiles.length > 0) {
+    failures.push(`CRLF line endings detected (LF required by .gitattributes): ${crlfFiles.join(', ')}`);
+  }
+
+  const elapsedMs = performance.now() - t0;
+  telemetry.elapsedMs = Number(elapsedMs.toFixed(1));
+  telemetry.moduleCount = jsFiles.length;
+
+  return {
+    ok: failures.length === 0,
+    failures,
+    warnings,
+    telemetry,
+  };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const res = runPipelineChecks(ROOT);
+  const { indexHtml, assets, cvd, radialWorst, elapsedMs, moduleCount } = res.telemetry;
+  for (const w of res.warnings) console.warn(`WARN: ${w}`);
+  if (!res.ok) {
+    for (const f of res.failures) console.error(`FAIL: ${f}`);
+    console.error(`FAIL check-pipeline (${res.failures.length} failure(s), ${elapsedMs} ms)`);
+    process.exit(1);
+  }
+  const rawKb = indexHtml ? (indexHtml.rawBytes / 1024).toFixed(2) : '0.00';
+  const gzKb = indexHtml ? (indexHtml.gzipBytes / 1024).toFixed(2) : '0.00';
+  const subParts = indexHtml
+    ? Object.entries(indexHtml.srcBytesBySubsystem)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${(v / 1024).toFixed(1)}KB`)
+      .join(' ')
+    : '';
+  console.log(
+    `OK check-pipeline (${elapsedMs} ms): ` +
+    `dag=${moduleCount} mods (acyclic L0..L7) | ` +
+    `index.html=${rawKb} KB raw / ${gzKb} KB gz (<=195/220 KB, <=65 KB gz) [${subParts}] | ` +
+    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=220 KB) | ` +
+    `cvd=${cvd.totalPairs}/544 (Day>=${cvd.dayMinGrain}:1 Night>=${cvd.nightMinGrain}:1 HC-hair=${cvd.hcDayHairMin}/${cvd.hcNightHairMin}:1 RM-Night=${cvd.nightRmDeltaCr}x/${cvd.nightRmTextMin}:1) | ` +
+    `radial[33..62]=0px-overlap (wall>=+${radialWorst.caretWallClear}px chamf>=+${radialWorst.caretChamferClear}px oval>=+${radialWorst.conflictVeinClear}px hint>=+${radialWorst.hintSideNoteClear}px)`,
+  );
+}
