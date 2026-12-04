@@ -1,0 +1,19 @@
+{
+  "name": "hsg-sudoku",
+  "private": true,
+  "type": "module",
+  "description": "Central Avenue Sudoku: an original Hot Springs, Arkansas heritage broadsheet Sudoku puzzle game",
+  "license": "MIT",
+  "scripts": {
+    "setup": "cd shared/test-harness && npm install && npx playwright install chromium",
+    "build": "node shared/tools/inline.mjs . && node tools/check-pipeline.mjs",
+    "pack:art": "node shared/test-harness/art-pack.mjs . --from-assets",
+    "build:fonts": "node tools/build-font.mjs",
+    "facts": "node tools/check-facts.mjs",
+    "check": "node tools/check-pipeline.mjs",
+    "sim": "node tools/verify-puzzles.mjs",
+    "test:node": "node --test tests-node/*.test.mjs",
+    "pretest": "npm run test:node && npm run facts && npm run check",
+    "test": "node shared/test-harness/run.mjs ."
+  }
+}

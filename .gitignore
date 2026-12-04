@@ -1,0 +1,14 @@
+node_modules/
+shared/test-harness/.tmp/
+shared/test-harness/smoke/screenshots/
+/screenshots/
+/reference-samples/
+*.log
+.DS_Store
+Thumbs.db
+art-src/**/*.png
+art-src/sheet.png
+art-src/fonts/preview/
+art-src/raw/
+/Sample Images/
+/benchmarks/
