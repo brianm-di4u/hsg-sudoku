@@ -6,20 +6,27 @@
 import { BUDGETS } from './config.js';
 import {
   CELL_BOX,
+  CELL_COL,
   CELL_COUNT,
+  CELL_ROW,
   CLASSIC_HOUSE_COUNT,
   HOUSES,
   IS_VEIN_CELL,
   M_ALPHA_CELLS_SORTED,
   M_ALPHA_CENTER_CELL,
+  PEERS_CLASSIC,
+  PEERS_VEIN,
   TOTAL_HOUSE_COUNT,
+  VEIN_HOUSE_INDEX,
   isVeinMode,
 } from './houses.js';
 import { updateRigContext } from './rig-context.js';
 import {
   ALL_DIGITS_MASK,
   DIGIT_BIT,
+  applyHintStep,
   derivedValidMask,
+  getSmartHint,
 } from './human-solver.js';
 import { solveMvr, transformSeed } from './transforms.js';
 import {
@@ -43,6 +50,7 @@ import {
 } from './daily.js';
 import {
   createSaveManager,
+  decodeCleanSnapshot,
   encodeCleanSnapshot,
 } from './save.js';
 
@@ -162,6 +170,7 @@ function computeConflictsRaw(grid, mode) {
 
 export function createGameState(options = {}) {
   const nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
+  const onSolutionRead = typeof options.onSolutionRead === 'function' ? options.onSolutionRead : null;
   let overrideDateKey = options.dateKey || null;
   const getTodayDateKey = () => overrideDateKey || getLocalDateKey(nowFn());
 
@@ -229,6 +238,46 @@ export function createGameState(options = {}) {
       solution: mat.solution,
     };
     return runtimePuzzles[slotIndex];
+  }
+
+  // Strictly audited private accessor for hidden solution[] (CD-WF1-06, CD-WF6-01, CD-WF6-03).
+  function readSolution(slotIndex, reason) {
+    const rt = ensureRuntimePuzzle(slotIndex);
+    if (!rt) return null;
+    if (onSolutionRead) onSolutionRead(reason, slotIndex);
+    return rt.solution;
+  }
+
+  function isBoardCleanInternal(slot, slotIndex) {
+    const sol = readSolution(slotIndex, 'internal_clean_snapshot');
+    if (!sol) return false;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      const v = slot.grid[i] | 0;
+      if (v !== 0 && v !== sol[i]) return false;
+      if (v === 0 && ((slot.hintEliminatedMask[i] & DIGIT_BIT[sol[i]]) !== 0)) return false;
+    }
+    return true;
+  }
+
+  function refreshCleanSnapshotIfClean(slot) {
+    if (!slot || slot.solved) return;
+    if (isBoardCleanInternal(slot, save.activeSlotIndex)) {
+      slot.lastCleanBoardSnapshot = encodeCleanSnapshot({
+        grid: slot.grid,
+        manualNotes: slot.manualNotes,
+        hintEliminatedMask: slot.hintEliminatedMask,
+        smudges: slot.smudges,
+        moveCount: slot.moveCount,
+      });
+    }
+  }
+
+  function markAssisted(slot) {
+    slot.cleanInkEligible = false;
+    slot.pureNewsprintEligible = false;
+    const flag = getOrCreateAttemptFlag(slot.puzzleInstanceId);
+    flag.everAssisted = true;
+    flag.updatedAt = nowFn();
   }
 
   function getOrCreateAttemptFlag(puzzleInstanceId) {
@@ -648,6 +697,8 @@ export function createGameState(options = {}) {
     if (payload.action === 'openFreeIssue') return openFreeIssue({ ...payload.args, confirmed: true });
     if (payload.action === 'openIntroAlpha') return openIntroAlpha({ ...payload.args, confirmed: true });
     if (payload.action === 'restartIssue') return restartIssue({ ...payload.args, confirmed: true });
+    if (payload.action === 'proofreadBoard') return proofreadBoard({ ...payload.args, confirmed: true });
+    if (payload.action === 'rewindToLastClean') return rewindToLastClean({ ...payload.args, confirmed: true });
     return { ok: false, reason: 'unknown_pending' };
   }
 
@@ -793,6 +844,19 @@ export function createGameState(options = {}) {
     slot.updatedAt = nowFn();
     pushUndo(slot, { k: 'd', c: cell, p: prev, n: digit });
 
+    // Clear stale proofread mark on edited cell unless Auto-Check immediately re-evaluates it
+    ui.proofreadErrors[cell] = 0;
+    if (save.prefs.autoCheck && !save.prefs.pureNewsprint) {
+      const sol = readSolution(save.activeSlotIndex, 'auto_check');
+      markAssisted(slot);
+      if (digit !== sol[cell]) {
+        ui.proofreadErrors[cell] = 1;
+        slot.boxEvents[CELL_BOX[cell]] = 2;
+      }
+    }
+
+    refreshCleanSnapshotIfClean(slot);
+
     let emptyCells = 0;
     for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) emptyCells++;
     const conflicts = computeConflictsRaw(slot.grid, slot.mode);
@@ -810,7 +874,42 @@ export function createGameState(options = {}) {
     if (cell < 0 || cell >= CELL_COUNT || digit < 1 || digit > 9) return { ok: false, reason: 'invalid_arg' };
     const rt = ensureRuntimePuzzle(save.activeSlotIndex);
     if (rt.givens[cell] !== 0) return { ok: false, refused: 'given' };
-    if (slot.grid[cell] !== 0) return { ok: false, reason: 'occupied_player_cell' };
+    if (slot.grid[cell] !== 0) {
+      return {
+        ok: false,
+        reason: 'occupied_player_cell',
+        message: `Row ${CELL_ROW[cell] + 1} Col ${CELL_COL[cell] + 1} holds ${slot.grid[cell]} — Erase before adding notes.`,
+      };
+    }
+
+    const bit = DIGIT_BIT[digit];
+    // Standard R7 mode: tapping a peer-blocked candidate fires a 220 ms informative pulse (WF-6 Section 2.6)
+    if (!save.prefs.pureNewsprint && (derivedValidMask(slot.grid, cell, slot.mode) & bit) === 0) {
+      const peers = isVeinMode(slot.mode) ? PEERS_VEIN[cell] : PEERS_CLASSIC[cell];
+      const blockingPeers = [];
+      const houseLabels = new Set();
+      for (let i = 0; i < peers.length; i++) {
+        const p = peers[i];
+        if ((slot.grid[p] | 0) === digit) {
+          blockingPeers.push(p);
+          if (CELL_ROW[p] === CELL_ROW[cell]) houseLabels.add(`Row ${CELL_ROW[cell] + 1}`);
+          if (CELL_COL[p] === CELL_COL[cell]) houseLabels.add(`Col ${CELL_COL[cell] + 1}`);
+          if (CELL_BOX[p] === CELL_BOX[cell]) houseLabels.add(`Box ${CELL_BOX[cell] + 1}`);
+          if (isVeinMode(slot.mode) && IS_VEIN_CELL[cell] && IS_VEIN_CELL[p]) houseLabels.add(HOUSES[VEIN_HOUSE_INDEX].label);
+        }
+      }
+      const housesArr = Array.from(houseLabels);
+      return {
+        ok: false,
+        reason: 'peer_blocked',
+        cell,
+        digit,
+        blockingPeers,
+        blockingHouses: housesArr,
+        pulseMs: 220,
+        message: `Blocked by ${digit} in ${housesArr.join(' / ')}`,
+      };
+    }
 
     if (!slot.firstMoveArmed) {
       slot.firstMoveArmed = true;
@@ -820,12 +919,12 @@ export function createGameState(options = {}) {
     }
 
     const prev = slot.manualNotes[cell] & ALL_DIGITS_MASK;
-    const bit = DIGIT_BIT[digit];
     const next = prev ^ bit;
     slot.manualNotes[cell] = next;
     slot.moveCount += 1;
     slot.updatedAt = nowFn();
     pushUndo(slot, { k: 'n', c: cell, p: prev, n: next });
+    refreshCleanSnapshotIfClean(slot);
     persistNow();
     return { ok: true, cell, digit, prev, next };
   }
@@ -840,36 +939,356 @@ export function createGameState(options = {}) {
     flushWallClockTimer();
     const prevVal = slot.grid[cell] | 0;
     if (prevVal !== 0) {
+      // R7: clearing grid[cell] preserves hidden own-cell manualNotes[cell] underneath so they resurface cleanly!
       const prevSmudge = slot.smudges[cell] | 0;
       slot.grid[cell] = 0;
       slot.smudges[cell] = 1;
+      ui.proofreadErrors[cell] = 0;
       slot.boxEvents[CELL_BOX[cell]] = Math.max(slot.boxEvents[CELL_BOX[cell]], 1);
       slot.moveCount += 1;
       slot.updatedAt = nowFn();
       pushUndo(slot, { k: 'e', c: cell, p: prevVal, ps: prevSmudge });
+      refreshCleanSnapshotIfClean(slot);
       persistNow();
-      return { ok: true, cleared: 'digit', cell, prev: prevVal };
+      return {
+        ok: true,
+        cleared: 'digit',
+        cell,
+        prev: prevVal,
+        resurfacedNotes: getVisibleNotes(cell),
+      };
     }
     const prevNote = slot.manualNotes[cell] & ALL_DIGITS_MASK;
     if (prevNote !== 0) {
+      // CD-WF4-05: clearing notes on an empty cell NEVER triggers a full-cell eraser smudge
       slot.manualNotes[cell] = 0;
       slot.moveCount += 1;
       slot.updatedAt = nowFn();
       pushUndo(slot, { k: 'n', c: cell, p: prevNote, n: 0 });
+      refreshCleanSnapshotIfClean(slot);
       persistNow();
       return { ok: true, cleared: 'notes', cell, prev: prevNote };
     }
     return { ok: true, noop: true };
   }
 
+  // W6-S3-02 & CD-WF6-01: 4-Stage Note-Aware Smart Hint (Free Stage 0 observable-only, Stage 1 Nudge forfeits Clean Ink)
+  function requestHint() {
+    const slot = getActiveSlot();
+    if (!slot || slot.solved) return { ok: false, reason: 'inactive' };
+    flushWallClockTimer();
+
+    // Strictly NEVER passes or reads hidden solution[]
+    const hint = getSmartHint({
+      grid: slot.grid,
+      manualNotes: slot.manualNotes,
+      hintEliminatedMask: slot.hintEliminatedMask,
+      mode: slot.mode,
+      pureNewsprint: save.prefs.pureNewsprint,
+    });
+
+    if (hint.kind === 'stage0') {
+      ui.activeHint = { stage: 0, hint, countedExplain: false };
+      ui.consultDock = { kind: 'HINT_A', stage: 0, hint };
+      return { ok: true, stage: 0, cleanInkSafe: true, hint };
+    }
+
+    // CD-WF6-01: Stage-1 Nudge immediately latches cleanInkEligible = false & pureNewsprintEligible = false,
+    // tracking nudgesUsed separately from hintsUsed!
+    markAssisted(slot);
+    slot.nudgesUsed += 1;
+    slot.updatedAt = nowFn();
+    ui.activeHint = { stage: 1, hint, countedExplain: false };
+    ui.consultDock = { kind: 'HINT_A', stage: 1, hint };
+    persistNow();
+    return { ok: true, stage: 1, cleanInkSafe: false, hint };
+  }
+
+  function advanceHintToExplain() {
+    const slot = getActiveSlot();
+    if (!slot || slot.solved || !ui.activeHint || ui.activeHint.stage < 1) {
+      return { ok: false, reason: 'no_nudge_active' };
+    }
+    flushWallClockTimer();
+    const { hint } = ui.activeHint;
+    ui.activeHint.stage = 2;
+    if (!ui.activeHint.countedExplain) {
+      slot.hintsUsed += 1;
+      ui.activeHint.countedExplain = true;
+    }
+    markAssisted(slot);
+    const targets = hint.stage2 && hint.stage2.targetCells ? hint.stage2.targetCells : [];
+    for (let i = 0; i < targets.length; i++) slot.boxEvents[CELL_BOX[targets[i]]] = 2;
+    slot.updatedAt = nowFn();
+    ui.consultDock = { kind: 'HINT_A', stage: 2, hint };
+    persistNow();
+    return { ok: true, stage: 2, hint };
+  }
+
+  function applyActiveHint() {
+    const slot = getActiveSlot();
+    if (!slot || slot.solved || !ui.activeHint) return { ok: false, reason: 'no_active_hint' };
+    const { hint } = ui.activeHint;
+    if (hint.kind === 'stage0' && hint.stage0Kind !== 'stale_notes') {
+      return { ok: false, reason: 'not_applicable' };
+    }
+    flushWallClockTimer();
+
+    const prevBoxEvents = slot.boxEvents.slice();
+    const delta = applyHintStep({
+      grid: slot.grid,
+      manualNotes: slot.manualNotes,
+      hintEliminatedMask: slot.hintEliminatedMask,
+      hint,
+      pureNewsprint: save.prefs.pureNewsprint,
+    });
+    if (!delta.applied) return { ok: false, reason: 'noop' };
+
+    if (hint.stage0Kind === 'ok') {
+      markAssisted(slot);
+      if (!ui.activeHint.countedExplain) {
+        slot.hintsUsed += 1;
+        ui.activeHint.countedExplain = true;
+      }
+      for (const ch of delta.gridChanges) {
+        slot.boxEvents[CELL_BOX[ch.cell]] = 2;
+        ui.proofreadErrors[ch.cell] = 0;
+      }
+      for (const ch of delta.elimMaskChanges) slot.boxEvents[CELL_BOX[ch.cell]] = 2;
+      if (!slot.firstMoveArmed && delta.gridChanges.length > 0) {
+        slot.firstMoveArmed = true;
+        startTimerIfEligible();
+      }
+    }
+
+    slot.moveCount += 1;
+    slot.updatedAt = nowFn();
+    pushUndo(slot, {
+      k: 'h',
+      g: delta.gridChanges,
+      n: delta.noteChanges,
+      e: delta.elimMaskChanges,
+      pb: prevBoxEvents,
+      nb: slot.boxEvents.slice(),
+    });
+    ui.activeHint = null;
+    ui.consultDock = { kind: 'IDLE' };
+    refreshCleanSnapshotIfClean(slot);
+
+    let emptyCells = 0;
+    for (let i = 0; i < CELL_COUNT; i++) if (slot.grid[i] === 0) emptyCells++;
+    const conflicts = computeConflictsRaw(slot.grid, slot.mode);
+    let completion = null;
+    if (emptyCells === 0 && conflicts.count === 0) {
+      completion = finalizeCompletion(slot);
+    }
+    persistNow();
+    return { ok: true, delta, completion };
+  }
+
+  function dismissConsultDock() {
+    ui.activeHint = null;
+    ui.consultDock = { kind: 'IDLE' };
+    return { ok: true };
+  }
+
+  // W6-S3-02: Editorial Proofread (Check) — Move-0 pureNewsprintEligible guard + explicit solution[] comparison
+  function proofreadBoard({ confirmed = false } = {}) {
+    const slot = getActiveSlot();
+    if (!slot || slot.solved) return { ok: false, reason: 'inactive' };
+
+    // WF-6 Section 2.2: Move-0 / first-check Pure Newsprint confirmation guard (zero solution[] reads until confirmed)
+    if (slot.pureNewsprintEligible && slot.proofreadCount === 0 && !confirmed) {
+      const conf = {
+        kind: 'proofread_pure_newsprint',
+        message: 'Editorial Proofread compares against the solution key and forfeits Clean Ink & Pure Newsprint seals.',
+        confirmLabel: 'Check Board Now',
+        cancelLabel: 'Keep Solving',
+      };
+      ui.pendingConfirmation = conf;
+      ui.pendingActionPayload = { action: 'proofreadBoard', args: {} };
+      return { ok: false, needsConfirmation: true, confirmation: conf };
+    }
+
+    flushWallClockTimer();
+    const rt = ensureRuntimePuzzle(save.activeSlotIndex);
+    const sol = readSolution(save.activeSlotIndex, 'proofread');
+    markAssisted(slot);
+    slot.proofreadCount += 1;
+    slot.updatedAt = nowFn();
+
+    ui.proofreadErrors.fill(0);
+    const wrongCells = [];
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (rt.givens[i] === 0 && slot.grid[i] !== 0 && slot.grid[i] !== sol[i]) {
+        ui.proofreadErrors[i] = 1;
+        wrongCells.push(i);
+        slot.boxEvents[CELL_BOX[i]] = 2;
+      }
+    }
+
+    const decodedClean = decodeCleanSnapshot(slot.lastCleanBoardSnapshot);
+    const rewindDeltaMoves = decodedClean ? Math.max(0, slot.moveCount - decodedClean.moveCount) : 0;
+
+    ui.activeHint = null;
+    ui.consultDock = wrongCells.length > 0
+      ? { kind: 'PROOFREAD_ERRORS', wrongCells, rewindDeltaMoves }
+      : { kind: 'PROOFREAD_CLEAN', wrongCells: [] };
+    persistNow();
+    return {
+      ok: true,
+      wrongCells,
+      clean: wrongCells.length === 0,
+      rewindDeltaMoves,
+      consultDock: ui.consultDock,
+    };
+  }
+
+  // R7 Derived-Mask safe Clear Marked Errors: clears grid[c] ONLY, leaving manualNotes[c] intact to resurface
+  function clearMarkedErrors() {
+    const slot = getActiveSlot();
+    if (!slot || slot.solved) return { ok: false, reason: 'inactive' };
+    const rt = ensureRuntimePuzzle(save.activeSlotIndex);
+    flushWallClockTimer();
+
+    const gridChanges = [];
+    const smudgeChanges = [];
+    const elimMaskChanges = [];
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (ui.proofreadErrors[i] === 1 && rt.givens[i] === 0 && slot.grid[i] !== 0) {
+        const prevVal = slot.grid[i];
+        const prevSmudge = slot.smudges[i];
+        slot.grid[i] = 0;
+        slot.smudges[i] = 1;
+        ui.proofreadErrors[i] = 0;
+        gridChanges.push({ cell: i, prev: prevVal, next: 0 });
+        if (prevSmudge !== 1) smudgeChanges.push({ cell: i, prev: prevSmudge, next: 1 });
+      }
+    }
+    if (gridChanges.length === 0) return { ok: false, reason: 'no_marked_errors' };
+
+    // Clear hintEliminatedMask atomically (undoable) so no elimination derived under a wrong digit lingers
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (slot.hintEliminatedMask[i] !== 0) {
+        elimMaskChanges.push({ cell: i, prev: slot.hintEliminatedMask[i], next: 0 });
+        slot.hintEliminatedMask[i] = 0;
+      }
+    }
+
+    slot.moveCount += 1;
+    slot.updatedAt = nowFn();
+    pushUndo(slot, { k: 'c', g: gridChanges, s: smudgeChanges, e: elimMaskChanges });
+    ui.consultDock = { kind: 'IDLE' };
+    refreshCleanSnapshotIfClean(slot);
+    persistNow();
+    return { ok: true, clearedCells: gridChanges.map((ch) => ch.cell) };
+  }
+
+  // W6-S3-02: Rewind to Last Clean State using dedicated ~250 B lastCleanBoardSnapshot (survives >200 undo moves!)
+  function rewindToLastClean({ confirmed = true } = {}) {
+    const slot = getActiveSlot();
+    if (!slot || slot.solved) return { ok: false, reason: 'inactive' };
+    const decoded = decodeCleanSnapshot(slot.lastCleanBoardSnapshot);
+    if (!decoded) return { ok: false, reason: 'no_clean_snapshot' };
+
+    const movesDelta = Math.max(0, slot.moveCount - decoded.moveCount);
+    if (!confirmed) {
+      const conf = {
+        kind: 'rewind_clean',
+        movesDelta,
+        message: `Rewind ${movesDelta} move${movesDelta === 1 ? '' : 's'} back to your last error-free board state?`,
+        keepLabel: 'Keep Solving',
+        confirmLabel: 'Rewind to Last Clean',
+      };
+      ui.pendingConfirmation = conf;
+      ui.pendingActionPayload = { action: 'rewindToLastClean', args: {} };
+      return { ok: false, needsConfirmation: true, confirmation: conf };
+    }
+
+    flushWallClockTimer();
+    const prevSnapshot = encodeCleanSnapshot({
+      grid: slot.grid,
+      manualNotes: slot.manualNotes,
+      hintEliminatedMask: slot.hintEliminatedMask,
+      smudges: slot.smudges,
+      moveCount: slot.moveCount,
+    });
+    const nextSnapshot = slot.lastCleanBoardSnapshot;
+
+    slot.grid = Array.from(decoded.grid);
+    slot.manualNotes = Array.from(decoded.manualNotes);
+    slot.hintEliminatedMask = Array.from(decoded.hintEliminatedMask);
+    slot.smudges = Array.from(decoded.smudges);
+    slot.moveCount = decoded.moveCount;
+    slot.updatedAt = nowFn();
+    ui.proofreadErrors.fill(0);
+    ui.activeHint = null;
+    ui.consultDock = { kind: 'IDLE' };
+    markAssisted(slot);
+
+    // Push 1 atomic undo frame so even Rewind Clean itself can be Undone!
+    pushUndo(slot, { k: 'w', p: prevSnapshot, n: nextSnapshot });
+    persistNow();
+    return { ok: true, movesDelta, restoredMoveCount: decoded.moveCount };
+  }
+
   function applyUndoFrame(slot, frame, isRedo) {
     if (frame.k === 'd') {
       slot.grid[frame.c] = isRedo ? frame.n : frame.p;
+      ui.proofreadErrors[frame.c] = 0;
     } else if (frame.k === 'e') {
       slot.grid[frame.c] = isRedo ? 0 : frame.p;
       slot.smudges[frame.c] = isRedo ? 1 : frame.ps;
+      ui.proofreadErrors[frame.c] = 0;
     } else if (frame.k === 'n') {
       slot.manualNotes[frame.c] = isRedo ? frame.n : frame.p;
+    } else if (frame.k === 'b') {
+      // Atomic Standard -> Pure Newsprint note-bake undo/redo
+      for (let i = 0; i < frame.ch.length; i++) {
+        const ch = frame.ch[i];
+        slot.manualNotes[ch.c] = isRedo ? ch.n : ch.p;
+      }
+    } else if (frame.k === 'h') {
+      for (let i = 0; i < frame.g.length; i++) {
+        const ch = frame.g[i];
+        slot.grid[ch.cell] = isRedo ? ch.next : ch.prev;
+        ui.proofreadErrors[ch.cell] = 0;
+      }
+      for (let i = 0; i < frame.n.length; i++) {
+        const ch = frame.n[i];
+        slot.manualNotes[ch.cell] = isRedo ? ch.next : ch.prev;
+      }
+      for (let i = 0; i < frame.e.length; i++) {
+        const ch = frame.e[i];
+        slot.hintEliminatedMask[ch.cell] = isRedo ? ch.next : ch.prev;
+      }
+      if (frame.pb && frame.nb) {
+        slot.boxEvents = (isRedo ? frame.nb : frame.pb).slice();
+      }
+    } else if (frame.k === 'c') {
+      for (let i = 0; i < frame.g.length; i++) {
+        const ch = frame.g[i];
+        slot.grid[ch.cell] = isRedo ? ch.next : ch.prev;
+      }
+      for (let i = 0; i < frame.s.length; i++) {
+        const ch = frame.s[i];
+        slot.smudges[ch.cell] = isRedo ? ch.next : ch.prev;
+      }
+      for (let i = 0; i < frame.e.length; i++) {
+        const ch = frame.e[i];
+        slot.hintEliminatedMask[ch.cell] = isRedo ? ch.next : ch.prev;
+      }
+      ui.proofreadErrors.fill(0);
+    } else if (frame.k === 'w') {
+      const snap = decodeCleanSnapshot(isRedo ? frame.n : frame.p);
+      if (snap) {
+        slot.grid = Array.from(snap.grid);
+        slot.manualNotes = Array.from(snap.manualNotes);
+        slot.hintEliminatedMask = Array.from(snap.hintEliminatedMask);
+        slot.smudges = Array.from(snap.smudges);
+        slot.moveCount = snap.moveCount;
+      }
+      ui.proofreadErrors.fill(0);
     }
   }
 
@@ -881,6 +1300,7 @@ export function createGameState(options = {}) {
     applyUndoFrame(slot, frame, false);
     slot.redoStack.push(frame);
     slot.updatedAt = nowFn();
+    refreshCleanSnapshotIfClean(slot);
     persistNow();
     return { ok: true, frame };
   }
@@ -893,6 +1313,7 @@ export function createGameState(options = {}) {
     applyUndoFrame(slot, frame, true);
     slot.undoStack.push(frame);
     slot.updatedAt = nowFn();
+    refreshCleanSnapshotIfClean(slot);
     persistNow();
     return { ok: true, frame };
   }
@@ -900,16 +1321,38 @@ export function createGameState(options = {}) {
   function setPrefs(patch) {
     if (!patch || typeof patch !== 'object') return { ok: false };
     const slot = getActiveSlot();
+    let bakedNoteCells = 0;
     if ('pureNewsprint' in patch) {
+      const prevPN = save.prefs.pureNewsprint;
       const nextPN = Boolean(patch.pureNewsprint);
       save.prefs.pureNewsprint = nextPN;
       if (nextPN) save.prefs.autoCheck = false;
       if (slot && !slot.solved) {
-        if (!nextPN) {
+        if (!prevPN && nextPN) {
+          // W6-S3-02: Switching Standard -> Pure Newsprint mid-solve atomically bakes visible derived notes
+          // into manualNotes[c] in 1 undoable transaction so auto-pruned zombie notes NEVER resurrect!
+          const bakeChanges = [];
+          for (let i = 0; i < CELL_COUNT; i++) {
+            if (slot.grid[i] !== 0) continue;
+            const prevN = slot.manualNotes[i] & ALL_DIGITS_MASK;
+            if (prevN === 0) continue;
+            const baked = prevN & derivedValidMask(slot.grid, i, slot.mode);
+            if (baked !== prevN) {
+              slot.manualNotes[i] = baked;
+              bakeChanges.push({ c: i, p: prevN, n: baked });
+            }
+          }
+          if (bakeChanges.length > 0) {
+            bakedNoteCells = bakeChanges.length;
+            pushUndo(slot, { k: 'b', ch: bakeChanges });
+            refreshCleanSnapshotIfClean(slot);
+          }
+          if (!slot.firstMoveArmed && slot.cleanInkEligible && !slot.restarted) {
+            slot.pureNewsprintEligible = true;
+          }
+        } else if (!nextPN) {
           // Turning Pure Newsprint OFF mid-solve permanently forfeits pureNewsprintEligible (R10)
           slot.pureNewsprintEligible = false;
-        } else if (!slot.firstMoveArmed && slot.cleanInkEligible && !slot.restarted) {
-          slot.pureNewsprintEligible = true;
         }
       }
     }
@@ -921,8 +1364,23 @@ export function createGameState(options = {}) {
         slot.relaxedTouched = true;
       }
     }
+    // OQ-WF1-03: Conflict-First remains independently toggleable inside Pure Newsprint (default ON)
     if ('conflictFirst' in patch) save.prefs.conflictFirst = Boolean(patch.conflictFirst);
-    if ('autoCheck' in patch) save.prefs.autoCheck = save.prefs.pureNewsprint ? false : Boolean(patch.autoCheck);
+    if ('autoCheck' in patch) {
+      const nextAuto = save.prefs.pureNewsprint ? false : Boolean(patch.autoCheck);
+      save.prefs.autoCheck = nextAuto;
+      if (nextAuto && slot && !slot.solved) {
+        const rt = ensureRuntimePuzzle(save.activeSlotIndex);
+        const sol = readSolution(save.activeSlotIndex, 'auto_check');
+        markAssisted(slot);
+        ui.proofreadErrors.fill(0);
+        for (let i = 0; i < CELL_COUNT; i++) {
+          if (rt.givens[i] === 0 && slot.grid[i] !== 0 && slot.grid[i] !== sol[i]) {
+            ui.proofreadErrors[i] = 1;
+          }
+        }
+      }
+    }
     if (patch.theme === 'daylight' || patch.theme === 'night_lamp') save.prefs.theme = patch.theme;
     if ('highContrast' in patch) save.prefs.highContrast = Boolean(patch.highContrast);
     if ('largePrint' in patch) save.prefs.largePrint = Boolean(patch.largePrint);
@@ -939,7 +1397,7 @@ export function createGameState(options = {}) {
 
     syncRigFromPrefs();
     persistNow();
-    return { ok: true, prefs: { ...save.prefs } };
+    return { ok: true, prefs: { ...save.prefs }, bakedNoteCells };
   }
 
   function pause() {
@@ -964,12 +1422,12 @@ export function createGameState(options = {}) {
   function solveActiveDirectlyForTest() {
     const slot = getActiveSlot();
     if (!slot || slot.solved) return null;
-    const rt = ensureRuntimePuzzle(save.activeSlotIndex);
+    const sol = readSolution(save.activeSlotIndex, 'test_solve');
     if (!slot.firstMoveArmed) {
       slot.firstMoveArmed = true;
       slot.elapsedMs = Math.max(slot.elapsedMs, 1000);
     }
-    for (let i = 0; i < CELL_COUNT; i++) slot.grid[i] = rt.solution[i];
+    for (let i = 0; i < CELL_COUNT; i++) slot.grid[i] = sol[i];
     const completion = finalizeCompletion(slot);
     persistNow();
     return completion;
@@ -1040,6 +1498,10 @@ export function createGameState(options = {}) {
       smudges: slot ? slot.smudges.slice() : new Array(81).fill(0),
       conflicts: Array.from(conflicts.cells),
       conflictPairs: conflicts.pairs,
+      proofreadErrors: Array.from(ui.proofreadErrors),
+      undoDepth: slot ? slot.undoStack.length : 0,
+      redoDepth: slot ? slot.redoStack.length : 0,
+      lastCleanBoardSnapshot: slot ? slot.lastCleanBoardSnapshot : null,
       selectedCell: ui.selectedCell,
       selectionSource: ui.selectionSource,
       inputStyle: save.prefs.inputStyle,
@@ -1098,6 +1560,13 @@ export function createGameState(options = {}) {
     placeDigit,
     toggleNote,
     eraseCell,
+    requestHint,
+    advanceHintToExplain,
+    applyActiveHint,
+    dismissConsultDock,
+    proofreadBoard,
+    clearMarkedErrors,
+    rewindToLastClean,
     undo,
     redo,
     setPrefs,

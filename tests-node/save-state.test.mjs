@@ -38,7 +38,9 @@ import {
   createGameState,
   pickNextClippingId,
 } from '../src/core/state.js';
-import { M_ALPHA_CENTER_CELL } from '../src/core/houses.js';
+import { M_ALPHA_CENTER_CELL, PEERS_CLASSIC } from '../src/core/houses.js';
+import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask } from '../src/core/human-solver.js';
+import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 
 function createMemoryStorage(opts = {}) {
@@ -595,8 +597,10 @@ test('W6-P-N02: same-day cross-tier & stale-date unfinished Daily overwrite requ
 
   // Case B: Notes-only draft (placements === 0, notesCount > 0) inside Slot 1 ALSO requires confirmation
   game.openDaily({ mode: 'vein', tier: 'hard' });
-  const cV = findFirstEmptyCell(game.getState());
-  game.toggleNote(cV, 2);
+  const vState = game.getState();
+  const cV = findFirstEmptyCell(vState);
+  const legalDigitV = LOWEST_DIGIT[derivedValidMask(vState.grid, cV, 'vein')];
+  assert.equal(game.toggleNote(cV, legalDigitV).ok, true);
   const blockedNotes = game.openDaily({ mode: 'vein', tier: 'easy' });
   assert.equal(blockedNotes.ok, false);
   assert.equal(blockedNotes.needsConfirmation, true);
@@ -703,4 +707,282 @@ test('W6-P-N02: persisted attemptFlags block Restart & slot-bounce Clean Ink / B
   assert.equal(unlocked[1], 2);
   assert.equal(unlocked.length, 28);
   assert.equal(pickNextClippingId(unlocked, { mode: 'classic', totalSolvesBefore: 28, veinSolvesBefore: 5 }), null);
+});
+
+// ============================================================================
+// W6-S3-02: Strict Clean Ink Boundary, R7/R8 Notes, Pure Newsprint Bake & Rewind
+// ============================================================================
+
+test('W6-S3-02: CD-WF6-01 zero-oracle free Stage 0, Stage-1 Nudge Clean-Ink latch & Move-0 Proofread guard', () => {
+  const storage = createMemoryStorage();
+  const solutionReads = [];
+  const game = createGameState({
+    storage,
+    dateKey: '2026-12-04',
+    onSolutionRead: (reason) => solutionReads.push(reason),
+  });
+
+  // Enable Pure Newsprint before opening at Move 0 (keeping Conflict-First independently ON per OQ-WF1-03)
+  game.setPrefs({ pureNewsprint: true });
+  assert.equal(game.getState().prefs.pureNewsprint, true);
+  assert.equal(game.getState().prefs.conflictFirst, true, 'OQ-WF1-03: Conflict-First defaults ON inside Pure Newsprint');
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  assert.equal(game.getState().cleanInkEligible, true);
+  assert.equal(game.getState().pureNewsprintEligible, true);
+
+  // Move-0 Pure Newsprint Proofread confirmation guard: ZERO solution[] reads & seals stay intact until confirmed!
+  solutionReads.length = 0;
+  const guarded = game.proofreadBoard();
+  assert.equal(guarded.ok, false);
+  assert.equal(guarded.needsConfirmation, true);
+  assert.equal(guarded.confirmation.kind, 'proofread_pure_newsprint');
+  assert.equal(solutionReads.filter((r) => r === 'proofread').length, 0, 'Unconfirmed Proofread must not read solution[]');
+  assert.equal(game.getState().cleanInkEligible, true);
+  assert.equal(game.getState().pureNewsprintEligible, true);
+  game.cancelPendingAction();
+
+  // Conflict-First can be independently toggled OFF and back ON inside Pure Newsprint without breaking Pure Newsprint
+  game.setPrefs({ conflictFirst: false });
+  assert.equal(game.getState().prefs.conflictFirst, false);
+  assert.equal(game.getState().prefs.pureNewsprint, true);
+  assert.equal(game.getState().pureNewsprintEligible, true);
+  game.setPrefs({ conflictFirst: true });
+
+  // Free Stage-0 observable contradiction check: place a visible duplicate, call requestHint()
+  const st0 = game.getState();
+  const empty0 = findFirstEmptyCell(st0);
+  const blockingPeer = PEERS_CLASSIC[empty0].find((p) => st0.givens[p] !== 0);
+  const dupDigit = st0.givens[blockingPeer];
+  game.placeDigit(empty0, dupDigit);
+
+  solutionReads.length = 0;
+  const stage0Hint = game.requestHint();
+  assert.equal(stage0Hint.ok, true);
+  assert.equal(stage0Hint.stage, 0);
+  assert.equal(stage0Hint.cleanInkSafe, true);
+  assert.equal(stage0Hint.hint.stage0Kind, 'contradiction_duplicate');
+  assert.equal(solutionReads.length, 0, 'CD-WF6-01: Free Stage-0 must NEVER touch hidden solution[]');
+  assert.equal(game.getState().cleanInkEligible, true, 'Free Stage-0 keeps Clean Ink intact');
+  assert.equal(game.getState().pureNewsprintEligible, true, 'Free Stage-0 keeps Pure Newsprint intact');
+  assert.equal(game.getState().nudgesUsed, 0);
+  assert.equal(game.getState().hintsUsed, 0);
+
+  // Remove the duplicate, then place a HIDDEN wrong digit (locally peer-valid!) -> Free Stage-0 MUST NOT peek solution[]!
+  game.eraseCell(empty0);
+  const st1 = game.getState();
+  const sol = solveMvr(st1.givens, 'classic');
+  const validMask = derivedValidMask(st1.grid, empty0, 'classic');
+  let hiddenWrong = 0;
+  for (let d = 1; d <= 9; d++) {
+    if ((validMask & DIGIT_BIT[d]) && d !== sol[empty0]) { hiddenWrong = d; break; }
+  }
+  assert.ok(hiddenWrong >= 1, 'Found a locally legal but globally wrong digit');
+  game.placeDigit(empty0, hiddenWrong);
+
+  solutionReads.length = 0;
+  const stage1Hint = game.requestHint();
+  assert.equal(stage1Hint.ok, true);
+  assert.equal(solutionReads.length, 0, 'Smart Hint Stage 1 must never read hidden solution[]');
+  assert.equal(stage1Hint.stage, 1, 'With no visible contradiction, Hint proceeds to Stage-1 Nudge (zero hidden-solution oracle)');
+  assert.equal(stage1Hint.cleanInkSafe, false, 'CD-WF6-01: Stage-1 Nudge immediately forfeits Clean Ink');
+  assert.equal(game.getState().cleanInkEligible, false);
+  assert.equal(game.getState().pureNewsprintEligible, false);
+  assert.equal(game.getState().nudgesUsed, 1, 'nudgesUsed tracked separately from hintsUsed');
+  assert.equal(game.getState().hintsUsed, 0);
+
+  // Escalating to Stage 2 Explain increments hintsUsed separately from nudgesUsed
+  const stage2 = game.advanceHintToExplain();
+  assert.equal(stage2.ok, true);
+  assert.equal(stage2.stage, 2);
+  assert.equal(game.getState().nudgesUsed, 1);
+  assert.equal(game.getState().hintsUsed, 1);
+
+  // Confirmed Proofread reads solution[] explicitly and identifies the hidden wrong digit without auto-filling
+  const pr = game.proofreadBoard({ confirmed: true });
+  assert.equal(pr.ok, true);
+  assert.equal(pr.clean, false);
+  assert.deepEqual(pr.wrongCells, [empty0]);
+  assert.equal(game.getState().grid[empty0], hiddenWrong, 'Proofread never auto-fills answers');
+  assert.equal(game.getState().proofreadCount, 1);
+});
+
+test('W6-S3-02: R7/R8 hidden own-cell note preservation, Clear Marked Errors resurfacing & peer-blocked pulse', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st = game.getState();
+  const sol = solveMvr(st.givens, 'classic');
+
+  // Find an empty cell c0 with >= 2 legal candidates and an empty peer q sharing a candidate wrongD
+  let c0 = -1;
+  let wrongD = 0;
+  let altD = 0;
+  let peerQ = -1;
+  let peerOtherD = 0;
+  for (let i = 0; i < 81 && peerQ < 0; i++) {
+    if (st.givens[i] !== 0) continue;
+    const m = derivedValidMask(st.grid, i, 'classic');
+    const cands = [];
+    for (let d = 1; d <= 9; d++) if (m & DIGIT_BIT[d]) cands.push(d);
+    if (cands.length < 2) continue;
+    const wd = cands.find((d) => d !== sol[i]);
+    const ad = cands.find((d) => d !== wd);
+    if (!wd || !ad) continue;
+    for (const p of PEERS_CLASSIC[i]) {
+      if (st.givens[p] !== 0) continue;
+      const mp = derivedValidMask(st.grid, p, 'classic');
+      if (!(mp & DIGIT_BIT[wd])) continue;
+      const other = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((d) => d !== wd && (mp & DIGIT_BIT[d]));
+      if (other) {
+        c0 = i; wrongD = wd; altD = ad; peerQ = p; peerOtherD = other;
+        break;
+      }
+    }
+  }
+  assert.ok(c0 >= 0 && peerQ >= 0);
+
+  // Pencil own-cell notes {wrongD, altD} into c0 and {wrongD, peerOtherD} into peerQ
+  assert.equal(game.toggleNote(c0, wrongD).ok, true);
+  assert.equal(game.toggleNote(c0, altD).ok, true);
+  assert.equal(game.toggleNote(peerQ, wrongD).ok, true);
+  assert.equal(game.toggleNote(peerQ, peerOtherD).ok, true);
+
+  // Place wrongD into c0 -> own notes hidden underneath grid[c0], peerQ note wrongD hidden via R7 derived mask
+  game.placeDigit(c0, wrongD);
+  assert.equal(game.getVisibleNotes(c0), 0, 'Notes hidden while cell is occupied');
+  assert.equal(game.getState().manualNotes[c0], DIGIT_BIT[wrongD] | DIGIT_BIT[altD], 'Own-cell manualNotes preserved underneath');
+  assert.equal(game.getVisibleNotes(peerQ), DIGIT_BIT[peerOtherD], 'Derived mask hides wrongD on peerQ');
+
+  // Tapping peer-blocked wrongD in Standard Notes mode on peerQ fires 220 ms pulse (zero silent no-op)
+  const blockedPulse = game.toggleNote(peerQ, wrongD);
+  assert.equal(blockedPulse.ok, false);
+  assert.equal(blockedPulse.reason, 'peer_blocked');
+  assert.equal(blockedPulse.pulseMs, 220);
+  assert.ok(blockedPulse.blockingPeers.includes(c0));
+
+  // Erase on occupied c0 clears grid[c0] ONLY -> own-cell notes AND peerQ's derived note resurface!
+  const er1 = game.eraseCell(c0);
+  assert.equal(er1.cleared, 'digit');
+  assert.equal(game.getState().grid[c0], 0);
+  assert.equal(game.getState().smudges[c0], 1);
+  assert.equal(game.getVisibleNotes(c0), DIGIT_BIT[wrongD] | DIGIT_BIT[altD], 'Own-cell notes resurfaced on erase');
+  assert.equal(game.getVisibleNotes(peerQ), DIGIT_BIT[wrongD] | DIGIT_BIT[peerOtherD], 'Peer note resurfaced on erase');
+
+  // Place wrongD again, Proofread, and Clear Marked Errors -> own-cell & peer notes resurface cleanly!
+  game.placeDigit(c0, wrongD);
+  game.proofreadBoard({ confirmed: true });
+  const clr = game.clearMarkedErrors();
+  assert.equal(clr.ok, true);
+  assert.deepEqual(clr.clearedCells, [c0]);
+  assert.equal(game.getVisibleNotes(c0), DIGIT_BIT[wrongD] | DIGIT_BIT[altD], 'Own-cell notes resurfaced on Clear Marked Errors');
+  assert.equal(game.getVisibleNotes(peerQ), DIGIT_BIT[wrongD] | DIGIT_BIT[peerOtherD], 'Peer notes resurfaced on Clear Marked Errors');
+
+  // Erase on already-empty cell clears notes without setting smudge (test on fresh peerQ)
+  assert.equal(game.getState().smudges[peerQ], 0);
+  const erNotes = game.eraseCell(peerQ);
+  assert.equal(erNotes.cleared, 'notes');
+  assert.equal(game.getState().manualNotes[peerQ], 0);
+  assert.equal(game.getState().smudges[peerQ], 0, 'CD-WF4-05: clearing notes never triggers eraser smudge');
+});
+
+test('W6-S3-02: Standard -> Pure Newsprint atomic note-bake (1 undo step) & zero Pure Newsprint peer pruning', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'medium' });
+  const st = game.getState();
+
+  // Find empty c0 and empty peer p1 sharing a legal digit d1, with another legal digit d2 in p1
+  let c0 = -1; let p1 = -1; let d1 = 0; let d2 = 0;
+  for (let i = 0; i < 81 && p1 < 0; i++) {
+    if (st.givens[i] !== 0) continue;
+    const mi = derivedValidMask(st.grid, i, 'classic');
+    for (const p of PEERS_CLASSIC[i]) {
+      if (st.givens[p] !== 0) continue;
+      const mp = derivedValidMask(st.grid, p, 'classic');
+      const shared = mi & mp;
+      if (shared === 0) continue;
+      const cand1 = LOWEST_DIGIT[shared];
+      const rem = mp & ~DIGIT_BIT[cand1];
+      if (rem !== 0) {
+        c0 = i; p1 = p; d1 = cand1; d2 = LOWEST_DIGIT[rem];
+        break;
+      }
+    }
+  }
+  assert.ok(c0 >= 0 && p1 >= 0);
+
+  // Pencil {d1, d2} into p1, then place d1 in c0 -> in Standard mode d1 is hidden on p1
+  game.toggleNote(p1, d1);
+  game.toggleNote(p1, d2);
+  game.placeDigit(c0, d1);
+  assert.equal(game.getVisibleNotes(p1), DIGIT_BIT[d2]);
+  assert.equal(game.getState().manualNotes[p1], DIGIT_BIT[d1] | DIGIT_BIT[d2]);
+
+  // Switch Standard -> Pure Newsprint mid-solve: atomically bakes visible notes so zombie d1 NEVER resurrects!
+  const undoBefore = game.getState().undoDepth;
+  const switched = game.setPrefs({ pureNewsprint: true });
+  assert.equal(switched.bakedNoteCells, 1);
+  assert.equal(game.getState().undoDepth, undoBefore + 1, 'Note-bake pushes exactly 1 atomic undo step');
+  assert.equal(game.getState().manualNotes[p1], DIGIT_BIT[d2], 'Zombie peer-blocked note d1 baked out');
+  assert.equal(game.getVisibleNotes(p1), DIGIT_BIT[d2]);
+
+  // 1 Undo restores pre-bake manualNotes atomically!
+  game.undo();
+  assert.equal(game.getState().manualNotes[p1], DIGIT_BIT[d1] | DIGIT_BIT[d2]);
+  // Redo re-applies bake cleanly
+  game.redo();
+  assert.equal(game.getState().manualNotes[p1], DIGIT_BIT[d2]);
+
+  // Inside Pure Newsprint, placing a digit NEVER auto-prunes peer notes & Stage-3 Hint Apply NEVER mutates peer notes!
+  game.toggleNote(p1, d1); // allowed in Pure Newsprint even though peer-blocked
+  assert.equal(game.getVisibleNotes(p1), DIGIT_BIT[d1] | DIGIT_BIT[d2]);
+  const noteSnapBefore = game.getState().manualNotes.slice();
+  const h = game.requestHint();
+  if (h.stage === 1) {
+    game.advanceHintToExplain();
+    game.applyActiveHint();
+    assert.deepEqual(game.getState().manualNotes, noteSnapBefore, 'Pure Newsprint Stage-3 Hint Apply must never prune or seed manualNotes');
+  }
+});
+
+test('W6-S3-02: dedicated ~250 B lastCleanBoardSnapshot survives >200 undo moves & reloads', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+
+  const empties = [];
+  for (let i = 0; i < 81; i++) if (st0.givens[i] === 0) empties.push(i);
+  const [cGood1, cGood2, cWrong, cToggle] = empties;
+
+  // 2 clean placements -> lastCleanBoardSnapshot records Move 2!
+  game.placeDigit(cGood1, sol[cGood1]);
+  game.placeDigit(cGood2, sol[cGood2]);
+  const cleanGridAtMove2 = game.getState().grid.slice();
+  const snapBytes = JSON.stringify(game.getState().lastCleanBoardSnapshot).length;
+  assert.ok(snapBytes <= 260, `lastCleanBoardSnapshot must stay compact (~250 B, got ${snapBytes} B)`);
+
+  // Introduce 1 mistake at Move 3 -> lastCleanBoardSnapshot freezes at Move 2!
+  const badDigit = (sol[cWrong] % 9) + 1;
+  game.placeDigit(cWrong, badDigit);
+
+  // Perform 215 subsequent moves (> 200 undoStack cap!) toggling digits in cToggle
+  for (let k = 0; k < 215; k++) {
+    const d = (k % 9) + 1;
+    game.placeDigit(cToggle, d);
+  }
+  assert.equal(game.getState().undoDepth, 200, 'undoStack ring buffer capped at 200 (Move 2 evicted!)');
+
+  // Reload from storage to prove lastCleanBoardSnapshot persisted cleanly
+  const reloaded = createGameState({ storage, dateKey: '2026-12-04' });
+  const rw = reloaded.rewindToLastClean({ confirmed: true });
+  assert.equal(rw.ok, true);
+  assert.equal(rw.restoredMoveCount, 2);
+  assert.ok(rw.movesDelta > 200);
+  assert.deepEqual(reloaded.getState().grid, cleanGridAtMove2, 'Rewind Clean restored exact pre-mistake board beyond 200 moves');
+
+  // Rewind Clean itself is 1 atomic undo frame!
+  reloaded.undo();
+  assert.equal(reloaded.getState().grid[cWrong], badDigit, '1 Undo reverses Rewind Clean atomically');
 });
