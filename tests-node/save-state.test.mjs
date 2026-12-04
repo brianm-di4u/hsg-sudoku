@@ -316,6 +316,26 @@ test('W6-S6-01: Owner Decision 1 forward schemaVersion > 1 read-only guard (on l
   assert.equal(blockedWrite.reason, 'forward_schema');
   assert.equal(forwardTriggered, 1);
   assert.equal(storeB.getItem(SAVE_KEY), futurePayload, 'OD1 pre-write guard must leave v2 save untouched');
+
+  // Case C: Upgraded to schemaVersion 2 mid-session -> pre-delete clearAllData() MUST NOT wipe it!
+  const storeC = createMemoryStorage();
+  let forwardTriggeredC = 0;
+  const mgrC = createSaveManager({
+    storage: storeC,
+    onForwardSchema: () => { forwardTriggeredC++; },
+  });
+  const bootC = mgrC.load();
+  assert.equal(mgrC.saveNow(bootC.doc).saved, true);
+  storeC.setItem(SAVE_KEY, futurePayload);
+  const blockedClear = mgrC.clearAllData();
+  assert.equal(blockedClear.cleared, false, 'OD1 pre-delete guard must abort clearAllData() on newer schema');
+  assert.equal(blockedClear.reason, 'forward_schema');
+  assert.equal(blockedClear.foreignSchemaVersion, 2);
+  assert.equal(forwardTriggeredC, 1);
+  assert.equal(mgrC.getStatus().saveReadOnly, true);
+  assert.equal(mgrC.getStatus().readOnlyReason, 'forward_schema');
+  assert.equal(mgrC.getStatus().foreignSchemaVersion, 2);
+  assert.equal(storeC.getItem(SAVE_KEY), futurePayload, 'OD1 pre-delete guard must preserve v2 save byte-for-byte');
 });
 
 test('W6-S6-01: two-tab concurrency union-merge (ledgers, locks, clippings, attemptFlags) & conflict slip', () => {

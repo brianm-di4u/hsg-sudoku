@@ -925,9 +925,30 @@ export function createSaveManager(options = {}) {
 
   function clearAllData() {
     if (status.saveReadOnly && status.readOnlyReason === 'forward_schema') {
-      return { cleared: false, reason: 'forward_schema' };
+      return {
+        cleared: false,
+        reason: 'forward_schema',
+        foreignSchemaVersion: status.foreignSchemaVersion,
+      };
     }
     if (storage) {
+      // Pre-delete disk read: enforces OD1 forward-schema lock even if another tab upgraded after load().
+      const diskRec = readDiskRecord(storage);
+      if (diskRec.kind === 'access_error') {
+        status.storageAvailable = false;
+        status.saveReadOnly = true;
+        status.readOnlyReason = 'storage_unavailable';
+        status.bannerMessage = STORAGE_UNAVAILABLE_BANNER;
+        return { cleared: false, reason: 'storage_unavailable' };
+      }
+      if (diskRec.kind === 'forward_schema') {
+        enterForwardSchemaLock(diskRec.schemaVersion);
+        return {
+          cleared: false,
+          reason: 'forward_schema',
+          foreignSchemaVersion: diskRec.schemaVersion,
+        };
+      }
       try {
         storage.removeItem(SAVE_KEY);
       } catch {
