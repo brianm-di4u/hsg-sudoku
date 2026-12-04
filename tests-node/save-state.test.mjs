@@ -31,6 +31,15 @@ import {
   getSafeStorage,
   unionMergeSaves,
 } from '../src/core/save.js';
+import {
+  SLOT_CLASSIC_DAILY,
+  SLOT_FREE_OR_INTRO,
+  SLOT_VEIN_DAILY,
+  createGameState,
+  pickNextClippingId,
+} from '../src/core/state.js';
+import { M_ALPHA_CENTER_CELL } from '../src/core/houses.js';
+import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 
 function createMemoryStorage(opts = {}) {
   const map = new Map();
@@ -511,4 +520,187 @@ test('W6-S6-01: lifecycle listeners flush & pause on visibilitychange(hidden), b
   detach();
   assert.equal(winListeners.size, 0);
   assert.equal(docListeners.size, 0);
+});
+
+// ============================================================================
+// W6-P-N02: 3 Checkpoint Slots, Cross-Tier Overwrite Confirm & Anti-Laundering
+// ============================================================================
+
+function findFirstEmptyCell(state) {
+  return state.givens.findIndex((v) => v === 0);
+}
+
+test('W6-P-N02: 3 checkpoint slots, lossless cross-slot switches & Slot-3 Intro #513 isolation', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 4, 15, 0, 0);
+  const game = createGameState({ storage, dateKey: '2026-12-04', nowFn: () => now });
+
+  // Open Classic Daily in Slot 0 and make a placement
+  const r0 = game.openDaily({ mode: 'classic', tier: 'hard' });
+  assert.equal(r0.ok, true);
+  assert.equal(r0.slotIndex, SLOT_CLASSIC_DAILY);
+  const c0 = findFirstEmptyCell(game.getState());
+  game.placeDigit(c0, 5);
+  now += 4000;
+
+  // Cross-slot switch to Thermal Vein Daily (Slot 1) is zero-confirmation & lossless
+  const r1 = game.openDaily({ mode: 'vein', tier: 'medium' });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.slotIndex, SLOT_VEIN_DAILY);
+  assert.equal(game.getState().pendingConfirmation, null);
+  const c1 = findFirstEmptyCell(game.getState());
+  game.placeDigit(c1, 3);
+  now += 3000;
+
+  // Opening Rung-4 Intro Seed #513 mounts strictly in Slot 2 (leaving Slot 1 Vein Daily untouched!)
+  const r2 = game.openIntroAlpha();
+  assert.equal(r2.ok, true);
+  assert.equal(r2.slotIndex, SLOT_FREE_OR_INTRO);
+  assert.equal(game.getState().puzzleInstanceId, INTRO_ALPHA_SEED_ID);
+  assert.equal(game.getState().isIntroSeed, true);
+  assert.equal(game.getState().selectedCell, M_ALPHA_CENTER_CELL);
+  assert.equal(game.getState().slots[SLOT_VEIN_DAILY].puzzleInstanceId, 'daily:vein:2026-12-04:medium');
+
+  // Switch back to Slot 0 and Slot 1 losslessly — placements & wall-clock elapsedMs preserved
+  game.switchToSlot(SLOT_CLASSIC_DAILY);
+  assert.equal(game.getState().grid[c0], 5);
+  assert.equal(game.getState().elapsedMs, 4000);
+  game.switchToSlot(SLOT_VEIN_DAILY);
+  assert.equal(game.getState().grid[c1], 3);
+  assert.equal(game.getState().elapsedMs, 3000);
+});
+
+test('W6-P-N02: same-day cross-tier & stale-date unfinished Daily overwrite requires confirmation', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 4, 15, 0, 0);
+  const game = createGameState({ storage, dateKey: '2026-12-04', nowFn: () => now });
+
+  // Case A: Same-day unfinished draft with placements > 0 inside Slot 0
+  game.openDaily({ mode: 'classic', tier: 'hard' });
+  const c0 = findFirstEmptyCell(game.getState());
+  game.placeDigit(c0, 7);
+
+  const blocked = game.openDaily({ mode: 'classic', tier: 'easy' });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.needsConfirmation, true);
+  assert.equal(blocked.confirmation.kind, 'overwrite_slot');
+  assert.match(blocked.confirmation.message, /Hard.*Easy/i);
+  assert.equal(game.getState().tier, 'hard', 'Unconfirmed switch must not overwrite draft');
+  assert.equal(game.getState().grid[c0], 7);
+
+  // Cancelling keeps draft clean & does not mark abandoned
+  game.cancelPendingAction();
+  assert.equal(game.getState().pendingConfirmation, null);
+  assert.equal(game.getState().attemptFlags['daily:classic:2026-12-04:hard'], undefined);
+
+  // Case B: Notes-only draft (placements === 0, notesCount > 0) inside Slot 1 ALSO requires confirmation
+  game.openDaily({ mode: 'vein', tier: 'hard' });
+  const cV = findFirstEmptyCell(game.getState());
+  game.toggleNote(cV, 2);
+  const blockedNotes = game.openDaily({ mode: 'vein', tier: 'easy' });
+  assert.equal(blockedNotes.ok, false);
+  assert.equal(blockedNotes.needsConfirmation, true);
+  assert.equal(blockedNotes.confirmation.existing.notesCount, 1);
+
+  // Case C: Cross-midnight stale-date prior-day Daily (R11, CD-WF5-12)
+  game.cancelPendingAction();
+  game.switchToSlot(SLOT_CLASSIC_DAILY);
+  game.setDateKey('2026-12-05');
+  const staleSummary = game.getState().slots[SLOT_CLASSIC_DAILY];
+  assert.equal(staleSummary.isStaleDate, true);
+  assert.match(staleSummary.label, /Dec 4/, 'Stale prior-day draft must show explicit calendar date');
+  assert.doesNotMatch(staleSummary.label, /Today's/, 'Stale prior-day draft must never say Today');
+
+  const staleBlocked = game.openDaily({ mode: 'classic', tier: 'hard', dateKey: '2026-12-05' });
+  assert.equal(staleBlocked.ok, false);
+  assert.equal(staleBlocked.needsConfirmation, true);
+  assert.match(staleBlocked.confirmation.message, /Dec 5.*Dec 4/);
+
+  // Confirming switches cleanly to Dec 5
+  const confirmed = game.confirmPendingAction();
+  assert.equal(confirmed.ok, true);
+  assert.equal(game.getState().dateKey, '2026-12-05');
+});
+
+test('W6-P-N02: persisted attemptFlags block Restart & slot-bounce Clean Ink / Best Time laundering & dedup Clippings', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 4, 16, 0, 0);
+  const game = createGameState({ storage, dateKey: '2026-12-04', nowFn: () => now });
+
+  // Start Classic Hard, make a move, then Restart Issue
+  game.openDaily({ mode: 'classic', tier: 'hard' });
+  const c0 = findFirstEmptyCell(game.getState());
+  game.placeDigit(c0, 4);
+  now += 5000;
+
+  const rst = game.restartIssue({ confirmed: true });
+  assert.equal(rst.ok, true);
+  assert.equal(rst.attemptFlag.everRestarted, true);
+  assert.equal(game.getState().cleanInkEligible, false);
+  assert.equal(game.getState().pureNewsprintEligible, false);
+  assert.equal(game.getState().restarted, true);
+
+  // Simulate full reload from localStorage — attemptFlags.everRestarted MUST persist!
+  const reloaded = createGameState({ storage, dateKey: '2026-12-04', nowFn: () => now });
+  assert.equal(reloaded.getState().attemptFlags['daily:classic:2026-12-04:hard'].everRestarted, true);
+  assert.equal(reloaded.getState().cleanInkEligible, false);
+
+  // Solve after Restart: forfeits Clean Ink, Pure Newsprint, and Best Time ('Restarted Edition'),
+  // while STILL granting 1 honest Press Clipping on first-time completion (!clippingClaimed)
+  now += 8000;
+  const comp1 = reloaded.solveActiveDirectlyForTest();
+  assert.equal(comp1.cleanInk, false);
+  assert.equal(comp1.pureNewsprint, false);
+  assert.equal(comp1.restarted, true);
+  assert.ok(comp1.badges.includes('Restarted Edition'));
+  assert.equal(reloaded.getState().ledgers.classic.bestTimesMs.hard, null, 'Restarted solve must not record Best Time');
+  assert.equal(comp1.newlyUnlockedClipping, 1, 'First completion awards Clipping #01 even after early restart');
+  assert.equal(reloaded.getState().attemptFlags['daily:classic:2026-12-04:hard'].clippingClaimed, true);
+
+  // Restart & re-solve the SAME completed puzzle: Practice Replay, 0 new clippings, official lock unchanged!
+  reloaded.restartIssue({ confirmed: true });
+  now += 2000;
+  const comp2 = reloaded.solveActiveDirectlyForTest();
+  assert.equal(comp2.practiceReplay, true);
+  assert.ok(comp2.badges.includes('Practice Replay'));
+  assert.equal(comp2.newlyUnlockedClipping, null, 'Replay of already-claimed puzzle awards 0 clippings');
+  assert.equal(reloaded.getState().unlockedClippings.length, 1);
+
+  // Anti-laundering via slot bounce: start Vein Hard, make 1 move, switch to Vein Easy (confirm),
+  // then bounce BACK to Vein Hard -> everRestarted MUST persist!
+  reloaded.openDaily({ mode: 'vein', tier: 'hard' });
+  const cV = findFirstEmptyCell(reloaded.getState());
+  reloaded.placeDigit(cV, 6);
+  const reqEasy = reloaded.openDaily({ mode: 'vein', tier: 'easy' });
+  assert.equal(reqEasy.needsConfirmation, true);
+  reloaded.confirmPendingAction();
+  assert.equal(reloaded.getState().attemptFlags['daily:vein:2026-12-04:hard'].everRestarted, true);
+
+  // Bounce back to Vein Hard -> cannot launder Clean Ink or Best Time!
+  reloaded.openDaily({ mode: 'vein', tier: 'hard', confirmed: true });
+  assert.equal(reloaded.getState().cleanInkEligible, false);
+  assert.equal(reloaded.getState().restarted, true);
+  const compBounce = reloaded.solveActiveDirectlyForTest();
+  assert.equal(compBounce.cleanInk, false);
+  assert.ok(compBounce.badges.includes('Restarted Edition'));
+  assert.equal(reloaded.getState().ledgers.vein.bestTimesMs.hard, null);
+  // First Vein solve unlocks Clipping #02 (Display Spring) per WF-6 Section 4.7 cadence!
+  assert.equal(compBounce.newlyUnlockedClipping, 2);
+
+  // Verify deterministic clipping Beat rotation across 28 solves (0 repeats, stops at 28)
+  const unlocked = [];
+  for (let i = 0; i < 28; i++) {
+    const next = pickNextClippingId(unlocked, {
+      mode: i === 1 ? 'vein' : 'classic',
+      totalSolvesBefore: i,
+      veinSolvesBefore: i <= 1 ? 0 : 1,
+    });
+    assert.ok(next >= 1 && next <= 28);
+    assert.equal(unlocked.includes(next), false);
+    unlocked.push(next);
+  }
+  assert.equal(unlocked[0], 1);
+  assert.equal(unlocked[1], 2);
+  assert.equal(unlocked.length, 28);
+  assert.equal(pickNextClippingId(unlocked, { mode: 'classic', totalSolvesBefore: 28, veinSolvesBefore: 5 }), null);
 });
