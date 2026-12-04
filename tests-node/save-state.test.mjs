@@ -1,0 +1,514 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  DAILY_MODES,
+  DAILY_TIERS,
+  addDaysToDateKey,
+  computeDailyStreak,
+  dateKeyToUtcDay,
+  diffDateKeysUtc,
+  drawFromFreeShuffleBag,
+  formatDatelineShort,
+  getDailySeedIndex,
+  getFeaturedTierForDate,
+  getLocalDateKey,
+  isStaleDateKey,
+  isValidDateKey,
+  resolveDailyEdition,
+  utcDayToDateKey,
+} from '../src/core/daily.js';
+import {
+  APP_SCHEMA_VERSION,
+  CORRUPTED_SAVE_BANNER,
+  SAVE_KEY,
+  STORAGE_UNAVAILABLE_BANNER,
+  TAB_CONFLICT_MESSAGE,
+  createEmptySave,
+  createSaveManager,
+  decodeCleanSnapshot,
+  encodeCleanSnapshot,
+  getSafeStorage,
+  unionMergeSaves,
+} from '../src/core/save.js';
+
+function createMemoryStorage(opts = {}) {
+  const map = new Map();
+  let maxBytes = opts.maxBytes ?? Infinity;
+  let throwSecurityOnGet = Boolean(opts.throwSecurityOnGet);
+  let throwSecurityOnSet = Boolean(opts.throwSecurityOnSet);
+  const store = {
+    _map: map,
+    setMaxBytes(limit) { maxBytes = limit; },
+    getItem(k) {
+      if (throwSecurityOnGet) {
+        const err = new Error('The operation is insecure.');
+        err.name = 'SecurityError';
+        throw err;
+      }
+      return map.has(k) ? map.get(k) : null;
+    },
+    setItem(k, v) {
+      if (throwSecurityOnSet) {
+        const err = new Error('The operation is insecure.');
+        err.name = 'SecurityError';
+        throw err;
+      }
+      const str = String(v);
+      if (str.length > maxBytes) {
+        const err = new Error('Quota exceeded');
+        err.name = 'QuotaExceededError';
+        err.code = 22;
+        throw err;
+      }
+      map.set(k, str);
+    },
+    removeItem(k) { map.delete(k); },
+  };
+  return store;
+}
+
+function makeFakeSlot(overrides = {}) {
+  return {
+    puzzleInstanceId: 'daily:classic:2026-12-04:easy',
+    seedIdx: 3,
+    transformSeed: 123456,
+    mode: 'classic',
+    tier: 'easy',
+    dateKey: '2026-12-04',
+    isIntroSeed: false,
+    grid: new Array(81).fill(0),
+    manualNotes: new Array(81).fill(0),
+    hintEliminatedMask: new Array(81).fill(0),
+    smudges: new Array(81).fill(0),
+    undoStack: [],
+    redoStack: [],
+    lastCleanBoardSnapshot: encodeCleanSnapshot({
+      grid: new Array(81).fill(0),
+      manualNotes: new Array(81).fill(0),
+      hintEliminatedMask: new Array(81).fill(0),
+      smudges: new Array(81).fill(0),
+      moveCount: 0,
+    }),
+    elapsedMs: 12000,
+    firstMoveArmed: true,
+    cleanInkEligible: true,
+    pureNewsprintEligible: false,
+    relaxedTouched: false,
+    restarted: false,
+    hintsUsed: 0,
+    nudgesUsed: 0,
+    proofreadCount: 0,
+    boxEvents: new Array(9).fill(0),
+    solved: false,
+    moveCount: 1,
+    updatedAt: 1700000000000,
+    ...overrides,
+  };
+}
+
+// ============================================================================
+// W6-S6-01: Daily Determinism, DST-Safe UTC Streaks & Canonical hsg-sudoku:save:v1
+// ============================================================================
+
+test('W6-S6-01: Mon-Sun Featured Daily schedule, inclusive 4-tier access & R11 stale dates', () => {
+  // 2026-11-30 is Monday .. 2026-12-06 is Sunday
+  const expectedWeek = [
+    ['2026-11-30', 'easy'],   // Mon
+    ['2026-12-01', 'medium'], // Tue
+    ['2026-12-02', 'medium'], // Wed
+    ['2026-12-03', 'hard'],   // Thu
+    ['2026-12-04', 'hard'],   // Fri
+    ['2026-12-05', 'hard'],   // Sat
+    ['2026-12-06', 'expert'], // Sun
+  ];
+  for (const [dk, expectedTier] of expectedWeek) {
+    assert.equal(getFeaturedTierForDate(dk), expectedTier, `${dk} featured tier`);
+    for (const mode of DAILY_MODES) {
+      const feat = resolveDailyEdition(dk, mode);
+      assert.equal(feat.tier, expectedTier);
+      assert.equal(feat.isFeatured, true);
+      // All 4 tiers remain deterministically accessible per mode on every date (OQ-WF1-02)
+      for (const tier of DAILY_TIERS) {
+        const ed = resolveDailyEdition(dk, mode, tier);
+        assert.equal(ed.mode, mode);
+        assert.equal(ed.tier, tier);
+        assert.equal(ed.dateKey, dk);
+        assert.equal(ed.isFeatured, tier === expectedTier);
+        assert.equal(ed.puzzleInstanceId, `daily:${mode}:${dk}:${tier}`);
+      }
+    }
+  }
+
+  assert.equal(isValidDateKey('2028-02-29'), true, 'leap day valid');
+  assert.equal(isValidDateKey('2026-02-29'), false, 'non-leap Feb 29 invalid');
+  assert.equal(isStaleDateKey('2026-12-04', '2026-12-05'), true);
+  assert.equal(isStaleDateKey('2026-12-05', '2026-12-05'), false);
+  assert.equal(formatDatelineShort('2026-12-04', 'medium', false), 'Dec 4 · Med');
+  assert.equal(formatDatelineShort('2026-12-04', 'medium', true), 'Dec 4·M');
+  assert.equal(formatDatelineShort(null, 'hard', false), 'Free · Hard');
+  assert.equal(formatDatelineShort(null, 'hard', true), 'Free·H');
+  assert.match(getLocalDateKey(new Date(2026, 11, 4, 15, 30)), /^2026-12-04$/);
+});
+
+test('W6-S6-01: DST-safe UTC streaks (spring-forward, fall-back, leap-day, year-rollover)', () => {
+  // US DST spring-forward 2026-03-08 & fall-back 2026-11-01
+  assert.equal(diffDateKeysUtc('2026-03-07', '2026-03-08'), 1);
+  assert.equal(diffDateKeysUtc('2026-03-08', '2026-03-09'), 1);
+  assert.equal(diffDateKeysUtc('2026-10-31', '2026-11-01'), 1);
+  assert.equal(diffDateKeysUtc('2026-11-01', '2026-11-02'), 1);
+  // Leap day 2028-02-29
+  assert.equal(diffDateKeysUtc('2028-02-28', '2028-02-29'), 1);
+  assert.equal(diffDateKeysUtc('2028-02-29', '2028-03-01'), 1);
+  // Year rollover 2026-12-31 -> 2027-01-01
+  assert.equal(diffDateKeysUtc('2026-12-31', '2027-01-01'), 1);
+  assert.equal(utcDayToDateKey(dateKeyToUtcDay('2028-02-29')), '2028-02-29');
+
+  // Verify streak continuity across spring-forward, fall-back, leap-day, and year-rollover
+  const springStreak = computeDailyStreak(['2026-03-07', '2026-03-08', '2026-03-09'], '2026-03-09');
+  assert.deepEqual(springStreak, { currentStreak: 3, bestStreak: 3, lastCompletedDateKey: '2026-03-09' });
+
+  const fallStreak = computeDailyStreak(['2026-10-31', '2026-11-01', '2026-11-02'], '2026-11-02');
+  assert.deepEqual(fallStreak, { currentStreak: 3, bestStreak: 3, lastCompletedDateKey: '2026-11-02' });
+
+  const leapStreak = computeDailyStreak(['2028-02-28', '2028-02-29', '2028-03-01'], '2028-03-02');
+  assert.deepEqual(leapStreak, { currentStreak: 3, bestStreak: 3, lastCompletedDateKey: '2028-03-01' });
+
+  const yearStreak = computeDailyStreak(['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'], '2027-01-02');
+  assert.deepEqual(yearStreak, { currentStreak: 4, bestStreak: 4, lastCompletedDateKey: '2027-01-02' });
+
+  // Gap of 2 days breaks currentStreak while preserving bestStreak
+  const broken = computeDailyStreak(['2026-12-01', '2026-12-02', '2026-12-03'], '2026-12-05');
+  assert.equal(broken.currentStreak, 0);
+  assert.equal(broken.bestStreak, 3);
+});
+
+test('W6-S6-01: 64-seed non-repeating Feistel/LCG Daily cycle & Free shuffle bag', () => {
+  // Check both Jan 1 start AND arbitrary mid-epoch start (crossing year & leap-day boundaries)
+  for (const startDate of ['2026-01-01', '2026-11-20', '2028-02-01']) {
+    for (const mode of DAILY_MODES) {
+      for (const tier of DAILY_TIERS) {
+        const seen = new Set();
+        const transforms = new Set();
+        for (let d = 0; d < 64; d++) {
+          const dk = addDaysToDateKey(startDate, d);
+          const ed = resolveDailyEdition(dk, mode, tier, 64);
+          assert.ok(ed.seedIdx >= 0 && ed.seedIdx < 64);
+          assert.equal(seen.has(ed.seedIdx), false, `Repeat seed ${ed.seedIdx} on ${dk} (${mode}/${tier})`);
+          seen.add(ed.seedIdx);
+          transforms.add(ed.transformSeed);
+        }
+        assert.equal(seen.size, 64, `All 64 seeds visited once for ${mode}/${tier} from ${startDate}`);
+        assert.equal(transforms.size, 64);
+        // Day 64 cycles cleanly with a DIFFERENT transformSeed so board looks completely fresh
+        const d0 = resolveDailyEdition(startDate, mode, tier, 64);
+        const d64 = resolveDailyEdition(addDaysToDateKey(startDate, 64), mode, tier, 64);
+        assert.equal(d0.seedIdx, d64.seedIdx);
+        assert.notEqual(d0.transformSeed, d64.transformSeed);
+      }
+    }
+  }
+
+  // Non-power-of-2 cycle-walking check (e.g., 48 seeds) remains strictly bijective
+  const seen48 = new Set();
+  for (let d = 0; d < 48; d++) {
+    seen48.add(getDailySeedIndex(addDaysToDateKey('2026-06-01', d), 'vein', 'expert', 48));
+  }
+  assert.equal(seen48.size, 48);
+
+  // Free Issue shuffle bag visits all 64 seeds without repeating before refilling
+  const bags = {};
+  const drawn = new Set();
+  for (let i = 0; i < 64; i++) {
+    const idx = drawFromFreeShuffleBag(bags, 'classic', 'medium', 64, i + 1);
+    assert.equal(drawn.has(idx), false);
+    drawn.add(idx);
+  }
+  assert.equal(drawn.size, 64);
+  assert.equal(bags.classic_medium.length, 0);
+  const nextRefill = drawFromFreeShuffleBag(bags, 'classic', 'medium', 64, 65);
+  assert.ok(nextRefill >= 0 && nextRefill < 64);
+  assert.equal(bags.classic_medium.length, 63);
+});
+
+test('W6-S6-01: getSafeStorage() SecurityError stateless fallback & corrupted-save repair', () => {
+  const blockedStore = createMemoryStorage({ throwSecurityOnGet: true });
+  const probe = getSafeStorage(blockedStore);
+  assert.equal(probe.available, false);
+  assert.equal(probe.reason, 'security_error');
+
+  const mgrBlocked = createSaveManager({ storage: blockedStore });
+  const loaded = mgrBlocked.load();
+  assert.equal(loaded.status.saveReadOnly, true);
+  assert.equal(loaded.status.storageAvailable, false);
+  assert.match(loaded.status.bannerMessage, /storage|save|private|progress/i);
+  assert.equal(STORAGE_UNAVAILABLE_BANNER, loaded.status.bannerMessage);
+  const saveRes = mgrBlocked.saveNow(loaded.doc);
+  assert.equal(saveRes.saved, false);
+  assert.equal(saveRes.readOnly, true);
+
+  // Corrupted JSON recovers cleanly
+  const corruptStore = createMemoryStorage();
+  corruptStore.setItem(SAVE_KEY, '{not valid json!!!');
+  const mgrCorrupt = createSaveManager({ storage: corruptStore });
+  const repaired = mgrCorrupt.load();
+  assert.equal(repaired.status.repaired, true);
+  assert.equal(repaired.status.saveReadOnly, false);
+  assert.equal(repaired.status.bannerMessage, CORRUPTED_SAVE_BANNER);
+  assert.equal(repaired.doc.schemaVersion, APP_SCHEMA_VERSION);
+  const res = mgrCorrupt.saveNow(repaired.doc);
+  assert.equal(res.saved, true);
+});
+
+test('W6-S6-01: Owner Decision 1 forward schemaVersion > 1 read-only guard (on load AND pre-write)', () => {
+  const futurePayload = JSON.stringify({
+    schemaVersion: 2,
+    revision: 99,
+    futureFeature: { keepMe: true },
+  });
+
+  // Case A: Future schema already on disk at boot -> read-only, never overwritten
+  const storeA = createMemoryStorage();
+  storeA.setItem(SAVE_KEY, futurePayload);
+  const mgrA = createSaveManager({ storage: storeA });
+  const bootA = mgrA.load();
+  assert.equal(bootA.status.saveReadOnly, true);
+  assert.equal(bootA.status.readOnlyReason, 'forward_schema');
+  assert.equal(bootA.status.foreignSchemaVersion, 2);
+  assert.match(bootA.status.bannerMessage, /schema v2/i);
+
+  const writeA = mgrA.saveNow(bootA.doc);
+  assert.equal(writeA.saved, false);
+  assert.equal(writeA.readOnly, true);
+  assert.equal(writeA.reason, 'forward_schema');
+  assert.equal(storeA.getItem(SAVE_KEY), futurePayload, 'OD1: disk payload must remain untouched byte-for-byte');
+  assert.equal(mgrA.clearAllData().cleared, false, 'OD1: clearAllData must never wipe a newer schema save');
+  assert.equal(storeA.getItem(SAVE_KEY), futurePayload);
+
+  // Case B: Upgraded to schemaVersion 2 mid-session by another tab -> pre-write guard aborts write!
+  const storeB = createMemoryStorage();
+  let forwardTriggered = 0;
+  const mgrB = createSaveManager({
+    storage: storeB,
+    onForwardSchema: () => { forwardTriggered++; },
+  });
+  const bootB = mgrB.load();
+  assert.equal(mgrB.saveNow(bootB.doc).saved, true);
+  // Simulate newer build upgrading localStorage while this tab is still open
+  storeB.setItem(SAVE_KEY, futurePayload);
+  const blockedWrite = mgrB.saveNow(bootB.doc);
+  assert.equal(blockedWrite.saved, false);
+  assert.equal(blockedWrite.reason, 'forward_schema');
+  assert.equal(forwardTriggered, 1);
+  assert.equal(storeB.getItem(SAVE_KEY), futurePayload, 'OD1 pre-write guard must leave v2 save untouched');
+});
+
+test('W6-S6-01: two-tab concurrency union-merge (ledgers, locks, clippings, attemptFlags) & conflict slip', () => {
+  const sharedStorage = createMemoryStorage();
+  let now = 1764860000000;
+  const conflicts = [];
+
+  const tabA = createSaveManager({
+    storage: sharedStorage,
+    tabId: 'tab-A',
+    nowFn: () => now,
+    onTabConflict: (c) => conflicts.push(c),
+  });
+  const tabB = createSaveManager({
+    storage: sharedStorage,
+    tabId: 'tab-B',
+    nowFn: () => now,
+  });
+
+  const docA = tabA.load().doc;
+  docA.slots[0] = makeFakeSlot({ moveCount: 2, grid: new Array(81).fill(0) });
+  docA.slots[0].grid[0] = 4;
+  tabA.saveNow(docA, { referenceDateKey: '2026-12-04' });
+
+  // Tab B loads revision 1, completes Vein Daily + unlocks clipping #02 + sets attemptFlags + edits Slot 0
+  const docB = tabB.load().doc;
+  now += 5000;
+  docB.ledgers.vein.dailyCompleted['2026-12-04'] = { hard: { completedAt: now, elapsedMs: 90000 } };
+  docB.ledgers.vein.dailyFirstFinishLock['2026-12-04|hard'] = { completedAt: now, elapsedMs: 90000, cleanInk: true };
+  docB.ledgers.vein.veinSolves = 1;
+  docB.ledgers.vein.totalSolves = 1;
+  docB.ledgers.vein.bestTimesMs.hard = 90000;
+  docB.clippings.unlocked.push(2);
+  docB.clippings.claimedInstanceIds.push('daily:vein:2026-12-04:hard');
+  docB.attemptFlags['daily:classic:2026-12-04:easy'] = {
+    everAssisted: true, everRestarted: false, clippingClaimed: false, updatedAt: now,
+  };
+  docB.slots[0] = makeFakeSlot({ moveCount: 9, grid: new Array(81).fill(0) });
+  docB.slots[0].grid[1] = 7;
+  tabB.saveNow(docB, { referenceDateKey: '2026-12-04' });
+
+  // Meanwhile Tab A earned Classic Daily + clipping #01 + everRestarted=true on same instance, then writes
+  now += 3000;
+  docA.ledgers.classic.dailyCompleted['2026-12-04'] = { easy: { completedAt: now, elapsedMs: 45000 } };
+  docA.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy'] = { completedAt: now, elapsedMs: 45000, cleanInk: true };
+  docA.ledgers.classic.totalSolves = 1;
+  docA.clippings.unlocked.push(1);
+  docA.clippings.claimedInstanceIds.push('daily:classic:2026-12-04:easy');
+  docA.attemptFlags['daily:classic:2026-12-04:easy'] = {
+    everAssisted: false, everRestarted: true, clippingClaimed: true, updatedAt: now,
+  };
+  docA.slots[0].moveCount = 3;
+  docA.slots[0].grid[2] = 9;
+
+  const resA = tabA.saveNow(docA, { referenceDateKey: '2026-12-04' });
+  assert.equal(resA.saved, true);
+  assert.equal(resA.conflictDetected, true);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].message, TAB_CONFLICT_MESSAGE);
+
+  // Verify monotonic union-merge preserved BOTH tabs' ledgers, clippings, and attemptFlags
+  const m = resA.doc;
+  assert.deepEqual(m.clippings.unlocked, [1, 2]);
+  assert.ok(m.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy']);
+  assert.ok(m.ledgers.vein.dailyFirstFinishLock['2026-12-04|hard']);
+  assert.equal(m.ledgers.vein.veinSolves, 1);
+  assert.equal(m.ledgers.vein.bestTimesMs.hard, 90000);
+  assert.equal(m.attemptFlags['daily:classic:2026-12-04:easy'].everAssisted, true);
+  assert.equal(m.attemptFlags['daily:classic:2026-12-04:easy'].everRestarted, true);
+  assert.equal(m.attemptFlags['daily:classic:2026-12-04:easy'].clippingClaimed, true);
+  // Active board work in Tab A was NOT silently clobbered
+  assert.equal(m.slots[0].grid[2], 9);
+
+  // Choosing [Load Latest] pulls Tab B's slot board while keeping union-merged monotonic data
+  const loadedLatest = tabA.resolveTabConflict('load_latest', m, '2026-12-04');
+  assert.equal(loadedLatest.slots[0].grid[1], 7);
+  assert.deepEqual(loadedLatest.clippings.unlocked, [1, 2]);
+  assert.equal(tabA.getStatus().tabConflict, null);
+
+  // Verify storage event handling from another tab
+  const rawAfter = sharedStorage.getItem(SAVE_KEY);
+  const parsed = JSON.parse(rawAfter);
+  parsed.tabId = 'tab-C';
+  parsed.revision += 1;
+  parsed.clippings.unlocked.push(3);
+  parsed.slots[0].grid[3] = 6;
+  const evRes = tabA.handleStorageEvent(
+    { key: SAVE_KEY, newValue: JSON.stringify(parsed) },
+    loadedLatest,
+    '2026-12-04',
+  );
+  assert.equal(evRes.kind, 'tab_conflict');
+  assert.deepEqual(evRes.doc.clippings.unlocked, [1, 2, 3]);
+  assert.equal(evRes.doc.slots[0].grid[1], 7, 'storage event must not clobber active board');
+
+  // Verify unionMergeSaves keeps earlier dailyFirstFinishLock record
+  const earlyDoc = createEmptySave('t1', 1000);
+  earlyDoc.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy'] = { completedAt: 1000, elapsedMs: 50000 };
+  const lateDoc = createEmptySave('t2', 2000);
+  lateDoc.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy'] = { completedAt: 2000, elapsedMs: 30000 };
+  const mergedLock = unionMergeSaves(lateDoc, earlyDoc);
+  assert.equal(mergedLock.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy'].elapsedMs, 50000);
+});
+
+test('W6-S6-01: QuotaExceededError tiered compaction preserves active board, streaks & clippings', () => {
+  const nowMs = Date.UTC(2026, 11, 4, 12, 0, 0);
+  const store = createMemoryStorage();
+  const mgr = createSaveManager({ storage: store, nowFn: () => nowMs });
+  const doc = mgr.load().doc;
+
+  const bigUndo = Array.from({ length: 200 }, (_, i) => ({
+    k: 'd', c: i % 81, p: 0, n: (i % 9) + 1, pad: 'xxxxxxxxxxxxxxxxxxxx',
+  }));
+  doc.activeSlotIndex = 0;
+  doc.slots[0] = makeFakeSlot({ undoStack: bigUndo.slice(0, 60) });
+  doc.slots[0].grid[4] = 8;
+  doc.slots[1] = makeFakeSlot({
+    puzzleInstanceId: 'daily:vein:2026-12-04:hard',
+    mode: 'vein',
+    tier: 'hard',
+    undoStack: bigUndo.slice(),
+  });
+  doc.ledgers.classic.bestStreak = 14;
+  doc.ledgers.classic.currentStreak = 7;
+  doc.ledgers.classic.bestTimesMs.easy = 42000;
+  doc.clippings.unlocked = [1, 2, 3, 4];
+
+  // Add 60 expired attemptFlags (> 30 days old) + 1 fresh attemptFlag
+  const oldTs = nowMs - 45 * 86400000;
+  for (let i = 0; i < 60; i++) {
+    doc.attemptFlags[`free:classic:easy:old-${i}`] = {
+      everAssisted: true, everRestarted: false, clippingClaimed: true, updatedAt: oldTs,
+    };
+  }
+  doc.attemptFlags['daily:classic:2026-12-04:easy'] = {
+    everAssisted: false, everRestarted: true, clippingClaimed: false, updatedAt: nowMs - 1000,
+  };
+  // Add >400d dailyCompleted entry
+  doc.ledgers.classic.dailyCompleted['2024-01-01'] = { easy: { completedAt: 1, elapsedMs: 99000 } };
+  doc.ledgers.classic.dailyCompleted['2026-12-04'] = { easy: { completedAt: nowMs, elapsedMs: 42000 } };
+
+  const fullSize = JSON.stringify(doc).length;
+  // Set quota tight enough to force Tier 3 compaction (inactive undo -> 0 AND >30d attemptFlags pruned)
+  // while comfortably fitting active slot + streaks + clippings!
+  const tier2Probe = JSON.parse(JSON.stringify(doc));
+  tier2Probe.slots[1].undoStack = [];
+  const tier2Size = JSON.stringify(tier2Probe).length;
+  store.setMaxBytes(tier2Size - 500);
+  assert.ok(fullSize > tier2Size - 500);
+
+  const res = mgr.saveNow(doc);
+  assert.equal(res.saved, true, 'Tiered compaction must recover from QuotaExceededError');
+  assert.ok(res.compactedTier >= 3, `Expected compactedTier >= 3, got ${res.compactedTier}`);
+  assert.equal(res.doc.slots[1].undoStack.length, 0, 'Inactive slot undoStack compacted');
+  assert.equal(res.doc.attemptFlags['free:classic:easy:old-0'], undefined, '>30d attemptFlags pruned');
+  assert.ok(res.doc.attemptFlags['daily:classic:2026-12-04:easy'], 'Active slot attemptFlag preserved');
+  assert.equal(res.doc.ledgers.classic.dailyCompleted['2024-01-01'], undefined, '>400d daily log pruned');
+  assert.ok(res.doc.ledgers.classic.dailyCompleted['2026-12-04'], 'Recent daily log preserved');
+  // Core player progress NEVER dropped
+  assert.equal(res.doc.slots[0].grid[4], 8);
+  assert.equal(res.doc.ledgers.classic.bestStreak, 14);
+  assert.equal(res.doc.ledgers.classic.bestTimesMs.easy, 42000);
+  assert.deepEqual(res.doc.clippings.unlocked, [1, 2, 3, 4]);
+
+  // Verify compact lastCleanBoardSnapshot serialization (~200-260 B)
+  const snap = encodeCleanSnapshot({
+    grid: doc.slots[0].grid,
+    manualNotes: new Array(81).fill(0),
+    hintEliminatedMask: new Array(81).fill(0),
+    smudges: new Array(81).fill(0),
+    moveCount: 12,
+  });
+  assert.ok(JSON.stringify(snap).length <= 260, `Compact snapshot should be <= 260 B (got ${JSON.stringify(snap).length})`);
+  const decoded = decodeCleanSnapshot(snap);
+  assert.equal(decoded.grid[4], 8);
+  assert.equal(decoded.moveCount, 12);
+});
+
+test('W6-S6-01: lifecycle listeners flush & pause on visibilitychange(hidden), blur, and pagehide', () => {
+  const store = createMemoryStorage();
+  const mgr = createSaveManager({ storage: store });
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const fakeWin = {
+    addEventListener(ev, fn) { winListeners.set(ev, fn); },
+    removeEventListener(ev) { winListeners.delete(ev); },
+  };
+  const fakeDoc = {
+    visibilityState: 'visible',
+    addEventListener(ev, fn) { docListeners.set(ev, fn); },
+    removeEventListener(ev) { docListeners.delete(ev); },
+  };
+  const events = [];
+  const detach = mgr.attachLifecycle(fakeWin, fakeDoc, {
+    onFlushAndPause: (reason) => events.push(reason),
+    onStorageEvent: () => events.push('storage'),
+  });
+
+  docListeners.get('visibilitychange')();
+  assert.deepEqual(events, [], 'visible state must not pause/flush');
+  fakeDoc.visibilityState = 'hidden';
+  docListeners.get('visibilitychange')();
+  winListeners.get('blur')();
+  winListeners.get('pagehide')();
+  winListeners.get('storage')({ key: SAVE_KEY, newValue: null });
+  assert.deepEqual(events, ['visibilitychange', 'blur', 'pagehide', 'storage']);
+
+  detach();
+  assert.equal(winListeners.size, 0);
+  assert.equal(docListeners.size, 0);
+});
