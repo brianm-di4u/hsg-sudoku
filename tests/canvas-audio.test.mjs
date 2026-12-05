@@ -317,4 +317,220 @@ export const tests = [
       );
     },
   },
+  {
+    name: 'W4-S4-04 / W6-S4-01: Wave-1 save boot (inputStyle + zero boot writes), live peer/match pixels, Stage-2 hint applyHint & setState(solved)',
+    viewports: ['desktop'],
+    async run(t) {
+      // 1. Cold Cover boot must NOT write localStorage before any user action
+      const coldRaw = await t.page.evaluate(() => localStorage.getItem('hsg-sudoku:save:v1'));
+      t.equal(coldRaw, null, 'cold Cover boot leaves localStorage untouched before user interaction');
+
+      // 2. Pre-seed Wave-1 save fixture (inputStyle: digit_first, theme: night_lamp, revision: 7) & reload
+      await t.page.evaluate(() => {
+        const fixture = {
+          schemaVersion: 1,
+          revision: 7,
+          tabId: 'wave1-fixture-tab',
+          updatedAt: 1733300000000,
+          activeSlotIndex: 0,
+          slots: [null, null, null],
+          attemptFlags: {},
+          ledgers: {},
+          clippings: { unlocked: [1], read: [], claimedInstanceIds: [] },
+          freeShuffleBags: {},
+          freeIssueCounters: {},
+          prefs: {
+            theme: 'night_lamp',
+            inputStyle: 'digit_first',
+            highContrast: false,
+            musicEnabled: false,
+            sfxEnabled: true,
+            sfxVolume: 0.6,
+            musicVolume: 0.4,
+            conflictFirst: true,
+          },
+        };
+        localStorage.setItem('hsg-sudoku:save:v1', JSON.stringify(fixture));
+      });
+      await t.reload();
+
+      const bootState = await t.state();
+      const diskAfterBoot = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-sudoku:save:v1')));
+      t.equal(bootState.prefs.inputStyle, 'digit_first', 'Wave-1 saved prefs.inputStyle loaded');
+      t.equal(bootState.inputStyle, 'digit_first', 'live MotionFSM inputStyle preserves digit_first on boot');
+      t.equal(bootState.theme, 'night_lamp', 'Wave-1 saved theme applied on boot');
+      t.equal(diskAfterBoot.revision, 7, 'Cover boot must NOT bump saved revision');
+      t.equal(diskAfterBoot.tabId, 'wave1-fixture-tab', 'Cover boot must NOT overwrite saved tabId');
+
+      // Reset to daylight + smart for live pixel verification
+      await t.game('act', 'setPrefs', { theme: 'daylight', inputStyle: 'smart' });
+      const desk = await t.game('newGame', { mode: 'classic', tier: 'easy', dateKey: '2026-12-04' });
+      await t.waitIdle();
+
+      // 3. Find predicate-filtered (targetCell, digit, peerCell, nonPeerMatchCell) for pixel regression
+      const scenario = (() => {
+        const { grid, givens } = desk;
+        const peersOf = (idx) => {
+          const r = (idx / 9) | 0, c = idx % 9, br = ((r / 3) | 0) * 3, bc = ((c / 3) | 0) * 3;
+          const out = new Set();
+          for (let i = 0; i < 9; i++) {
+            out.add(r * 9 + i);
+            out.add(i * 9 + c);
+            out.add((br + ((i / 3) | 0)) * 9 + (bc + (i % 3)));
+          }
+          out.delete(idx);
+          return out;
+        };
+        for (let target = 0; target < 81; target++) {
+          if (grid[target] !== 0) continue;
+          const tPeers = peersOf(target);
+          const used = new Set();
+          for (const p of tPeers) if (grid[p] > 0) used.add(grid[p]);
+          for (let d = 1; d <= 9; d++) {
+            if (used.has(d)) continue;
+            // Find an empty peer where digit d is also legal (so manual note d is initially visible)
+            let peerCell = -1;
+            for (const p of tPeers) {
+              if (grid[p] !== 0) continue;
+              let legalInPeer = true;
+              for (const pp of peersOf(p)) if (grid[pp] === d) { legalInPeer = false; break; }
+              if (legalInPeer) { peerCell = p; break; }
+            }
+            if (peerCell < 0) continue;
+            // Find a non-peer cell already holding Given d
+            let matchCell = -1;
+            for (let m = 0; m < 81; m++) {
+              if (m !== target && !tPeers.has(m) && givens[m] === d) { matchCell = m; break; }
+            }
+            if (matchCell >= 0) return { target, digit: d, peerCell, matchCell };
+          }
+        }
+        return null;
+      })();
+      t.expect(scenario !== null, 'found deterministic (target, digit, peerCell, matchCell) pixel scenario');
+
+      const lm = await t.game('layoutMetrics');
+      const probePixels = async (peerCell, matchCell) => t.page.evaluate(({ lm, peerCell, matchCell }) => {
+        const el = document.getElementById('broadsheet-canvas');
+        const ctx = el.getContext('2d');
+        const dpr = lm.effectiveDpr || 1;
+        // Count dark note pixels in peerCell interior
+        const pr = (peerCell / 9) | 0, pc = peerCell % 9;
+        const px0 = Math.round((lm.boardOriginX + lm.colX[pc] + lm.cellCss * 0.12) * dpr);
+        const py0 = Math.round((lm.boardOriginY + lm.rowY[pr] + lm.cellCss * 0.12) * dpr);
+        const pw = Math.max(4, Math.round(lm.cellCss * 0.76 * dpr));
+        const pd = ctx.getImageData(px0, py0, pw, pw).data;
+        let peerDarkPx = 0;
+        for (let i = 0; i < pd.length; i += 4) {
+          const lum = 0.2126 * pd[i] + 0.7152 * pd[i + 1] + 0.0722 * pd[i + 2];
+          if (lum < 175) peerDarkPx++;
+        }
+        // Sample clean background corner of matchCell (away from centered Given ink)
+        const mr = (matchCell / 9) | 0, mc = matchCell % 9;
+        const mx0 = Math.round((lm.boardOriginX + lm.colX[mc] + 3) * dpr);
+        const my0 = Math.round((lm.boardOriginY + lm.rowY[mr] + 3) * dpr);
+        const mw = Math.max(3, Math.round(6 * dpr));
+        const md = ctx.getImageData(mx0, my0, mw, mw).data;
+        let rS = 0, gS = 0, bS = 0, n = 0;
+        for (let i = 0; i < md.length; i += 4) { rS += md[i]; gS += md[i + 1]; bS += md[i + 2]; n++; }
+        return {
+          peerDarkPx,
+          matchRgb: [Math.round(rS / n), Math.round(gS / n), Math.round(bS / n)],
+        };
+      }, { lm, peerCell, matchCell });
+
+      await t.game('act', 'animAt', 0);
+      await t.game('act', 'selectCell', scenario.target);
+      await t.game('act', 'toggleNote', { cell: scenario.peerCell, digit: scenario.digit });
+      await t.game('act', 'animAt', 300);
+
+      const beforePlace = await probePixels(scenario.peerCell, scenario.matchCell);
+      t.expect(beforePlace.peerDarkPx > 0, `peer note initially visible (${beforePlace.peerDarkPx} dark px)`);
+      t.expect(
+        beforePlace.matchRgb[0] > beforePlace.matchRgb[2],
+        `non-peer match cell starts warm cream cell_bg (${beforePlace.matchRgb.join(',')})`,
+      );
+
+      // Place digit into already-selected target WITHOUT deselecting
+      await t.game('act', 'placeDigit', { cell: scenario.target, digit: scenario.digit });
+      await t.game('act', 'animAt', 900);
+
+      const afterPlace = await probePixels(scenario.peerCell, scenario.matchCell);
+      t.equal(afterPlace.peerDarkPx, 0, 'derived-mask peer note immediately hidden in settledBoardCache on placeDigit');
+      t.expect(
+        afterPlace.matchRgb[2] > afterPlace.matchRgb[0] + 10,
+        `non-peer match cell immediately switches to cool blue cell_match #DFECF8 (${afterPlace.matchRgb.join(',')})`,
+      );
+
+      // Erase digit -> peer note resurfaces & match highlight clears
+      await t.game('act', 'erase', scenario.target);
+      await t.game('act', 'animAt', 1400);
+      const afterErase = await probePixels(scenario.peerCell, scenario.matchCell);
+      t.expect(afterErase.peerDarkPx > 0, `derived-mask peer note resurfaces on erase (${afterErase.peerDarkPx} dark px)`);
+      t.expect(afterErase.matchRgb[0] > afterErase.matchRgb[2], `non-peer match cell reverts to cell_bg (${afterErase.matchRgb.join(',')})`);
+
+      // 4. Stage-2 Hint overlayNotes rendering + hint -> hint -> applyHint at t=0
+      await t.game('newGame', { mode: 'classic', tier: 'medium', dateKey: '2026-12-04' });
+      await t.game('act', 'animAt', 0);
+      const h1 = await t.game('act', 'hint');
+      t.equal(h1.ok, true, 'Stage-1 hint opens cleanly');
+      const h2 = await t.game('act', 'hint');
+      t.equal(h2.ok, true, 'Stage-2 hint explains cleanly');
+      t.equal(h2.stage, 2, 'hint advanced to Stage 2');
+      t.expect(h2.hint?.stage2?.overlayNotes?.length > 0, 'Stage-2 hint provides overlayNotes');
+
+      // Verify Stage-2 overlayNotes proof halo renders on canvas (indigo #3A4985 pixels inside overlay cell)
+      const ovCell = h2.hint.stage2.overlayNotes[0].cell;
+      const hintLm = await t.game('layoutMetrics');
+      const overlayIndigoPx = await t.page.evaluate(({ lm, cellIdx }) => {
+        const el = document.getElementById('broadsheet-canvas');
+        const ctx = el.getContext('2d');
+        const dpr = lm.effectiveDpr || 1;
+        const r = (cellIdx / 9) | 0, c = cellIdx % 9;
+        // Sample Zone C interior strictly inside Hint [ ] brackets (inset 20%..80%) where only overlayNotes halos draw
+        const x0 = Math.round((lm.boardOriginX + lm.colX[c] + lm.cellCss * 0.20) * dpr);
+        const y0 = Math.round((lm.boardOriginY + lm.rowY[r] + lm.cellCss * 0.20) * dpr);
+        const w = Math.max(4, Math.round(lm.cellCss * 0.60 * dpr));
+        const d = ctx.getImageData(x0, y0, w, w).data;
+        let indigo = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 2] > d[i] + 25 && d[i + 2] > 90 && d[i] < 130) indigo++;
+        }
+        return indigo;
+      }, { lm: hintLm, cellIdx: ovCell });
+      t.expect(overlayIndigoPx > 0, `Stage-2 overlayNotes dotted proof halo painted inside cell ${ovCell} (${overlayIndigoPx} px)`);
+
+      // Immediately applyHint at t=0 (inside 350ms debounce): FSM must exit HINT_INSPECT_A to DESK_ACTIVE
+      const applied = await t.game('act', 'applyHint');
+      const postHint = await t.state();
+      t.equal(applied.ok, true, 'programmatic applyHint succeeds at t=0');
+      t.equal(postHint.consultDock.kind, 'IDLE', 'consultDock cleared to IDLE after applyHint');
+      t.equal(postHint.deskPhase, 'DESK_ACTIVE', 'MotionFSM returns to DESK_ACTIVE (not stranded in HINT_INSPECT_A)');
+      t.equal(postHint.hintStage, 0, 'MotionFSM resets hintStage to 0 after applyHint');
+
+      // 5. setState({ screen: 'solved' }) preserves solved state & visible victory stamp
+      await t.game('act', 'animAt', null);
+      const solvedSnap = await t.game('setState', { screen: 'solved' });
+      t.equal(solvedSnap.screen, 'solved', 'setState({ screen: solved }) sets screen=solved');
+      t.equal(solvedSnap.solved, true, 'setState({ screen: solved }) preserves solved=true');
+      t.equal(solvedSnap.solvedCommitted, true, 'setState({ screen: solved }) preserves fsm solvedCommitted=true');
+      t.equal(solvedSnap.deskPhase, 'SOLVED_SUMMARY', 'setState({ screen: solved }) settles deskPhase to SOLVED_SUMMARY');
+      t.equal(await t.game('isIdle'), true, 'setState({ screen: solved }) settles cleanly to idle');
+      t.equal(solvedSnap.perfStats.rAFActive, false, '0 Hz rAF sleep after setState({ screen: solved })');
+
+      const stampRedPx = await t.page.evaluate(() => {
+        const el = document.getElementById('broadsheet-canvas');
+        const ctx = el.getContext('2d');
+        const cx = Math.round(el.width * 0.25), cy = Math.round(el.height * 0.35);
+        const w = Math.round(el.width * 0.50), h = Math.round(el.height * 0.30);
+        const d = ctx.getImageData(cx, cy, w, h).data;
+        let red = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i] > 130 && d[i] > d[i + 1] + 55 && d[i] > d[i + 2] + 55) red++;
+        }
+        return red;
+      });
+      t.expect(stampRedPx > 20, `setState({ screen: solved }) renders Crimson-Brick EXTRA! SOLVED stamp (${stampRedPx} px)`);
+    },
+  },
 ];

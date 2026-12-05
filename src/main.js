@@ -37,13 +37,13 @@ const cv = createBroadsheetCanvas({
   cancelAnimationFrame: cAF ? (id) => { pCb = null; stopR(id); } : null,
 });
 
-const fsm = createMotionFsm({ rigContext: rc, canvas: cv, audio: au, gameState: gs, initialPhase: DP.COVER_IDLE });
+const fsm = createMotionFsm({ rigContext: rc, canvas: cv, audio: au, gameState: gs, initialPhase: DP.COVER_IDLE, inputStyle: p0.inputStyle });
 const F = fsm.getSnapshot, cOf = (p) => (typeof p === 'number' ? p : p?.cell);
 const bar = fsm.runSystemBarrier, fl = fsm.flushToSettled, muf = au.enterPauseMuffle, drEx = au.exitPauseOrDrawer;
 
 const mkCv = (s = G(), f = F()) => {
   const dk = s.consultDock, h = dk?.kind === 'HINT_A' ? dk.hint : null, s2 = h?.stage2;
-  return { ...s, conflictFirst: s.prefs.conflictFirst, selectedCell: f.selectedCell, puzzleInstanceId: s.puzzleInstanceId || 'issue', activeHint: h ? { stage: dk.stage || 1, targetCells: s2?.targetCells || [], proofCells: s2?.proofCells || [], houses: h.stage1?.houses || [], eliminations: s2?.eliminations || [] } : null };
+  return { ...s, conflictFirst: s.prefs.conflictFirst, selectedCell: f.selectedCell, puzzleInstanceId: s.puzzleInstanceId || 'issue', activeHint: h ? { stage: dk.stage ?? 1, targetCells: s2?.targetCells || [], proofCells: s2?.proofCells || [], houses: h.stage1?.houses || [], overlayNotes: s2?.overlayNotes || [] } : null };
 };
 
 const sAu = (s = G(), f = F()) => {
@@ -65,15 +65,17 @@ const sLm = () => {
   upRc({ dpr: curM.effectiveDpr }); cv.setLayout(curM); return curM;
 };
 
-const aTh = (nx) => {
+const aTh = (nx, persist = true) => {
   const th = nx === 'night_lamp' ? 'night_lamp' : 'daylight', pal = PALETTES[th];
-  gs.setPrefs({ theme: th }); upRc({ theme: th }); au.applyTheme(th);
+  if (persist) gs.setPrefs({ theme: th });
+  upRc({ theme: th }); au.applyTheme(th);
   if (D) {
     D.documentElement.dataset.theme = th;
     if (D.body) { D.body.style.background = pal.surfaces.sheet_bg; D.body.style.color = pal.foregrounds.given_digit; }
     D.querySelector('meta[name="theme-color"]')?.setAttribute('content', pal.themeColor);
   }
-  bar('applyTheme', { theme: th }); if (curM && scr !== COV) cv.setBoardState(mkCv());
+  if (persist) bar('applyTheme', { theme: th });
+  if (curM && scr !== COV) cv.setBoardState(mkCv());
   return th;
 };
 
@@ -96,9 +98,9 @@ const fEv = (r) => {
 
 const PK = 'motionPref inputStyle pureNewsprint musicEnabled musicVolume sfxEnabled sfxVolume'.split(' ');
 const aPr = (pt) => {
-  if (!pt || typeof pt !== 'object') return G().prefs;
+  if (!pt || typeof pt !== 'object' || !Object.keys(p0).some((k) => k in pt)) return G().prefs;
   const old = G().prefs.theme, p = gs.setPrefs(pt).prefs || G().prefs;
-  if ('theme' in pt && pt.theme !== old) aTh(p.theme);
+  if ('theme' in pt && pt.theme !== old) { aTh(p.theme, false); bar('applyTheme', { theme: p.theme }); }
   PK.forEach((k, i) => { if (k in pt) (i < 2 ? fsm : au)[`set${k[0].toUpperCase()}${k.slice(1)}`](p[k]); });
   if (curM && scr !== COV) cv.setBoardState(mkCv());
   return p;
@@ -129,7 +131,15 @@ const ACTS = {
   erase: (pl) => { ens(); const c = cOf(pl), r = gs.eraseCell(c); if (r?.ok && !r.noop) { sBd([c]); fsm.commitErase([c]); } return r; },
   undo: () => ur(false), redo: () => ur(true),
   hint: () => go(() => { const dk = G().consultDock, r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint(); if (r?.ok) fsm.openHintInspect({ stage: r.stage || 1, compactSheet: true }); return r; }),
-  applyHint: () => { const r = gs.applyActiveHint(); if (r?.ok) { fsm.requestApplyHintStage3(); sBd(); fEv(r); } return r; },
+  applyHint: () => {
+    const r = gs.applyActiveHint();
+    if (r?.ok) {
+      if (!fsm.requestApplyHintStage3().ok) fsm.dismissHint();
+      if (r.completion) { fsm.triggerVictory({ newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: G().puzzleInstanceId || 'issue' }); scr = SLV; }
+      sBd(); fEv(r);
+    }
+    return r;
+  },
   proofread: () => go(() => { const r = gs.proofreadBoard(CF); if (r?.ok) fsm.triggerDiagnostic({ kind: 'proofread', clean: r.clean, cells: r.wrongCells }); return r; }),
   togglePencil: fsm.togglePencilMode, lockDigit: fsm.setDigitFirstLock,
   pause: (pl) => { gs.pause(); const r = fsm.pause({ instant: Boolean(pl?.instant) }); scr = PSD; muf(); return r; },
@@ -153,21 +163,23 @@ const scn = (nm = COV) => {
   const ph = F().deskPhase;
   if (nx === DSK || nx === PSD) { if (ph === DP.COVER_IDLE) { fsm.openDesk(); fl('sc'); } nx === PSD ? ACTS.pause({ instant: 1 }) : (ph === DP.PAUSED_CURTAIN && ACTS.resume()); }
   else if (nx === 'settings' || nx === SCRB) ACTS.openDrawer(nx === SCRB ? SCRB : 'pressroom');
-  else if (nx === SLV) { ACTS.triggerVictory(); fl('sc'); }
+  else if (nx === SLV) { ACTS.triggerVictory(); fsm.animAt(rc.animClockMs + 1600); fl('sc'); }
   sBd(); return snap();
 };
 
-au.attachLifecycleListeners(); fsm.attachMediaListeners(); aTh(p0.theme); sVis(); sLm();
+au.attachLifecycleListeners(); fsm.attachMediaListeners(); aTh(p0.theme, false); sVis(); sLm();
 W?.addEventListener?.('resize', () => { bar('resize'); sLm(); if (scr !== COV) cv.setBoardState(mkCv()); });
 
 if (W) W.__game = {
   seed: (n) => (sV = Number(n) || 1), getState: snap, isIdle: () => Boolean(fsm.isIdle() && cv.isIdle()), scene: scn,
   setState: (sp) => {
     if (!sp || typeof sp !== 'object') return snap();
+    if ('screen' in sp) bar('setState', sp.screen === DSK ? { nextPhase: DP.DESK_READY_MOVE0 } : undefined);
+    else fl('setState');
     if (sp.dateKey) gs.setDateKey(sp.dateKey);
     aPr(sp); if ('screen' in sp) scn(sp.screen);
     if ('selectedCell' in sp) fsm.selectCell(sp.selectedCell, { source: sp.selectionSource || 'user', toggleDeselect: false });
-    bar('setState'); if (scr !== COV) sBd(); return snap();
+    if (scr !== COV) sBd(); return snap();
   },
   newGame: (o = {}) => { scb = 0; bar('newGame', { nextPhase: DP.DESK_READY_MOVE0 }); oP(o); scr = DSK; sVis(); sLm(); sBd(); return snap(); },
   act: (t, pl) => (ACTS[t] ? ACTS[t](pl) : { ok: false, reason: 'unknown_action' }),
