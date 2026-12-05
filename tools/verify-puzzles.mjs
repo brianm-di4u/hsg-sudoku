@@ -8,6 +8,7 @@
 //   - CLI modes:
 //       node tools/verify-puzzles.mjs --benchmark [N]   (empirical N-trial carving benchmark, default 100)
 //       node tools/verify-puzzles.mjs --harvest         (harvest, verify, and pack 513 seeds into src/data/seeds-packed.js)
+//       node tools/verify-puzzles.mjs --m4              (M4-TOOLBOX-SWEET-SPOT: 12+ showcase puzzles & 500-date Daily sweep)
 //       node tools/verify-puzzles.mjs                   (full CI verification gate on src/data/seeds-packed.js)
 
 import fs from 'node:fs';
@@ -45,6 +46,12 @@ import {
   transformClassic,
   transformSeed,
 } from '../src/core/transforms.js';
+import {
+  addDaysToDateKey,
+  computeDailyStreak,
+  diffDateKeysUtc,
+  resolveDailyEdition,
+} from '../src/core/daily.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKED_PATH = path.join(ROOT, 'src', 'data', 'seeds-packed.js');
@@ -1711,6 +1718,314 @@ export async function runVerifyGate() {
   };
 }
 
+// ============================================================================
+// Mode 4: --m4 (W1-S4-03 M4-TOOLBOX-SWEET-SPOT: 12+ Showcase Puzzles & 500-Date Daily Sweep)
+// ============================================================================
+
+const M4_BANNED_TECH_RE = /unique_rect|ur_|bug|nishio|guess|bifurc|forcing/i;
+
+function pickShowcaseSeedIndex(packedStr, mode, tierName, predicate) {
+  const count = (packedStr.length / 45) | 0;
+  for (let i = 0; i < count; i++) {
+    const grid = decodeSeed270(packedStr.slice(i * 45, (i + 1) * 45));
+    const res = solveHuman(grid, mode);
+    if (res.solved && res.maxTier === TIER_MAP[tierName] && (!predicate || predicate(res))) {
+      return { index: i, grid, res, matched: true };
+    }
+  }
+  const fallback = decodeSeed270(packedStr.slice(0, 45));
+  return { index: 0, grid: fallback, res: solveHuman(fallback, mode), matched: false };
+}
+
+export async function runM4SweetSpot(options = {}) {
+  const t0 = performance.now();
+  const failures = [];
+  const startDate = options.startDate || '2026-10-19';
+  const sweepDays = Math.max(64, Number(options.sweepDays) || 500);
+
+  if (!fs.existsSync(PACKED_PATH)) {
+    return { ok: false, failures: ['src/data/seeds-packed.js missing (run --harvest first)'], telemetry: {} };
+  }
+
+  const mod = await import(`file://${PACKED_PATH.replace(/\\/g, '/')}?t=${Date.now()}`);
+  const {
+    PACKED_BANKS,
+    PACKED_INTRO_ALPHA,
+    SEED_BANK_META,
+    SEED_MODES,
+    SEED_TIERS,
+    decodeBankSeed,
+    decodeIntroAlphaSeed,
+    getSeedCount,
+  } = mod;
+
+  const ladderStep = SEED_BANK_META.relaxationLadderStep || 0;
+  const permRng = createRng('hsg-sudoku|w4-b02|m4-sweet-spot');
+  const showcaseResults = [];
+  const allHintLatMs = [];
+
+  const verifyShowcaseBoard = (label, grid, mode, tierName, opts = {}) => {
+    const vein = isVeinMode(mode);
+    const dlxMain = countSolutionsDlx(grid, mode, 2);
+    if (dlxMain.count !== 1) {
+      failures.push(`showcase[${label}]: DLX uniqueness failed (solutions=${dlxMain.count})`);
+      return;
+    }
+    const mvrSol = solveMvr(grid, mode);
+    if (!mvrSol || gridHamming(mvrSol, dlxMain.solution) !== 0) {
+      failures.push(`showcase[${label}]: solveMvr solution diverged from DLX`);
+      return;
+    }
+    let classicSolutions = 1;
+    if (vein) {
+      const dlxC = countSolutionsDlx(grid, 'classic', 2);
+      classicSolutions = dlxC.count;
+      if (classicSolutions < 2) {
+        failures.push(`showcase[${label}]: True Vein Necessity failed (classicSolutions=${classicSolutions} < 2)`);
+        return;
+      }
+    }
+    const res = solveHuman(grid, mode);
+    if (!matchesTierContract(res, mode, tierName, ladderStep)) {
+      failures.push(
+        `showcase[${label}]: tier ${tierName} contract failed (solved=${res.solved} maxTier=${res.maxTier} veinSteps=${res.veinSteps} maxVeinTier=${res.maxVeinTier} t1=${res.turn1Singles} pc=${res.postCruxSingles})`,
+      );
+      return;
+    }
+    for (const tech of Object.keys(res.techniquesUsed)) {
+      if (M4_BANNED_TECH_RE.test(tech)) {
+        failures.push(`showcase[${label}]: banned technique leaked (${tech})`);
+      }
+    }
+    if (opts.isIntro) {
+      if (grid[M_ALPHA_CENTER_CELL] !== 0) failures.push(`showcase[${label}]: (4,4) must be empty`);
+      if (POPCOUNT[derivedValidMask(grid, M_ALPHA_CENTER_CELL, 'classic')] < 2) {
+        failures.push(`showcase[${label}]: (4,4) must not be a Classic-only single`);
+      }
+      if (POPCOUNT[derivedValidMask(grid, M_ALPHA_CENTER_CELL, 'vein')] !== 1) {
+        failures.push(`showcase[${label}]: (4,4) must be an immediate Vein Turn-1 single`);
+      }
+    }
+    if (!checkTenPermInvariance(grid, mode, res, permRng)) {
+      failures.push(`showcase[${label}]: 10-permutation invariance failed`);
+      return;
+    }
+    const conv = verifyZeroNoteHintConvergence(grid, mode, TIER_MAP[tierName], dlxMain.solution);
+    if (!conv.ok) {
+      failures.push(`showcase[${label}]: zero-note Stage-3 Hint convergence failed (${conv.reason})`);
+      return;
+    }
+    for (let i = 0; i < conv.hintLatencies.length; i++) allHintLatMs.push(conv.hintLatencies[i]);
+    showcaseResults.push({
+      label,
+      mode,
+      tier: tierName,
+      givens: res.givenCount,
+      turn1Singles: res.turn1Singles,
+      postCruxSingles: res.postCruxSingles,
+      veinSteps: res.veinSteps,
+      maxVeinTier: res.maxVeinTier,
+      classicSolutions,
+      hintSteps: conv.steps,
+      techniques: Object.keys(res.techniquesUsed),
+    });
+  };
+
+  // 1. Showcase #01: Curated Rung-4 Intro #513 ("Alpha Fault Primer")
+  verifyShowcaseBoard('intro#513-alpha-primer', decodeIntroAlphaSeed(), 'vein', 'easy', { isIntro: true });
+
+  // 2. Showcases #02..#05: 4 Classic Tier Benchmarks (Easy / Medium / Hard / Expert)
+  const classicPredicates = {
+    easy: (r) => r.turn1Singles >= 4,
+    medium: (r) => Object.keys(r.techniquesUsed).some((k) => k.startsWith('locked_') || k.includes('pair')),
+    hard: (r) => Object.keys(r.techniquesUsed).some((k) => /x_wing|skyscraper|kite|triple|quad/.test(k)),
+    expert: (r) => Object.keys(r.techniquesUsed).some((k) => /wing|swordfish|empty_rectangle|coloring/.test(k)),
+  };
+  for (const tier of SEED_TIERS) {
+    const picked = pickShowcaseSeedIndex(PACKED_BANKS.classic[tier], 'classic', tier, classicPredicates[tier]);
+    if (!picked.matched) failures.push(`showcase[classic-${tier}]: no bank seed matched showcase technique predicate`);
+    verifyShowcaseBoard(`classic-${tier}#${picked.index}`, picked.grid, 'classic', tier);
+  }
+
+  // 3. Showcases #06..#09: 4 Thermal Vein M_alpha Benchmarks proving Vein<->Line Locked Candidates & Vein-Bridged Wings
+  const veinPredicates = {
+    easy: (r) => r.veinSteps >= 1,
+    medium: (r) => Object.keys(r.techniquesUsed).some((k) => k.includes('vein') && (k.includes('locked') || k.includes('pair'))),
+    hard: (r) => r.maxVeinTier >= 3 && r.veinSteps >= 2,
+    expert: (r) => r.maxVeinTier === 4 && r.veinSteps >= 2,
+  };
+  for (const tier of SEED_TIERS) {
+    const picked = pickShowcaseSeedIndex(PACKED_BANKS.vein[tier], 'vein', tier, veinPredicates[tier]);
+    if (!picked.matched) failures.push(`showcase[vein-${tier}]: no bank seed matched showcase Vein technique predicate`);
+    verifyShowcaseBoard(`vein-${tier}#${picked.index}`, picked.grid, 'vein', tier);
+  }
+
+  // 4. Showcases #10..#13: 4 Daily Stress Boards across DST Spring-Forward, DST Fall-Back, Year-Rollover & Leap Day
+  const dailyStressSpecs = [
+    { label: 'daily-dst-spring-2026-03-08-classic-expert', dateKey: '2026-03-08', mode: 'classic' },
+    { label: 'daily-dst-fall-2026-11-01-vein-expert', dateKey: '2026-11-01', mode: 'vein' },
+    { label: 'daily-year-rollover-2027-01-01-classic-hard', dateKey: '2027-01-01', mode: 'classic' },
+    { label: 'daily-leap-day-2028-02-29-vein-medium', dateKey: '2028-02-29', mode: 'vein' },
+  ];
+  for (const spec of dailyStressSpecs) {
+    const ed = resolveDailyEdition(spec.dateKey, spec.mode, null, getSeedCount(spec.mode, 'easy'));
+    const bankSize = getSeedCount(ed.mode, ed.tier);
+    const resolved = resolveDailyEdition(spec.dateKey, spec.mode, null, bankSize);
+    const g1 = transformSeed(decodeBankSeed(resolved.mode, resolved.tier, resolved.seedIdx), resolved.mode, resolved.transformSeed);
+    const g2 = transformSeed(decodeBankSeed(resolved.mode, resolved.tier, resolved.seedIdx), resolved.mode, resolved.transformSeed);
+    if (gridHamming(g1, g2) !== 0) {
+      failures.push(`showcase[${spec.label}]: non-deterministic Daily board materialization`);
+    }
+    verifyShowcaseBoard(spec.label, g1, resolved.mode, resolved.tier);
+  }
+
+  if (showcaseResults.length < 12) {
+    failures.push(`Expected >= 12 verified showcase puzzles, got ${showcaseResults.length}`);
+  }
+
+  // 5. 500-Consecutive-Date Daily Sweep (covering DST fall-back/spring-forward, year rollovers & 2028-02-29 leap day)
+  const dateKeys = new Array(sweepDays);
+  for (let i = 0; i < sweepDays; i++) {
+    dateKeys[i] = addDaysToDateKey(startDate, i);
+  }
+  const endDate = dateKeys[dateKeys.length - 1];
+
+  // Verify exact +1 UTC calendar day steps across all DST/year/leap-day rollovers
+  const requiredBoundaryDates = ['2026-11-01', '2026-12-31', '2027-01-01', '2027-03-14', '2027-11-07', '2027-12-31', '2028-01-01', '2028-02-28', '2028-02-29', '2028-03-01'];
+  const dateSet = new Set(dateKeys);
+  if (startDate === '2026-10-19' && sweepDays >= 500) {
+    for (const bd of requiredBoundaryDates) {
+      if (!dateSet.has(bd)) failures.push(`500-date sweep missed required rollover boundary date ${bd}`);
+    }
+  }
+  for (let i = 1; i < dateKeys.length; i++) {
+    const diff = diffDateKeysUtc(dateKeys[i - 1], dateKeys[i]);
+    if (diff !== 1) failures.push(`Calendar discontinuity ${dateKeys[i - 1]} -> ${dateKeys[i]} (diff=${diff})`);
+  }
+  const fullStreak = computeDailyStreak(dateKeys, endDate);
+  if (fullStreak.currentStreak !== sweepDays || fullStreak.bestStreak !== sweepDays) {
+    failures.push(`UTC streak check failed across ${sweepDays} consecutive days: got ${JSON.stringify(fullStreak)}`);
+  }
+
+  // Verify 64-day non-repeating sliding-window seed bijection across ALL 8 (mode, tier) buckets
+  let totalResolvedEditions = 0;
+  let epochWindowsChecked = 0;
+  for (const mode of SEED_MODES) {
+    for (const tier of SEED_TIERS) {
+      const bankSize = getSeedCount(mode, tier);
+      const seq = new Int32Array(sweepDays);
+      const ids = new Set();
+      for (let i = 0; i < sweepDays; i++) {
+        const ed = resolveDailyEdition(dateKeys[i], mode, tier, bankSize);
+        const edAgain = resolveDailyEdition(dateKeys[i], mode, tier, bankSize);
+        if (ed.seedIdx !== edAgain.seedIdx || ed.transformSeed !== edAgain.transformSeed) {
+          failures.push(`Non-deterministic Daily resolution for ${mode}/${tier}/${dateKeys[i]}`);
+        }
+        seq[i] = ed.seedIdx;
+        ids.add(ed.puzzleInstanceId);
+        totalResolvedEditions++;
+      }
+      if (ids.size !== sweepDays) {
+        failures.push(`${mode}/${tier}: expected ${sweepDays} unique puzzleInstanceIds, got ${ids.size}`);
+      }
+      for (let start = 0; start <= sweepDays - bankSize; start++) {
+        const windowSet = new Set();
+        for (let k = 0; k < bankSize; k++) windowSet.add(seq[start + k]);
+        epochWindowsChecked++;
+        if (windowSet.size !== bankSize) {
+          failures.push(`${mode}/${tier}: 64-day window starting ${dateKeys[start]} repeated structural seed (${windowSet.size}/${bankSize} unique)`);
+          break;
+        }
+      }
+    }
+  }
+
+  // Verify all 500 Featured Classic + 500 Featured Thermal Vein materialized boards (1,000 boards total)
+  const seenBoardClassic = new Set();
+  const seenBoardVein = new Set();
+  const featuredTierCounts = { easy: 0, medium: 0, hard: 0, expert: 0 };
+  let boardsVerified = 0;
+  let maxPostCruxSeen = 0;
+
+  for (let i = 0; i < sweepDays; i++) {
+    const dk = dateKeys[i];
+    for (const mode of SEED_MODES) {
+      const ed = resolveDailyEdition(dk, mode, null, 64);
+      if (mode === 'classic') featuredTierCounts[ed.tier]++;
+      const bankSize = getSeedCount(ed.mode, ed.tier);
+      const edFull = bankSize === 64 ? ed : resolveDailyEdition(dk, mode, null, bankSize);
+      const base = decodeBankSeed(edFull.mode, edFull.tier, edFull.seedIdx);
+      const board = transformSeed(base, edFull.mode, edFull.transformSeed);
+      const boardKey = encodeSeed270(board);
+      const boardSet = mode === 'vein' ? seenBoardVein : seenBoardClassic;
+      if (boardSet.has(boardKey)) {
+        failures.push(`500-date sweep: duplicate transformed ${mode} Daily board on ${dk}`);
+      } else {
+        boardSet.add(boardKey);
+      }
+
+      const dlxMain = countSolutionsDlx(board, mode, 2);
+      if (dlxMain.count !== 1) {
+        failures.push(`500-date sweep ${mode}/${dk}: DLX uniqueness failed (solutions=${dlxMain.count})`);
+        continue;
+      }
+      if (mode === 'vein') {
+        const dlxC = countSolutionsDlx(board, 'classic', 2);
+        if (dlxC.count < 2) {
+          failures.push(`500-date sweep vein/${dk}: True Vein Necessity failed (classicSolutions=${dlxC.count})`);
+          continue;
+        }
+      }
+      const res = solveHuman(board, mode);
+      if (!matchesTierContract(res, mode, edFull.tier, ladderStep)) {
+        failures.push(`500-date sweep ${mode}/${dk}/${edFull.tier}: solver contract mismatch (tier=${res.maxTier}, pc=${res.postCruxSingles})`);
+        continue;
+      }
+      if (res.maxTier >= 2 && res.postCruxSingles > maxPostCruxSeen) maxPostCruxSeen = res.postCruxSingles;
+      for (const tech of Object.keys(res.techniquesUsed)) {
+        if (M4_BANNED_TECH_RE.test(tech)) {
+          failures.push(`500-date sweep ${mode}/${dk}: banned technique leaked (${tech})`);
+        }
+      }
+      const conv = verifyZeroNoteHintConvergence(board, mode, TIER_MAP[edFull.tier], dlxMain.solution);
+      if (!conv.ok) {
+        failures.push(`500-date sweep ${mode}/${dk}: Solver-Hint parity failed (${conv.reason})`);
+        continue;
+      }
+      for (let k = 0; k < conv.hintLatencies.length; k++) allHintLatMs.push(conv.hintLatencies[k]);
+      boardsVerified++;
+    }
+  }
+
+  allHintLatMs.sort((a, b) => a - b);
+  const p95Hint = allHintLatMs.length ? allHintLatMs[(allHintLatMs.length * 0.95) | 0] : 0;
+  const maxHint = allHintLatMs.length ? allHintLatMs[allHintLatMs.length - 1] : 0;
+  const elapsedMs = performance.now() - t0;
+
+  return {
+    ok: failures.length === 0,
+    failures,
+    telemetry: {
+      startDate,
+      endDate,
+      sweepDays,
+      showcaseCount: showcaseResults.length,
+      showcases: showcaseResults,
+      totalResolvedEditions,
+      epochWindowsChecked,
+      boardsVerified,
+      uniqueBoardsClassic: seenBoardClassic.size,
+      uniqueBoardsVein: seenBoardVein.size,
+      featuredTierCounts,
+      streakVerified: fullStreak.currentStreak,
+      maxPostCruxSeen,
+      p95HintMs: Number(p95Hint.toFixed(3)),
+      maxHintMs: Number(maxHint.toFixed(3)),
+      elapsedMs: Number(elapsedMs.toFixed(1)),
+    },
+  };
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
@@ -1720,6 +2035,21 @@ if (isMain) {
     runBenchmark(n);
   } else if (args.includes('--harvest')) {
     runHarvest();
+  } else if (args.includes('--m4')) {
+    const res = await runM4SweetSpot();
+    if (!res.ok) {
+      for (const f of res.failures.slice(0, 20)) console.error(`FAIL: ${f}`);
+      console.error(`FAIL verify-puzzles --m4 (${res.failures.length} failure(s))`);
+      process.exit(1);
+    }
+    const t = res.telemetry;
+    console.log(
+      `OK verify-puzzles --m4 (${(t.elapsedMs / 1000).toFixed(2)} s): showcases=${t.showcaseCount} (>=12)`
+      + ` | sweep=${t.sweepDays}d (${t.startDate}..${t.endDate}, streak=${t.streakVerified}d)`
+      + ` | resolved=${t.totalResolvedEditions} (epochWindows=${t.epochWindowsChecked}, 0 repeats)`
+      + ` | boards=${t.boardsVerified} (classic=${t.uniqueBoardsClassic}, vein=${t.uniqueBoardsVein})`
+      + ` | maxPostCrux=${t.maxPostCruxSeen}<=22 | hint p95=${t.p95HintMs}ms max=${t.maxHintMs}ms`,
+    );
   } else {
     const res = await runVerifyGate();
     if (!res.ok) {

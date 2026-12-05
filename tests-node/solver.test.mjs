@@ -57,6 +57,7 @@ import {
   canonicalSolutionKey,
   countSolutionsDlx,
   gridHamming,
+  runM4SweetSpot,
   verifyZeroNoteHintConvergence,
 } from '../tools/verify-puzzles.mjs';
 
@@ -1003,4 +1004,29 @@ test('W6-S6-08: 513-seed bank enforces 100% distinct solved grids and zero Hammi
   assert.equal(veinSolutions.size, 257, `Expected 257/257 distinct Thermal Vein solved grids (got ${veinSolutions.size})`);
   assert.equal(allGlobalSolutions.size, 513, `Expected 513/513 distinct solved grids total (got ${allGlobalSolutions.size})`);
   assert.ok(minHammingOverall > 5, `Minimum within-bucket Hamming distance must exceed 5 (got ${minHammingOverall})`);
+});
+
+test('W1-S4-03: M4-TOOLBOX-SWEET-SPOT verifies >=12 showcase puzzles (4 tiers x 2 modes + #513 + DST/leap) & 500-date Daily sweep', async () => {
+  const res = await runM4SweetSpot({ startDate: '2026-10-19', sweepDays: 500 });
+  assert.equal(res.ok, true, `M4 sweet-spot failed: ${res.failures.slice(0, 5).join('; ')}`);
+  assert.equal(res.failures.length, 0);
+  const t = res.telemetry;
+  assert.ok(t.showcaseCount >= 12, `Expected >= 12 showcase puzzles, got ${t.showcaseCount}`);
+  assert.equal(t.sweepDays, 500);
+  assert.equal(t.startDate, '2026-10-19');
+  assert.equal(t.endDate, '2028-03-01');
+  assert.equal(t.streakVerified, 500, '500 consecutive dates must compute an unbroken 500-day UTC streak across DST & leap day');
+  assert.equal(t.totalResolvedEditions, 4000, '500 dates x 4 tiers x 2 modes = 4,000 resolved Daily editions');
+  assert.equal(t.epochWindowsChecked, 3496, 'All 437 x 8 = 3,496 sliding 64-day windows verified repeat-free');
+  assert.equal(t.boardsVerified, 1000, 'All 500 Featured Classic + 500 Featured Vein materialized boards verified');
+  assert.equal(t.uniqueBoardsClassic, 500);
+  assert.equal(t.uniqueBoardsVein, 500);
+  assert.ok(t.maxPostCruxSeen <= 22, `Anti-slog post-crux cap <= 22 (got ${t.maxPostCruxSeen})`);
+  const veinExpertShowcase = t.showcases.find((s) => s.label.startsWith('vein-expert#'));
+  assert.ok(veinExpertShowcase && veinExpertShowcase.maxVeinTier === 4, 'Thermal Vein Expert showcase proves Tier-4 Vein technique');
+  const veinMedShowcase = t.showcases.find((s) => s.label.startsWith('vein-medium#'));
+  assert.ok(
+    veinMedShowcase && veinMedShowcase.techniques.some((k) => k.includes('locked_candidates_vein')),
+    'Thermal Vein Medium showcase proves Vein<->Line Locked Candidates',
+  );
 });
