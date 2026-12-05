@@ -252,107 +252,24 @@ export function evalCrumbAlpha(elapsedMs, baseAlpha = 0.90) {
 // WF-4 Section 1C: Deterministic 'EXTRA! SOLVED' press-stamp timeline (t=275ms platen contact, 0.0px board shift).
 export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
   const t = Math.max(0, Number(elapsedMs) || 0);
-  if (reducedMotion) {
-    return {
-      visible: true,
-      phase: 'settled',
-      scaleX: 1.0,
-      scaleY: 1.0,
-      alpha: 1.0,
-      angleDeg: -7,
-      shadowOffsetPx: 0,
-      outerSealAlpha: 1.0,
-      impactContact: t >= 0,
-      boardShiftY: 0,
-    };
-  }
-  if (t < 175) {
-    return {
-      visible: false,
-      phase: 'final_stroke',
-      scaleX: 1.28,
-      scaleY: 1.28,
-      alpha: 0,
-      angleDeg: -7,
-      shadowOffsetPx: 4,
-      outerSealAlpha: 0,
-      impactContact: false,
-      boardShiftY: 0,
-    };
-  }
-  if (t < 220) {
-    const p = (t - 175) / 45;
-    return {
-      visible: false,
-      phase: 'breath',
-      scaleX: 1.28,
-      scaleY: 1.28,
-      alpha: 0,
-      angleDeg: -7,
-      shadowOffsetPx: 4,
-      outerSealAlpha: p,
-      impactContact: false,
-      boardShiftY: 0,
-    };
-  }
+  const mk = (visible, phase, scaleX, scaleY, alpha, shadowOffsetPx, outerSealAlpha, impactContact) => ({
+    visible, phase, scaleX, scaleY, alpha, angleDeg: -7, shadowOffsetPx, outerSealAlpha, impactContact, boardShiftY: 0,
+  });
+  if (reducedMotion) return mk(true, 'settled', 1, 1, 1, 0, 1, t >= 0);
+  if (t < 175) return mk(false, 'final_stroke', 1.28, 1.28, 0, 4, 0, false);
+  if (t < 220) return mk(false, 'breath', 1.28, 1.28, 0, 4, (t - 175) / 45, false);
   if (t < 275) {
     const p = (t - 220) / 55;
     const ease = p * p * p; // easeInCubic
     const s = 1.28 - 0.32 * ease;
-    return {
-      visible: true,
-      phase: 'drop',
-      scaleX: s,
-      scaleY: s,
-      alpha: Math.min(1, 0.35 + 0.65 * ease),
-      angleDeg: -7,
-      shadowOffsetPx: 4 * (1 - ease),
-      outerSealAlpha: 1.0,
-      impactContact: false,
-      boardShiftY: 0,
-    };
+    return mk(true, 'drop', s, s, Math.min(1, 0.35 + 0.65 * ease), 4 * (1 - ease), 1, false);
   }
-  if (t < 305) {
-    return {
-      visible: true,
-      phase: 'platen_contact',
-      scaleX: 1.02,
-      scaleY: 0.94,
-      alpha: 1.0,
-      angleDeg: -7,
-      shadowOffsetPx: 0,
-      outerSealAlpha: 1.0,
-      impactContact: true,
-      boardShiftY: 0,
-    };
-  }
+  if (t < 305) return mk(true, 'platen_contact', 1.02, 0.94, 1, 0, 1, true);
   if (t < 360) {
     const p = (t - 305) / 55;
-    return {
-      visible: true,
-      phase: 'release',
-      scaleX: 1.02 - 0.02 * p,
-      scaleY: 0.94 + 0.06 * p,
-      alpha: 1.0,
-      angleDeg: -7,
-      shadowOffsetPx: 0,
-      outerSealAlpha: 1.0,
-      impactContact: false,
-      boardShiftY: 0,
-    };
+    return mk(true, 'release', 1.02 - 0.02 * p, 0.94 + 0.06 * p, 1, 0, 1, false);
   }
-  return {
-    visible: true,
-    phase: 'hold',
-    scaleX: 1.0,
-    scaleY: 1.0,
-    alpha: 1.0,
-    angleDeg: -7,
-    shadowOffsetPx: 0,
-    outerSealAlpha: 1.0,
-    impactContact: false,
-    boardShiftY: 0,
-  };
+  return mk(true, 'hold', 1, 1, 1, 0, 1, false);
 }
 
 // W6-S4-10: Reduced-Motion Given-Refusal 1.5px neutral horizontal press-lock base bar geometry.
@@ -393,56 +310,22 @@ export function computeRmRefusalBarRect(cellCss, opts = {}) {
 // or 180ms Reduced-Motion Night #38312B / Day #EFE5CF interior fill + 1.5px neutral press-lock base bar (0px shake).
 export function evalGivenRefusalPose(elapsedMs, reducedMotion = false) {
   const t = Math.max(0, Number(elapsedMs) || 0);
+  const mk = (active, dx, tintAlpha, showBaseBar, durationMs) => ({
+    active, done: !active, dx, dy: 0, tintAlpha, showBaseBar,
+    barHeightPx: showBaseBar ? MATERIAL_CONFIG.rmRefusalBarHeightPx : 0, durationMs,
+  });
   if (reducedMotion) {
     const dur = MATERIAL_CONFIG.rmRefusalDurationMs; // 180 ms
     const active = t < dur;
-    return {
-      active,
-      done: !active,
-      dx: 0,
-      dy: 0,
-      tintAlpha: active ? 1.0 : 0.0,
-      showBaseBar: active,
-      barHeightPx: active ? MATERIAL_CONFIG.rmRefusalBarHeightPx : 0,
-      durationMs: dur,
-    };
+    return mk(active, 0, active ? 1 : 0, active, dur);
   }
-  if (t >= STANDARD_REFUSAL_MS) {
-    return {
-      active: false,
-      done: true,
-      dx: 0,
-      dy: 0,
-      tintAlpha: 0,
-      showBaseBar: false,
-      barHeightPx: 0,
-      durationMs: STANDARD_REFUSAL_MS,
-    };
-  }
+  if (t >= STANDARD_REFUSAL_MS) return mk(false, 0, 0, false, STANDARD_REFUSAL_MS);
   let dx = 0;
-  if (t < 14) {
-    const p = t / 14;
-    dx = -1.5 * (1 - (1 - p) * (1 - p));
-  } else if (t < 32) {
-    const p = (t - 14) / 18;
-    dx = -1.5 + 2.5 * p;
-  } else if (t < 50) {
-    const p = (t - 32) / 18;
-    dx = 1.0 - 1.35 * p;
-  } else {
-    const p = (t - 50) / 20;
-    dx = -0.35 * (1 - p);
-  }
-  return {
-    active: true,
-    done: false,
-    dx,
-    dy: 0,
-    tintAlpha: 0,
-    showBaseBar: false,
-    barHeightPx: 0,
-    durationMs: STANDARD_REFUSAL_MS,
-  };
+  if (t < 14) { const p = t / 14; dx = -1.5 * (1 - (1 - p) * (1 - p)); }
+  else if (t < 32) dx = -1.5 + 2.5 * ((t - 14) / 18);
+  else if (t < 50) dx = 1.0 - 1.35 * ((t - 32) / 18);
+  else dx = -0.35 * (1 - (t - 50) / 20);
+  return mk(true, dx, 0, false, STANDARD_REFUSAL_MS);
 }
 
 function appendChamferSubpath(target, ox, oy, c, inset, bevel) {
@@ -603,6 +486,11 @@ export function createBroadsheetCanvas(options = {}) {
   let lastBufferKey = '';
   let lastSettledKey = '';
   let seqCounter = 0;
+  const prevGrid = new Uint8Array(CELL_COUNT);
+  function syncPrevGrid(grid) {
+    if (!grid) { prevGrid.fill(0); return; }
+    for (let i = 0; i < CELL_COUNT; i++) prevGrid[i] = grid[i] | 0;
+  }
 
   // Render-on-Demand rAF loop state (0 Hz idle sleep!)
   let rafId = null;
@@ -636,37 +524,67 @@ export function createBroadsheetCanvas(options = {}) {
     const pal = getPalette(rig.theme);
     const hc = rig.highContrast;
     const fc = rig.forcedColors && forcedColorsPalette ? forcedColorsPalette : null;
+    const s = pal.surfaces, f = pal.foregrounds, a = pal.accents, h = pal.highContrast;
+    const pick = (k, d) => fc?.[k] || d;
     return {
       pal,
-      surfaces: {
-        cell_bg: fc?.cell_bg || pal.surfaces.cell_bg,
-        cell_hint_spot: fc?.cell_hint_spot || pal.surfaces.cell_hint_spot,
-        cell_vein: fc?.cell_vein || pal.surfaces.cell_vein,
-        cell_peer: fc?.cell_peer || pal.surfaces.cell_peer,
-        cell_vein_peer: fc?.cell_vein_peer || pal.surfaces.cell_vein_peer,
-        cell_match: fc?.cell_match || pal.surfaces.cell_match,
-        cell_vein_match: fc?.cell_vein_match || pal.surfaces.cell_vein_match,
-        cell_hint_dim: fc?.cell_hint_dim || pal.surfaces.cell_hint_dim,
-        sheet_bg: fc?.sheet_bg || pal.surfaces.sheet_bg,
-      },
-      givenDigit: fc?.given_digit || (hc ? pal.highContrast.given_digit : pal.foregrounds.given_digit),
-      playerDigit: fc?.player_digit || (hc ? pal.highContrast.player_digit : pal.foregrounds.player_digit),
-      notesColor: fc?.notes_3x3 || (hc ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3),
-      focusRing: fc?.focus_ring || pal.foregrounds.focus_ring,
-      conflictColor: fc?.conflict_first || pal.foregrounds.conflict_first,
-      proofreadColor: fc?.proofread_check || pal.foregrounds.proofread_check,
-      veinRim: fc?.m_alpha_vein || (hc ? pal.highContrast.m_alpha_vein_solid : pal.foregrounds.m_alpha_vein),
-      veinFocus: fc?.m_alpha_vein_focus || (hc ? pal.highContrast.m_alpha_vein_solid : pal.accents.m_alpha_vein_focus),
-      hintColor: fc?.smart_hint_proof || pal.foregrounds.smart_hint_proof,
-      // W6-S4-03 / CD-WF6-04: Calibrated HC hairlines (#786F5D Day / #8E8475 Night)
-      hairline: fc?.grid_hairline || (hc ? pal.highContrast.grid_hairline : pal.accents.grid_hairline),
-      boxRule: fc?.grid_box_rule || pal.accents.grid_box_rule,
-      crumbFill: fc?.crumb_fill || pal.accents.crumb_fill,
-      crumbAlpha: pal.accents.crumb_alpha,
-      houseSweepInk: fc?.house_sweep_ink || pal.accents.house_sweep_ink,
-      rmRefusalFill: fc?.rm_refusal_fill || pal.accents.rm_refusal_fill,
-      rmRefusalBar: fc?.rm_refusal_bar || pal.accents.rm_refusal_bar,
+      surfaces: fc ? {
+        cell_bg: pick('cell_bg', s.cell_bg), cell_hint_spot: pick('cell_hint_spot', s.cell_hint_spot),
+        cell_vein: pick('cell_vein', s.cell_vein), cell_peer: pick('cell_peer', s.cell_peer),
+        cell_vein_peer: pick('cell_vein_peer', s.cell_vein_peer), cell_match: pick('cell_match', s.cell_match),
+        cell_vein_match: pick('cell_vein_match', s.cell_vein_match), cell_hint_dim: pick('cell_hint_dim', s.cell_hint_dim),
+        sheet_bg: pick('sheet_bg', s.sheet_bg),
+      } : s,
+      givenDigit: pick('given_digit', hc ? h.given_digit : f.given_digit),
+      playerDigit: pick('player_digit', hc ? h.player_digit : f.player_digit),
+      notesColor: pick('notes_3x3', hc ? h.notes_3x3 : f.notes_3x3),
+      focusRing: pick('focus_ring', f.focus_ring),
+      conflictColor: pick('conflict_first', f.conflict_first),
+      proofreadColor: pick('proofread_check', f.proofread_check),
+      veinRim: pick('m_alpha_vein', hc ? h.m_alpha_vein_solid : f.m_alpha_vein),
+      veinFocus: pick('m_alpha_vein_focus', hc ? h.m_alpha_vein_solid : a.m_alpha_vein_focus),
+      hintColor: pick('smart_hint_proof', f.smart_hint_proof),
+      hairline: pick('grid_hairline', hc ? h.grid_hairline : a.grid_hairline),
+      boxRule: pick('grid_box_rule', a.grid_box_rule),
+      crumbFill: pick('crumb_fill', a.crumb_fill),
+      crumbAlpha: a.crumb_alpha,
+      houseSweepInk: pick('house_sweep_ink', a.house_sweep_ink),
+      rmRefusalFill: pick('rm_refusal_fill', a.rm_refusal_fill),
+      rmRefusalBar: pick('rm_refusal_bar', a.rm_refusal_bar),
     };
+  }
+
+  function poseOf(slot, clockMs) {
+    return evalStrokePose(slot.digit, slot.variant, Math.max(0, clockMs - slot.startMs), slot);
+  }
+
+  function allocBakeSlot(pool) {
+    for (let i = 0; i < pool.length; i++) if (!pool[i].active) return pool[i];
+    let target = pool[0];
+    for (let i = 1; i < pool.length; i++) if (pool[i].seq < target.seq) target = pool[i];
+    const evictedCell = target.cell;
+    target.active = false;
+    repaintCell(evictedCell);
+    return target;
+  }
+
+  function clearEphemeralPools() {
+    for (let i = 0; i < CRUMB_POOL_SIZE; i++) crumbPool[i].active = false;
+    for (let i = 0; i < SWEEP_POOL_SIZE; i++) sweepPool[i].active = false;
+    for (let i = 0; i < VEIN_ARC_POOL_SIZE; i++) veinArcPool[i].active = false;
+    handState.mode = 'hidden';
+    handState.flickStartMs = -1;
+    refusalState.active = false;
+    refusalState.cell = -1;
+  }
+
+  function drawNibSprite(ctx, nib, wx, wy, targetSize, alpha) {
+    const sc = targetSize / nib.cssSize;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(nib.canvas, wx - nib.tipX * sc, wy - nib.tipY * sc, nib.cssSize * sc, nib.cssSize * sc);
+    ctx.restore();
+    countDraw();
   }
 
   function updateVramStats() {
@@ -847,26 +765,16 @@ export function createBroadsheetCanvas(options = {}) {
       const p0 = g.haloEnd + 0.15;
       const pLen = Math.max(1.2, g.bevel - 0.75);
       ctx.beginPath();
-      // Top-left pocket
-      ctx.moveTo(ox + p0, oy + p0);
-      ctx.lineTo(ox + p0 + pLen, oy + p0);
-      ctx.lineTo(ox + p0, oy + p0 + pLen);
-      ctx.closePath();
-      // Top-right pocket
-      ctx.moveTo(ox + c - p0, oy + p0);
-      ctx.lineTo(ox + c - p0 - pLen, oy + p0);
-      ctx.lineTo(ox + c - p0, oy + p0 + pLen);
-      ctx.closePath();
-      // Bottom-left pocket
-      ctx.moveTo(ox + p0, oy + c - p0);
-      ctx.lineTo(ox + p0 + pLen, oy + c - p0);
-      ctx.lineTo(ox + p0, oy + c - p0 - pLen);
-      ctx.closePath();
-      // Bottom-right pocket
-      ctx.moveTo(ox + c - p0, oy + c - p0);
-      ctx.lineTo(ox + c - p0 - pLen, oy + c - p0);
-      ctx.lineTo(ox + c - p0, oy + c - p0 - pLen);
-      ctx.closePath();
+      for (let corner = 0; corner < 4; corner++) {
+        const sx = (corner & 1) ? -1 : 1;
+        const sy = (corner & 2) ? -1 : 1;
+        const cx0 = ox + (sx > 0 ? p0 : c - p0);
+        const cy0 = oy + (sy > 0 ? p0 : c - p0);
+        ctx.moveTo(cx0, cy0);
+        ctx.lineTo(cx0 + sx * pLen, cy0);
+        ctx.lineTo(cx0, cy0 + sy * pLen);
+        ctx.closePath();
+      }
       ctx.fill();
     }
     ctx.restore();
@@ -1067,6 +975,7 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < CELL_COUNT; i++) paintSettledCell(i);
     paintGridRulesOnSettled();
     settledCtx.restore();
+    syncPrevGrid(boardState.grid);
 
     stats.settledCacheRebuilds++;
   }
@@ -1413,6 +1322,44 @@ export function createBroadsheetCanvas(options = {}) {
     }
   }
 
+  // Zero-blink completion commit pass (W6-S4-01 / CD-WF4-01/03):
+  // Retires finished strokes/notes and repaints settledBoardCache BEFORE boardCtx blits settledCanvas.
+  function settleCompletedPools(clockMs) {
+    const c = metrics.cellCss;
+    const dirty = [];
+    for (let i = 0; i < STROKE_POOL_SIZE; i++) {
+      const slot = strokePool[i];
+      if (!slot.active) continue;
+      const pose = poseOf(slot, clockMs);
+      if (rig.reducedMotion || pose.done) {
+        slot.active = false;
+        if (!dirty.includes(slot.cell)) dirty.push(slot.cell);
+        if (handState.mode === 'nib' && handState.cell === slot.cell) {
+          if (rig.reducedMotion) {
+            handState.mode = 'hidden';
+            handState.flickStartMs = -1;
+          } else {
+            handState.flickStartMs = slot.startMs + slot.durationMs;
+            handState.flickRow = CELL_ROW[slot.cell];
+            handState.flickCol = CELL_COL[slot.cell];
+            const box = 0.64 * c;
+            handState.flickX = metrics.colX[handState.flickCol] + (c - box) * 0.5 + pose.nibX * box;
+            handState.flickY = metrics.rowY[handState.flickRow] + (c - box) * 0.5 + pose.nibY * box;
+          }
+        }
+      }
+    }
+    for (let i = 0; i < NOTE_POOL_SIZE; i++) {
+      const slot = notePool[i];
+      if (!slot.active) continue;
+      if (rig.reducedMotion || Math.max(0, clockMs - slot.startMs) >= slot.durationMs) {
+        slot.active = false;
+        if (!dirty.includes(slot.cell)) dirty.push(slot.cell);
+      }
+    }
+    if (dirty.length > 0) repaintCells(dirty);
+  }
+
   function drawActiveStrokesAndNotes(ctx, clockMs, colors) {
     const c = metrics.cellCss;
     const g = metrics.radial;
@@ -1423,56 +1370,24 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < STROKE_POOL_SIZE; i++) {
       const slot = strokePool[i];
       if (!slot.active) continue;
-      const elapsed = Math.max(0, clockMs - slot.startMs);
-      const pose = evalStrokePose(slot.digit, slot.variant, elapsed, {
-        isFinal81st: slot.isFinal81st,
-        cascadeStreak: slot.cascadeStreak,
-        interInputMs: slot.interInputMs,
-      });
-      if (rig.reducedMotion || pose.done) {
-        // Zero-blink same-tick auto-bake BEFORE releasing active slot (CD-WF4-01/03).
-        slot.active = false;
-        repaintCell(slot.cell);
-        if (handState.mode === 'nib' && handState.cell === slot.cell) {
-          handState.flickStartMs = slot.startMs + slot.durationMs;
-          handState.flickRow = CELL_ROW[slot.cell];
-          handState.flickCol = CELL_COL[slot.cell];
-          const ox = metrics.colX[handState.flickCol];
-          const oy = metrics.rowY[handState.flickRow];
-          const box = 0.64 * c;
-          handState.flickX = ox + (c - box) * 0.5 + pose.nibX * box;
-          handState.flickY = oy + (c - box) * 0.5 + pose.nibY * box;
-        }
-        continue;
-      }
+      const pose = poseOf(slot, clockMs);
       activeStrokes++;
       const ox = metrics.colX[CELL_COL[slot.cell]];
       const oy = metrics.rowY[CELL_ROW[slot.cell]];
       const rigObj = getPlayerGlyphRig(slot.digit, slot.variant);
       for (let s = 0; s < rigObj.strokeCount; s++) {
         const prog = pose.strokeProgress[s] || 0;
-        if (prog <= 0) continue;
-        if (drawRibbonPolygon(ctx, rigObj, s, prog, ox, oy, c, slot.cantRad, colors.playerDigit, false)) {
+        if (prog > 0 && drawRibbonPolygon(ctx, rigObj, s, prog, ox, oy, c, slot.cantRad, colors.playerDigit, false)) {
           countDraw();
         }
       }
     }
 
     // 2. Active 3x3 micro-note write-ins (batched into 1 stroke call!)
-    let anyActiveNote = false;
     for (let i = 0; i < NOTE_POOL_SIZE; i++) {
-      const slot = notePool[i];
-      if (!slot.active) continue;
-      const elapsed = Math.max(0, clockMs - slot.startMs);
-      if (rig.reducedMotion || elapsed >= slot.durationMs) {
-        slot.active = false;
-        repaintCell(slot.cell);
-        continue;
-      }
-      activeNotes++;
-      anyActiveNote = true;
+      if (notePool[i].active) activeNotes++;
     }
-    if (anyActiveNote) {
+    if (activeNotes > 0) {
       ctx.save();
       ctx.strokeStyle = colors.notesColor;
       ctx.lineWidth = resolveMicroNoteStrokeWidth(g, { highContrast: rig.highContrast });
@@ -1515,20 +1430,14 @@ export function createBroadsheetCanvas(options = {}) {
   function drawPlanarCrumbs(ctx, clockMs, colors) {
     if (rig.reducedMotion) return 0;
     let activeCount = 0;
-    let hiBucket = false;
-    let loBucket = false;
-
+    let mask = 0;
     for (let i = 0; i < CRUMB_POOL_SIZE; i++) {
       const cr = crumbPool[i];
       if (!cr.active) continue;
       const elapsed = clockMs - cr.startMs;
-      if (elapsed >= CRUMB_TTL_MS || elapsed < 0) {
-        cr.active = false;
-        continue;
-      }
+      if (elapsed >= CRUMB_TTL_MS || elapsed < 0) { cr.active = false; continue; }
       activeCount++;
-      if (elapsed <= 160) hiBucket = true;
-      else loBucket = true;
+      mask |= elapsed <= 160 ? 1 : 2;
     }
     if (activeCount === 0) return 0;
     if (activeCount > stats.poolWatermarks.crumbs) stats.poolWatermarks.crumbs = activeCount;
@@ -1536,30 +1445,15 @@ export function createBroadsheetCanvas(options = {}) {
     // Strictly <= 2 opacity-bucketed fill draw calls (CD-WF4-05)
     ctx.save();
     ctx.fillStyle = colors.crumbFill;
-    if (hiBucket) {
-      ctx.globalAlpha = colors.crumbAlpha;
+    for (let b = 0; b < 2; b++) {
+      if ((mask & (1 << b)) === 0) continue;
+      ctx.globalAlpha = b === 0 ? colors.crumbAlpha : colors.crumbAlpha * 0.45;
       ctx.beginPath();
       for (let i = 0; i < CRUMB_POOL_SIZE; i++) {
         const cr = crumbPool[i];
         if (!cr.active) continue;
         const elapsed = clockMs - cr.startMs;
-        if (elapsed > 160) continue;
-        const dist = evalCrumbDisplacement(elapsed, cr.maxDist);
-        const x = cr.ox + cr.dirX * dist;
-        const y = cr.oy + cr.dirY * dist;
-        ctx.rect(x - cr.size * 0.5, y - cr.size * 0.5, cr.size, cr.size * 0.78);
-      }
-      ctx.fill();
-      countDraw();
-    }
-    if (loBucket) {
-      ctx.globalAlpha = colors.crumbAlpha * 0.45;
-      ctx.beginPath();
-      for (let i = 0; i < CRUMB_POOL_SIZE; i++) {
-        const cr = crumbPool[i];
-        if (!cr.active) continue;
-        const elapsed = clockMs - cr.startMs;
-        if (elapsed <= 160) continue;
+        if ((b === 0) !== (elapsed <= 160)) continue;
         const dist = evalCrumbDisplacement(elapsed, cr.maxDist);
         const x = cr.ox + cr.dirX * dist;
         const y = cr.oy + cr.dirY * dist;
@@ -1592,42 +1486,19 @@ export function createBroadsheetCanvas(options = {}) {
 
       if (activeSlot) {
         const elapsed = Math.max(0, clockMs - activeSlot.startMs);
-        const pose = evalStrokePose(activeSlot.digit, activeSlot.variant, elapsed, {
-          isFinal81st: activeSlot.isFinal81st,
-          cascadeStreak: activeSlot.cascadeStreak,
-          interInputMs: activeSlot.interInputMs,
-        });
-        const row = CELL_ROW[activeSlot.cell];
-        const col = CELL_COL[activeSlot.cell];
+        const pose = poseOf(activeSlot, clockMs);
+        const row = CELL_ROW[activeSlot.cell], col = CELL_COL[activeSlot.cell];
         const tuck = computeNibTuckParams(row, col, metrics);
-        const ox = metrics.colX[col];
-        const oy = metrics.rowY[row];
         const box = 0.64 * c;
-        let wx = ox + (c - box) * 0.5 + pose.nibX * box;
-        let wy = oy + (c - box) * 0.5 + pose.nibY * box;
-
-        // 0-18 ms touchdown squash (+1.8px, -1.7px -> 0,0) + '4'/'5' airborne lift
-        const touchP = Math.min(1, elapsed / 18);
-        const touchOff = (1 - touchP);
+        let wx = metrics.colX[col] + (c - box) * 0.5 + pose.nibX * box;
+        let wy = metrics.rowY[row] + (c - box) * 0.5 + pose.nibY * box;
+        const touchOff = 1 - Math.min(1, elapsed / 18);
         const lift = pose.airborne ? pose.airborneLiftPx : 0;
         wx += (1.8 * touchOff + lift * Math.cos(NIB_GRIP_ANGLE_RAD)) * tuck.scale;
         wy -= (1.7 * touchOff + lift * Math.sin(NIB_GRIP_ANGLE_RAD)) * tuck.scale;
-
         const targetSize = Math.max(14, Math.min(20, c * 0.36)) * tuck.scale;
-        const drawScale = targetSize / nib.cssSize;
         const alpha = pose.airborne ? 0.55 : (tuck.tucked ? tuck.edgeFeatherAlpha : pose.nibAlpha);
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        ctx.drawImage(
-          nib.canvas,
-          wx - nib.tipX * drawScale,
-          wy - nib.tipY * drawScale,
-          nib.cssSize * drawScale,
-          nib.cssSize * drawScale,
-        );
-        ctx.restore();
-        countDraw();
+        drawNibSprite(ctx, nib, wx, wy, targetSize, alpha);
         return 1;
       }
 
@@ -1644,20 +1515,7 @@ export function createBroadsheetCanvas(options = {}) {
         const wx = handState.flickX + slide * Math.cos(NIB_GRIP_ANGLE_RAD);
         const wy = handState.flickY - slide * Math.sin(NIB_GRIP_ANGLE_RAD);
         const targetSize = Math.max(14, Math.min(20, c * 0.36)) * tuck.scale;
-        const drawScale = targetSize / nib.cssSize;
-        const startAlpha = tuck.tucked ? tuck.edgeFeatherAlpha : tuck.baseAlpha;
-
-        ctx.save();
-        ctx.globalAlpha = startAlpha * (1 - p);
-        ctx.drawImage(
-          nib.canvas,
-          wx - nib.tipX * drawScale,
-          wy - nib.tipY * drawScale,
-          nib.cssSize * drawScale,
-          nib.cssSize * drawScale,
-        );
-        ctx.restore();
-        countDraw();
+        drawNibSprite(ctx, nib, wx, wy, targetSize, (tuck.tucked ? tuck.edgeFeatherAlpha : tuck.baseAlpha) * (1 - p));
         return 1;
       }
 
@@ -1927,6 +1785,9 @@ export function createBroadsheetCanvas(options = {}) {
     lastClockMs = clockMs;
     frameDrawCalls = 0;
 
+    // Retire & bake finished strokes/notes into settledCanvas BEFORE blitting onto boardCtx (0 blank-cell frames!)
+    settleCompletedPools(clockMs);
+
     const dpr = metrics.effectiveDpr || 1;
     const colors = resolveColors();
 
@@ -2037,13 +1898,31 @@ export function createBroadsheetCanvas(options = {}) {
     updateVramStats();
 
     const sel = nextState ? (nextState.selectedCell ?? -1) : -1;
-    const hintKey = nextState && nextState.activeHint
-      ? `${nextState.activeHint.stage}:${(nextState.activeHint.proofCells || []).join(',')}`
+    const selDigit = sel >= 0 && sel < CELL_COUNT && nextState?.grid ? (nextState.grid[sel] | 0) : 0;
+    const ah = nextState?.activeHint;
+    const hintKey = ah
+      ? `${ah.stage}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}`
       : 'none';
-    const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${sel}|${hintKey}|${nextState?.puzzleInstanceId}`;
+    const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${sel}|${selDigit}|${hintKey}|${nextState?.puzzleInstanceId}`;
 
     if (opts.dirtyCells && opts.dirtyCells.length > 0 && nextSettledKey === lastSettledKey) {
-      repaintCells(opts.dirtyCells);
+      const seen = new Uint8Array(CELL_COUNT);
+      const expanded = [];
+      const addDirty = (idx) => {
+        if (idx >= 0 && idx < CELL_COUNT && !seen[idx]) { seen[idx] = 1; expanded.push(idx); }
+      };
+      const peerTable = isVeinMode(nextState?.mode) ? PEERS_VEIN : PEERS_CLASSIC;
+      for (let i = 0; i < opts.dirtyCells.length; i++) {
+        const idx = opts.dirtyCells[i];
+        addDirty(idx);
+        const curVal = nextState?.grid && idx >= 0 && idx < CELL_COUNT ? (nextState.grid[idx] | 0) : 0;
+        if (idx >= 0 && idx < CELL_COUNT && (opts.includePeers || curVal !== prevGrid[idx])) {
+          const peers = peerTable[idx];
+          for (let p = 0; p < peers.length; p++) addDirty(peers[p]);
+        }
+      }
+      repaintCells(expanded);
+      syncPrevGrid(nextState?.grid);
     } else {
       rebuildSettledCache();
       lastSettledKey = nextSettledKey;
@@ -2074,43 +1953,16 @@ export function createBroadsheetCanvas(options = {}) {
       }
     }
     // Allocate free slot or execute M-08 Oldest-Active Auto-Bake Eviction
-    let target = null;
-    for (let i = 0; i < STROKE_POOL_SIZE; i++) {
-      if (!strokePool[i].active) { target = strokePool[i]; break; }
-    }
-    if (!target) {
-      target = strokePool[0];
-      for (let i = 1; i < STROKE_POOL_SIZE; i++) {
-        if (strokePool[i].seq < target.seq) target = strokePool[i];
-      }
-      const evictedCell = target.cell;
-      target.active = false;
-      repaintCell(evictedCell); // Zero-blink same-tick bake before reuse!
-    }
-
+    const target = allocBakeSlot(strokePool);
     const style = selectGlyphHandStyle(boardState.puzzleInstanceId || 'issue', cellIdx, digit);
-    target.active = true;
-    target.cell = cellIdx;
-    target.digit = digit;
-    target.variant = style.variant;
-    target.cantRad = style.cantRad;
-    target.startMs = startMs;
-    target.durationMs = getEffectiveDurationMs(digit, opts);
-    target.isFinal81st = Boolean(opts.isFinal81st);
-    target.cascadeStreak = opts.cascadeStreak || 0;
-    target.interInputMs = opts.interInputMs ?? 999;
-    target.seq = ++seqCounter;
-
-    // Atomic first-person hand stolen instantaneously by newest stroke
-    handState.mode = 'nib';
-    handState.cell = cellIdx;
-    handState.digit = digit;
-    handState.variant = style.variant;
-    handState.startMs = startMs;
-    handState.durationMs = target.durationMs;
-    handState.flickStartMs = -1;
-
-    // Clear settled digit at cellIdx so animated stroke draws cleanly over paper/rims
+    Object.assign(target, {
+      active: true, cell: cellIdx, digit, variant: style.variant, cantRad: style.cantRad, startMs,
+      durationMs: getEffectiveDurationMs(digit, opts), isFinal81st: Boolean(opts.isFinal81st),
+      cascadeStreak: opts.cascadeStreak || 0, interInputMs: opts.interInputMs ?? 999, seq: ++seqCounter,
+    });
+    Object.assign(handState, {
+      mode: 'nib', cell: cellIdx, digit, variant: style.variant, startMs, durationMs: target.durationMs, flickStartMs: -1,
+    });
     repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();
   }
@@ -2122,27 +1974,11 @@ export function createBroadsheetCanvas(options = {}) {
       renderAt(startMs);
       return;
     }
-    let target = null;
-    for (let i = 0; i < NOTE_POOL_SIZE; i++) {
-      if (!notePool[i].active) { target = notePool[i]; break; }
-    }
-    if (!target) {
-      target = notePool[0];
-      for (let i = 1; i < NOTE_POOL_SIZE; i++) {
-        if (notePool[i].seq < target.seq) target = notePool[i];
-      }
-      const evictedCell = target.cell;
-      target.active = false;
-      repaintCell(evictedCell);
-    }
-    target.active = true;
-    target.cell = cellIdx;
-    target.digit = digit;
-    target.variant = (cellIdx + digit) % NOTE_VARIANT_COUNT;
-    target.removing = Boolean(removing);
-    target.startMs = startMs;
-    target.durationMs = removing ? 65 : 95;
-    target.seq = ++seqCounter;
+    const target = allocBakeSlot(notePool);
+    Object.assign(target, {
+      active: true, cell: cellIdx, digit, variant: (cellIdx + digit) % NOTE_VARIANT_COUNT,
+      removing: Boolean(removing), startMs, durationMs: removing ? 65 : 95, seq: ++seqCounter,
+    });
     if (!opts.noStartLoop) startLoop();
   }
 
@@ -2258,26 +2094,12 @@ export function createBroadsheetCanvas(options = {}) {
   function flushToSettled() {
     stopLoop();
     const dirty = [];
-    for (let i = 0; i < STROKE_POOL_SIZE; i++) {
-      if (strokePool[i].active) {
-        dirty.push(strokePool[i].cell);
-        strokePool[i].active = false;
+    for (const pool of [strokePool, notePool]) {
+      for (let i = 0; i < pool.length; i++) {
+        if (pool[i].active) { dirty.push(pool[i].cell); pool[i].active = false; }
       }
     }
-    for (let i = 0; i < NOTE_POOL_SIZE; i++) {
-      if (notePool[i].active) {
-        dirty.push(notePool[i].cell);
-        notePool[i].active = false;
-      }
-    }
-    for (let i = 0; i < CRUMB_POOL_SIZE; i++) crumbPool[i].active = false;
-    for (let i = 0; i < SWEEP_POOL_SIZE; i++) sweepPool[i].active = false;
-    for (let i = 0; i < VEIN_ARC_POOL_SIZE; i++) veinArcPool[i].active = false;
-    handState.mode = 'hidden';
-    handState.flickStartMs = -1;
-    refusalState.active = false;
-    refusalState.cell = -1;
-
+    clearEphemeralPools();
     if (dirty.length > 0) repaintCells(dirty);
     renderAt(rig.animClockMs);
   }
@@ -2287,13 +2109,7 @@ export function createBroadsheetCanvas(options = {}) {
     stopLoop();
     for (let i = 0; i < STROKE_POOL_SIZE; i++) strokePool[i].active = false;
     for (let i = 0; i < NOTE_POOL_SIZE; i++) notePool[i].active = false;
-    for (let i = 0; i < CRUMB_POOL_SIZE; i++) crumbPool[i].active = false;
-    for (let i = 0; i < SWEEP_POOL_SIZE; i++) sweepPool[i].active = false;
-    for (let i = 0; i < VEIN_ARC_POOL_SIZE; i++) veinArcPool[i].active = false;
-    handState.mode = 'hidden';
-    handState.flickStartMs = -1;
-    refusalState.active = false;
-    refusalState.cell = -1;
+    clearEphemeralPools();
     victoryState.active = false;
     evictVictoryStamp();
     stats.activeAnimations = 0;

@@ -49,6 +49,8 @@ import {
   evalGivenRefusalPose,
   evalVictoryStampPose,
 } from '../src/render/broadsheet-canvas.js';
+import { getEffectiveDurationMs } from '../src/render/glyph-rigs.js';
+import { DESK_PHASES, createMotionFsm } from '../src/render/motion-fsm.js';
 import { runPipelineChecks } from '../tools/check-pipeline.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -166,9 +168,11 @@ test('OD-W1-03: check-pipeline projectedBundle stays exact-inline & mtime-indepe
 function createMockCanvasHarness() {
   const canvases = [];
   let shadowBlurWrites = 0;
+  let opSeq = 0;
 
   function makeCtx(canvasObj) {
     const ops = [];
+    const pushOp = (entry) => { entry.seq = ++opSeq; ops.push(entry); };
     const state = {
       fillStyle: '#000000',
       strokeStyle: '#000000',
@@ -221,22 +225,22 @@ function createMockCanvasHarness() {
       ellipse(x, y, rx, ry) { ops.push({ op: 'ellipse', x, y, rx, ry }); },
       clearRect() {},
       fillRect(x, y, w, h) {
-        ops.push({ op: 'fillRect', x, y, w, h, fillStyle: state.fillStyle, globalAlpha: state.globalAlpha });
+        pushOp({ op: 'fillRect', x, y, w, h, fillStyle: state.fillStyle, globalAlpha: state.globalAlpha });
       },
       strokeRect(x, y, w, h) {
-        ops.push({ op: 'strokeRect', x, y, w, h, strokeStyle: state.strokeStyle, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha });
+        pushOp({ op: 'strokeRect', x, y, w, h, strokeStyle: state.strokeStyle, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha });
       },
       fill(rule = 'nonzero') {
-        ops.push({ op: 'fill', rule, fillStyle: state.fillStyle, globalAlpha: state.globalAlpha });
+        pushOp({ op: 'fill', rule, fillStyle: state.fillStyle, globalAlpha: state.globalAlpha });
       },
       stroke() {
-        ops.push({ op: 'stroke', strokeStyle: state.strokeStyle, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha });
+        pushOp({ op: 'stroke', strokeStyle: state.strokeStyle, lineWidth: state.lineWidth, globalAlpha: state.globalAlpha });
       },
       drawImage(src, ...args) {
-        ops.push({ op: 'drawImage', srcW: src?.width || 0, srcH: src?.height || 0, args, globalAlpha: state.globalAlpha });
+        pushOp({ op: 'drawImage', srcRef: src, srcW: src?.width || 0, srcH: src?.height || 0, args, globalAlpha: state.globalAlpha });
       },
       fillText(text, x, y) {
-        ops.push({ op: 'fillText', text, x, y, fillStyle: state.fillStyle, font: state.font });
+        pushOp({ op: 'fillText', text, x, y, fillStyle: state.fillStyle, font: state.font });
       },
       measureText() {
         return { width: 16, actualBoundingBoxAscent: 12, actualBoundingBoxDescent: 4 };
@@ -947,6 +951,199 @@ test('W6-S4-10: Reduced-Motion Given-Refusal renders 180 ms Night #38312B / Day 
   assert.ok(Math.abs(dayBar.y - (oy4 + expectedVeinBar.y)) < 1e-9);
   assert.ok(Math.abs(dayBar.w - expectedVeinBar.width) < 1e-9);
   assert.ok(dayDigit && Math.abs(dayDigit.x - (ox4 + m33.cellCss * 0.5)) < 1e-9, 'Daylight Vein RM Given digit must have 0.0px shake');
+
+  engine.dispose();
+});
+
+// ============================================================================
+// W6-S4-01 Follow-Up Guards: Zero-Blink Completion Commit Order &
+//                            settledBoardCache Peer/Same-Digit Invalidation
+// ============================================================================
+
+test('W6-S4-01: zero-blink completion commit order on exact finish frame (standalone renderAt & motion-fsm evalClock)', () => {
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', reducedMotion: false, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({
+    createCanvas: harness.createCanvas,
+    rigContext: rig,
+    nowFn: () => rig.animClockMs,
+  });
+
+  const mDesk = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(mDesk);
+  const state = makeBoardState({ mode: 'classic', selectedCell: -1 });
+  state.grid[4] = 0;
+  state.givens[4] = 0;
+  engine.setBoardState(state);
+
+  const settledCanvas = harness.canvases.find((cv) => cv !== engine.boardCanvas && cv.width === Math.round(mDesk.boardPx * mDesk.effectiveDpr));
+  assert.ok(settledCanvas, 'found offscreen settledBoardCache canvas');
+  const playerColor = PALETTES.daylight.foregrounds.player_digit;
+
+  // 1. Standalone renderAt() exact completion frame (t = startMs + durationMs)
+  const startMs = 100;
+  const durMs = getEffectiveDurationMs(6, {});
+  state.grid[4] = 6;
+  engine.enqueueStroke(4, 6, startMs, { noStartLoop: true });
+  // Mid-stroke draws live ribbon onto boardCanvas; settledCanvas has no player digit fill for cell 4
+  settledCanvas._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(startMs + Math.floor(durMs * 0.5));
+  const midLiveFills = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'fill' && o.rule === 'nonzero' && o.fillStyle === playerColor);
+  assert.ok(midLiveFills.length > 0, 'mid-stroke must draw live graphite ribbon on boardCanvas');
+
+  // Exact completion frame: settledCanvas MUST bake finished digit BEFORE boardCtx.drawImage(settledCanvas, ...)
+  settledCanvas._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(startMs + durMs);
+
+  const blitOp = engine.boardCanvas._ctx.ops.find((o) => o.op === 'drawImage' && o.srcRef === settledCanvas);
+  const bakedDigitOps = settledCanvas._ctx.ops.filter((o) => o.op === 'fill' && o.rule === 'nonzero' && o.fillStyle === playerColor);
+  assert.ok(blitOp, 'boardCanvas must blit settledCanvas on completion frame');
+  assert.ok(bakedDigitOps.length > 0, 'settledCanvas must bake completed player digit on completion frame');
+  assert.ok(
+    bakedDigitOps.every((o) => o.seq < blitOp.seq),
+    `zero-blink invariant violated: settled digit bake seq (${bakedDigitOps.map((o) => o.seq)}) must precede board blit seq (${blitOp.seq})`,
+  );
+
+  // 2. Stolen-nib completion (stroke 1 finishes while stroke 2 owns nib, and rAF sleeps afterward)
+  state.grid[5] = 2;
+  state.grid[6] = 3;
+  const dur2 = getEffectiveDurationMs(2, {});
+  engine.enqueueStroke(5, 2, 500, { noStartLoop: true });
+  engine.enqueueStroke(6, 3, 510, { noStartLoop: true });
+  settledCanvas._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(500 + dur2);
+  const blitStolen = engine.boardCanvas._ctx.ops.find((o) => o.op === 'drawImage' && o.srcRef === settledCanvas);
+  const bakedStolen = settledCanvas._ctx.ops.filter((o) => o.op === 'fill' && o.rule === 'nonzero' && o.fillStyle === playerColor);
+  assert.ok(bakedStolen.length > 0 && bakedStolen.every((o) => o.seq < blitStolen.seq), 'stolen-nib stroke must bake BEFORE blit');
+  engine.flushToSettled();
+
+  // 3. Note pool completion commits BEFORE blit
+  state.grid[7] = 0;
+  state.manualNotes[7] = 1 << (4 - 1);
+  engine.setBoardState(state, { dirtyCells: [7] });
+  engine.enqueueNote(7, 4, false, 900, { noStartLoop: true });
+  settledCanvas._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(995);
+  const blitNote = engine.boardCanvas._ctx.ops.find((o) => o.op === 'drawImage' && o.srcRef === settledCanvas);
+  const noteRepaintOps = settledCanvas._ctx.ops.filter((o) => o.op === 'fillRect' && o.x === mDesk.colX[7] && o.y === mDesk.rowY[0]);
+  assert.ok(noteRepaintOps.length > 0 && noteRepaintOps.every((o) => o.seq < blitNote.seq), 'completed note must repaint settledCanvas BEFORE blit');
+
+  // 4. Driven through createMotionFsm / fsm.animAt() (evalClock -> drainPool -> cv.renderAt)
+  rig.animClockMs = 0;
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: engine,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+  state.grid[8] = 8;
+  const committed = fsm.commitDigitStroke({ cell: 8, digit: 8, puzzleInstanceId: state.puzzleInstanceId });
+  assert.equal(committed.ok, true);
+  fsm.animAt(committed.durationMs - 1);
+  settledCanvas._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  fsm.animAt(committed.durationMs);
+
+  const fsmBlit = engine.boardCanvas._ctx.ops.find((o) => o.op === 'drawImage' && o.srcRef === settledCanvas);
+  const fsmBaked = settledCanvas._ctx.ops.filter((o) => o.op === 'fill' && o.rule === 'nonzero' && o.fillStyle === playerColor);
+  assert.ok(fsmBlit, 'fsm.animAt completion frame must blit settledCanvas');
+  assert.ok(fsmBaked.length > 0, 'fsm.animAt completion frame must bake player digit into settledCanvas');
+  assert.ok(
+    fsmBaked.every((o) => o.seq < fsmBlit.seq),
+    `motion-fsm zero-blink violated: settled bake seq (${fsmBaked.map((o) => o.seq)}) must precede blit seq (${fsmBlit.seq})`,
+  );
+
+  fsm.dispose();
+  engine.dispose();
+});
+
+test('W6-S4-01: settledBoardCache refreshes same-digit match washes (selDigit) and derived-mask peer notes on placeDigit/erase', () => {
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', reducedMotion: true, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({
+    createCanvas: harness.createCanvas,
+    rigContext: rig,
+    nowFn: () => rig.animClockMs,
+  });
+
+  const mDesk = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(mDesk);
+
+  // Classic board: cell 0 selected (empty), peer cell 1 has manual note '3', non-peer cell 21 has Given '3',
+  // non-selected cell 50 (empty) has peer cell 51 with manual note '7'.
+  const grid = new Uint8Array(CELL_COUNT);
+  const givens = new Uint8Array(CELL_COUNT);
+  const manualNotes = new Uint16Array(CELL_COUNT);
+  givens[21] = 3; grid[21] = 3; // (row 2, col 3) — NOT a peer of cell 0 (row 0, col 0)
+  manualNotes[1] = 1 << (3 - 1); // peer of cell 0 (same row)
+  manualNotes[51] = 1 << (7 - 1); // peer of cell 50 (row 5, col 6 vs col 5)
+
+  const state = {
+    puzzleInstanceId: 'cache-invalidation-test',
+    mode: 'classic',
+    grid,
+    givens,
+    manualNotes,
+    smudges: new Uint8Array(CELL_COUNT),
+    conflicts: new Uint8Array(CELL_COUNT),
+    proofreadErrors: new Uint8Array(CELL_COUNT),
+    selectedCell: 0,
+    conflictFirst: true,
+    activeHint: null,
+  };
+
+  engine.setBoardState(state);
+  const settledCanvas = harness.canvases.find((cv) => cv !== engine.boardCanvas && cv.width === Math.round(mDesk.boardPx * mDesk.effectiveDpr));
+  assert.ok(settledCanvas);
+
+  const cellBg = PALETTES.daylight.surfaces.cell_bg;
+  const cellMatch = PALETTES.daylight.surfaces.cell_match;
+  const hasNoteInCell = (ops, cellIdx) => {
+    const ox = mDesk.colX[CELL_COL[cellIdx]];
+    const oy = mDesk.rowY[CELL_ROW[cellIdx]];
+    const c = mDesk.cellCss;
+    return ops.some((o) => o.op === 'drawImage' && o.srcW !== 256 && o.args.length >= 6 && o.args[4] >= ox && o.args[4] < ox + c && o.args[5] >= oy && o.args[5] < oy + c);
+  };
+  const cellFillColor = (ops, cellIdx) => {
+    const ox = mDesk.colX[CELL_COL[cellIdx]];
+    const oy = mDesk.rowY[CELL_ROW[cellIdx]];
+    const found = ops.find((o) => o.op === 'fillRect' && o.x === ox && o.y === oy && o.w === mDesk.cellCss && o.h === mDesk.cellCss);
+    return found ? found.fillStyle : null;
+  };
+
+  // Case 1: Place '3' into already-selected cell 0 passing { dirtyCells: [0] }
+  // MUST invalidate settledKey via selDigit -> highlight non-peer cell 21 as cell_match AND hide peer cell 1's note '3'
+  state.grid[0] = 3;
+  settledCanvas._ctx.ops.length = 0;
+  engine.setBoardState(state, { dirtyCells: [0] });
+  assert.equal(cellFillColor(settledCanvas._ctx.ops, 21), cellMatch, 'non-peer cell 21 holding 3 must switch to cell_match when selDigit becomes 3');
+  assert.equal(hasNoteInCell(settledCanvas._ctx.ops, 1), false, 'peer cell 1 derived-mask note 3 must hide immediately on placeDigit');
+
+  // Case 2: Erase '3' from selected cell 0 passing { dirtyCells: [0] }
+  // MUST revert non-peer cell 21 to cell_bg AND resurface peer cell 1's manual note '3'
+  state.grid[0] = 0;
+  settledCanvas._ctx.ops.length = 0;
+  engine.setBoardState(state, { dirtyCells: [0] });
+  assert.equal(cellFillColor(settledCanvas._ctx.ops, 21), cellBg, 'non-peer cell 21 must revert to cell_bg when selDigit clears');
+  assert.equal(hasNoteInCell(settledCanvas._ctx.ops, 1), true, 'peer cell 1 derived-mask note 3 must resurface immediately on erase');
+
+  // Case 3: Non-selected placement into cell 50 passing { dirtyCells: [50] } (selDigit stays 0!)
+  // MUST expand dirtyCells to peers without full 81-cell rebuild, hiding peer cell 51's note '7' and resurfacing on erase
+  const rebuildsBefore = engine.perfStats().settledCacheRebuilds;
+  state.grid[50] = 7;
+  settledCanvas._ctx.ops.length = 0;
+  engine.setBoardState(state, { dirtyCells: [50] });
+  assert.equal(engine.perfStats().settledCacheRebuilds, rebuildsBefore, 'non-selected dirtyCells edit keeps fast dirty-cell path');
+  assert.ok(cellFillColor(settledCanvas._ctx.ops, 51) !== null, 'peer cell 51 must be repainted when cell 50 digit changes');
+  assert.equal(hasNoteInCell(settledCanvas._ctx.ops, 51), false, 'peer cell 51 derived-mask note 7 must hide on non-selected placement');
+
+  state.grid[50] = 0;
+  settledCanvas._ctx.ops.length = 0;
+  engine.setBoardState(state, { dirtyCells: [50] });
+  assert.equal(hasNoteInCell(settledCanvas._ctx.ops, 51), true, 'peer cell 51 derived-mask note 7 must resurface on non-selected erase');
 
   engine.dispose();
 });
