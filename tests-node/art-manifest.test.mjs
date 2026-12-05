@@ -464,17 +464,21 @@ test('W3-S3-02: art-loader.js enforces ?art=0 SVG fallback, 0 B veranda firewall
     decode() { return Promise.resolve(); }
   }
   const dom1 = createMockDom();
+  const unbundledManifest = { ...manifest };
+  delete unbundledManifest.mastheadFontCss;
   const loader1 = createArtLoader({
     document: dom1,
     window: { location: { search: '' } },
-    manifest,
+    manifest: unbundledManifest,
     Image: SyncImage,
   });
 
-  // Font gate: absent mastheadFontCss -> 0 <link> tags injected in W3-B04
+  // Font gate: absent mastheadFontCss -> 0 <link> tags injected; live OD-W1-01 manifest declares vendor/masthead-font.css
   const fontRes0 = loader1.loadMastheadFont({ immediate: true });
   assert.equal(fontRes0.requested, false);
   assert.equal(dom1.head.children.length, 0);
+  assert.equal(manifest.mastheadFontCss, 'vendor/masthead-font.css', 'OD-W1-01: live manifest declares vendor/masthead-font.css');
+  assert.equal(manifest.mastheadFontStyle, 'hybrid', 'OD-W1-01: live manifest declares hybrid mastheadFontStyle');
 
   // Mobile (<768px) and Night Lamp desktop -> 0 veranda requests!
   await loader1.syncTabletop({ theme: 'daylight', viewportWidth: 360, forcedColors: false, isBoot: true });

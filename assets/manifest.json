@@ -1,43 +1,46 @@
 {
- "masthead-engraving": {
-  "file": "masthead-engraving.webp",
-  "w": 960,
-  "h": 180,
-  "bytes": 44268,
-  "opaquePaperInteriorPx": 0
- },
- "veranda-table": {
-  "file": "veranda-table.webp",
-  "w": 1024,
-  "h": 640,
-  "bytes": 12018
- },
- "clip-geology": {
-  "file": "clip-geology.webp",
-  "w": 480,
-  "h": 270,
-  "bytes": 24990,
-  "opaquePaperInteriorPx": 0
- },
- "clip-landmarks": {
-  "file": "clip-landmarks.webp",
-  "w": 480,
-  "h": 270,
-  "bytes": 23250,
-  "opaquePaperInteriorPx": 0
- },
- "clip-civic": {
-  "file": "clip-civic.webp",
-  "w": 480,
-  "h": 270,
-  "bytes": 25334,
-  "opaquePaperInteriorPx": 0
- },
- "clip-legends": {
-  "file": "clip-legends.webp",
-  "w": 480,
-  "h": 270,
-  "bytes": 25334,
-  "opaquePaperInteriorPx": 0
- }
+  "masthead-engraving": {
+    "file": "masthead-engraving.webp",
+    "w": 960,
+    "h": 180,
+    "bytes": 44268,
+    "opaquePaperInteriorPx": 0
+  },
+  "veranda-table": {
+    "file": "veranda-table.webp",
+    "w": 1024,
+    "h": 640,
+    "bytes": 12018
+  },
+  "clip-geology": {
+    "file": "clip-geology.webp",
+    "w": 480,
+    "h": 270,
+    "bytes": 24990,
+    "opaquePaperInteriorPx": 0
+  },
+  "clip-landmarks": {
+    "file": "clip-landmarks.webp",
+    "w": 480,
+    "h": 270,
+    "bytes": 23250,
+    "opaquePaperInteriorPx": 0
+  },
+  "clip-civic": {
+    "file": "clip-civic.webp",
+    "w": 480,
+    "h": 270,
+    "bytes": 25334,
+    "opaquePaperInteriorPx": 0
+  },
+  "clip-legends": {
+    "file": "clip-legends.webp",
+    "w": 480,
+    "h": 270,
+    "bytes": 25334,
+    "opaquePaperInteriorPx": 0
+  },
+  "mastheadFontStyle": "hybrid",
+  "mastheadFontFamily": "Grenze Gotisch",
+  "mastheadFontCss": "vendor/masthead-font.css"
 }

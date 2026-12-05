@@ -4,6 +4,7 @@ export const tests = [
     viewports: ['desktop', 'mobile'],
     async run(t) {
       await t.waitIdle();
+      await t.page.waitForFunction(() => window.__game.getState().artStatus.fontLoaded === true, null, { timeout: 3000 });
       const boot = await t.page.evaluate(() => {
         const res = performance.getEntriesByType('resource').map((r) => r.name);
         const st = window.__game.getState();
@@ -13,6 +14,8 @@ export const tests = [
         return {
           artStatus: st.artStatus,
           mastheadFont: document.documentElement.dataset.mastheadFont,
+          displayFontVar: getComputedStyle(document.documentElement).getPropertyValue('--fd'),
+          fontLinks: document.querySelectorAll('link[data-hsg-masthead-font]').length,
           assetUrls: res.filter((u) => u.includes('/assets/') || u.includes('/vendor/')),
           coverImgW: coverImg?.naturalWidth || 0,
           coverSvgHidden: coverSvg ? getComputedStyle(coverSvg).display === 'none' : true,
@@ -22,12 +25,16 @@ export const tests = [
       });
 
       t.equal(boot.mastheadFont, 'hybrid', 'data-masthead-font syncs synchronously to hybrid');
-      t.equal(boot.artStatus.fontRequested, false, '0 vendor stylesheet requests while vendor/ is empty');
+      t.equal(boot.artStatus.fontRequested, true, 'OD-W1-01: vendor/masthead-font.css requested via dynamic JS injection');
+      t.equal(boot.artStatus.fontLoaded, true, 'OD-W1-01: Grenze Gotisch 700 stylesheet loaded');
+      t.equal(boot.artStatus.fontHref, 'vendor/masthead-font.css', 'fontHref points to repo-local vendor/masthead-font.css');
+      t.equal(boot.fontLinks, 1, 'exactly 1 dynamic masthead font <link> injected');
+      t.expect(boot.displayFontVar.includes('Grenze Gotisch'), `--fd switches to Grenze Gotisch (${boot.displayFontVar})`);
       t.equal(boot.artStatus.coverLoaded, true, 'masthead-engraving.webp decoded');
       t.equal(boot.coverImgW, 960, 'masthead-engraving naturalWidth === 960');
       t.equal(boot.coverSvgHidden, true, 'inline SVG hidden once woodcut decoded');
       t.equal(boot.assetUrls.some((u) => u.includes('clip-')), false, '0 lazy clip-*.webp requests on boot');
-      t.equal(boot.assetUrls.some((u) => u.includes('/vendor/')), false, '0 vendor/ requests on boot');
+      t.equal(boot.assetUrls.some((u) => u.includes('/vendor/masthead-font.css')), true, 'vendor/masthead-font.css loaded cleanly on boot');
 
       if (t.viewport === 'desktop') {
         t.equal(boot.artStatus.verandaLoaded, true, 'veranda-table.webp loaded on Daylight desktop >=768px');

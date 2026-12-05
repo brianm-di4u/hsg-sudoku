@@ -95,9 +95,12 @@ test('W6-S5-12: computeFallbackMetrics & buildMastheadCss generate CLS-matched L
   assert.match(css, /CentralPressMastheadFallback/);
 });
 
-test('W6-S5-12: --preview keeps repo vendor/ completely empty and records clean offline fallback', async () => {
-  // Verify the live worktree vendor/ is completely empty (OQ-WF2-01).
-  assert.equal(isVendorEmpty(ROOT), true, 'OQ-WF2-01: repo vendor/ must remain empty prior to Owner pick');
+test('W6-S5-12: --preview keeps isolated vendor/ empty while live repo ships OD-W1-01 approved grenze-gotisch bundle', async () => {
+  // Post-OD-W1-01 (Rulings 5 & 16): live repo vendor/ ships Owner-approved Grenze Gotisch 700 CSS + OFL.txt (0 raw .woff2).
+  assert.equal(isVendorEmpty(ROOT), false, 'OD-W1-01: live repo vendor/ must ship approved masthead-font.css + OFL.txt');
+  assert.equal(fs.existsSync(path.join(ROOT, 'vendor', 'masthead-font.css')), true, 'vendor/masthead-font.css exists');
+  assert.equal(fs.existsSync(path.join(ROOT, 'vendor', 'OFL.txt')), true, 'vendor/OFL.txt exists');
+  assert.equal(fs.readdirSync(path.join(ROOT, 'vendor')).some((f) => f.toLowerCase().endsWith('.woff2')), false, 'CD-WF3-10: zero raw .woff2 in vendor/');
 
   // Verify offline fallback works cleanly in an isolated temp root without creating vendor/.
   const tmpRoot = makeTempDir('hsg-font-preview-');

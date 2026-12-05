@@ -132,6 +132,9 @@ test('OD-W1-03: check-pipeline projectedBundle stays exact-inline & mtime-indepe
     fs.copyFileSync(path.join(ROOT, 'index.html'), path.join(copyDir, 'index.html'));
     fs.cpSync(path.join(ROOT, 'assets'), path.join(copyDir, 'assets'), { recursive: true });
     fs.cpSync(path.join(ROOT, 'src'), path.join(copyDir, 'src'), { recursive: true });
+    if (fs.existsSync(path.join(ROOT, 'vendor'))) {
+      fs.cpSync(path.join(ROOT, 'vendor'), path.join(copyDir, 'vendor'), { recursive: true });
+    }
 
     // Simulate clean git clone / worktree / directory copy where index.html predates src/*.js by >50ms
     const staleDate = new Date('2026-12-04T00:00:00Z');

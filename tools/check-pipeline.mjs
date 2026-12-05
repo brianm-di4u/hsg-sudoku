@@ -677,10 +677,11 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
 
   // --- (2) Compiled index.html Byte Budgets & Per-Subsystem Telemetry ---
   const htmlPath = path.join(rootDir, 'index.html');
+  let htmlBuf = null;
   if (!fs.existsSync(htmlPath)) {
     failures.push('index.html missing (run npm.cmd run build)');
   } else {
-    const htmlBuf = fs.readFileSync(htmlPath);
+    htmlBuf = fs.readFileSync(htmlPath);
     const htmlText = htmlBuf.toString('utf8');
     const rawBytes = htmlBuf.length;
     const gzipBytes = zlib.gzipSync(htmlBuf, { level: 9 }).length;
@@ -745,7 +746,9 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     : null;
   if (exactInMemBuf !== null) {
     projectedRawBytes = exactInMemBuf.length;
-    projectedGzipBytes = zlib.gzipSync(exactInMemBuf, { level: 9 }).length;
+    projectedGzipBytes = (htmlBuf && telemetry.indexHtml && exactInMemBuf.equals(htmlBuf))
+      ? telemetry.indexHtml.gzipBytes
+      : zlib.gzipSync(exactInMemBuf, { level: 9 }).length;
     projectedSource = 'exact-inline';
   } else {
     const projectedJsParts = [];
