@@ -6,6 +6,7 @@ import { createRigContext } from '../src/core/rig-context.js';
 import { getAudioStrokeLut } from '../src/render/glyph-rigs.js';
 import {
   ACTIVE_KEY_REGISTRY,
+  AMBIENCE_IDS,
   AUDIO_DEFAULTS,
   AUDIO_MUSIC_STATES,
   BUS_TRIMS,
@@ -16,18 +17,22 @@ import {
   LIMITER_OVERSAMPLE,
   LIMITER_PRESCALE,
   LIMITER_WORST_GIBBS_FACTOR,
+  MUSIC_TRACK_IDS,
   ROOM_PROFILES,
   S5_PROFILES,
   SLIDER_AUDITION_THROTTLE_MS,
   TRACE_RING_SIZE,
+  analyzeAudioBuffer,
   buildAudioGraph,
   buildLimiterCurve,
   computeColumnPan,
   createRagGrainBuffer,
   createWebAudioEngine,
+  encodeWavBase64,
   evalLimiterTransfer,
   midiToHz,
   rampParam,
+  resolveRenderLevels,
   resolveScaleMidi,
 } from '../src/audio/webaudio-engine.js';
 
@@ -463,4 +468,281 @@ test('W6-S5-01: Partitioned S5a/S5b/S5c audio states, 150 ms unmuffled audition 
   assert.equal(p.value, 0.2);
 
   engine.dispose();
+});
+
+// Lightweight pure-JS sample-rendering OfflineAudioContext for Node DSP verification (0 B shipped).
+function createSimOfflineAudioContextClass() {
+  const evalParamAt = (param, t) => {
+    let val = param.initial;
+    let lastT = 0;
+    for (const ev of param.ops) {
+      if (ev.op === 'set') { val = ev.v; continue; }
+      if (ev.op === 'curve') {
+        if (t >= ev.t && t <= ev.t + ev.dur && ev.curve.length > 0) {
+          const frac = ev.dur > 0 ? Math.min(1, Math.max(0, (t - ev.t) / ev.dur)) : 1;
+          const idx = Math.min(ev.curve.length - 1, Math.floor(frac * (ev.curve.length - 1)));
+          return ev.curve[idx];
+        }
+        if (t > ev.t + ev.dur) { val = ev.curve[ev.curve.length - 1]; lastT = ev.t + ev.dur; }
+        continue;
+      }
+      if (ev.op === 'setAt') {
+        if (t >= ev.t) { val = ev.v; lastT = ev.t; }
+      } else if (ev.op === 'linRamp') {
+        if (t >= ev.t) { val = ev.v; lastT = ev.t; }
+        else if (t > lastT && ev.t > lastT) return val + (ev.v - val) * ((t - lastT) / (ev.t - lastT));
+      } else if (ev.op === 'expRamp') {
+        if (t >= ev.t) { val = ev.v; lastT = ev.t; }
+        else if (t > lastT && ev.t > lastT) {
+          const v0 = Math.max(1e-5, val), v1 = Math.max(1e-5, ev.v);
+          return v0 * Math.pow(v1 / v0, (t - lastT) / (ev.t - lastT));
+        }
+      }
+    }
+    return val;
+  };
+
+  const makeSimParam = (initial) => {
+    const p = makeFakeParam(initial);
+    p.initial = initial;
+    return p;
+  };
+
+  return class SimOfflineAudioContext {
+    constructor(channels, length, sampleRate) {
+      this.numberOfChannels = channels;
+      this.length = length;
+      this.sampleRate = sampleRate;
+      this.currentTime = 0;
+      this.destination = { kind: 'destination', inputs: [] };
+      this.sources = [];
+      this.waveshapers = [];
+    }
+    createConvolver() { throw new Error('ConvolverNode banned (CD-WF4-08)'); }
+    createBuffer(ch, len, sr) {
+      const d = Array.from({ length: ch }, () => new Float32Array(len));
+      return { numberOfChannels: ch, length: len, sampleRate: sr, getChannelData: (i) => d[i] };
+    }
+    _node(kind, extra = {}) {
+      return {
+        kind, outputs: [], ...extra,
+        connect(dst) { this.outputs.push(dst); return dst; },
+      };
+    }
+    createGain() { return this._node('gain', { gain: makeSimParam(1) }); }
+    createBiquadFilter() { return this._node('biquad', { type: 'lowpass', frequency: makeSimParam(350), Q: makeSimParam(1), gain: makeSimParam(0) }); }
+    createDelay(max = 1) { return this._node('delay', { max, delayTime: makeSimParam(0) }); }
+    createStereoPanner() { return this._node('panner', { pan: makeSimParam(0) }); }
+    createDynamicsCompressor() {
+      return this._node('compressor', { threshold: makeSimParam(-24), knee: makeSimParam(30), ratio: makeSimParam(12), attack: makeSimParam(0.003), release: makeSimParam(0.25) });
+    }
+    createWaveShaper() {
+      const ws = this._node('waveshaper', { curve: null, oversample: 'none' });
+      this.waveshapers.push(ws);
+      return ws;
+    }
+    createBufferSource() {
+      const s = this._node('bufferSource', {
+        buffer: null, loop: false, startedAt: 0, offset: 0, stoppedAt: this.length / this.sampleRate,
+        start(t = 0, off = 0) { this.startedAt = t; this.offset = off; },
+        stop(t) { this.stoppedAt = t; },
+      });
+      this.sources.push(s);
+      return s;
+    }
+    createOscillator() {
+      const s = this._node('oscillator', {
+        type: 'sine', frequency: makeSimParam(440), detune: makeSimParam(0), startedAt: 0, stoppedAt: this.length / this.sampleRate,
+        start(t = 0) { this.startedAt = t; },
+        stop(t) { this.stoppedAt = t; },
+      });
+      this.sources.push(s);
+      return s;
+    }
+    async startRendering() {
+      const sr = this.sampleRate, n = this.length;
+      const L = new Float32Array(n), R = new Float32Array(n);
+
+      // Trace each source's path to destination (skipping LFOs connected to AudioParams rather than nodes)
+      const collectPaths = (node, chain = [], visited = new Set()) => {
+        if (!node || typeof node !== 'object' || !('kind' in node)) return [];
+        if (node.kind === 'destination') return [chain];
+        if (visited.has(node)) return [];
+        const nextV = new Set(visited); nextV.add(node);
+        const out = [];
+        for (const o of node.outputs || []) {
+          if (o && typeof o === 'object' && 'kind' in o) out.push(...collectPaths(o, [...chain, o], nextV));
+        }
+        return out;
+      };
+
+      const preWsL = new Float32Array(n), preWsR = new Float32Array(n);
+      const wsNode = this.waveshapers[0] || null;
+
+      for (const src of this.sources) {
+        const paths = collectPaths(src);
+        if (paths.length === 0) continue;
+        // Take direct dry path (exclude delay-room secondary paths for fast accurate simulation)
+        const directPaths = paths.filter((p) => !p.some((x) => x.kind === 'delay'));
+        const activePath = directPaths[0] || paths[0];
+        const i0 = Math.max(0, Math.floor(src.startedAt * sr));
+        const i1 = Math.min(n, Math.ceil(src.stoppedAt * sr));
+        if (i1 <= i0) continue;
+
+        let pan = 0;
+        const gains = [];
+        let biquadScale = 1;
+        for (const node of activePath) {
+          if (node.kind === 'waveshaper') break;
+          if (node.kind === 'gain') gains.push(node.gain);
+          if (node.kind === 'panner') pan = Math.max(-1, Math.min(1, node.pan.value));
+          if (node.kind === 'biquad' && node.type === 'bandpass') biquadScale *= 0.65;
+        }
+        const gL = Math.cos((pan + 1) * Math.PI * 0.25) * Math.SQRT2 * biquadScale;
+        const gR = Math.sin((pan + 1) * Math.PI * 0.25) * Math.SQRT2 * biquadScale;
+        const bufData = src.kind === 'bufferSource' && src.buffer ? src.buffer.getChannelData(0) : null;
+        const bufLen = bufData ? bufData.length : 0;
+        const offIdx = bufLen ? Math.floor((src.offset || 0) * sr) % bufLen : 0;
+        let phase = 0;
+
+        for (let i = i0; i < i1; i++) {
+          const t = i / sr;
+          let gTot = 1;
+          for (let gi = 0; gi < gains.length; gi++) {
+            gTot *= evalParamAt(gains[gi], t);
+            if (gTot <= 1e-6) { gTot = 0; break; }
+          }
+          if (gTot === 0) continue;
+          let s = 0;
+          if (bufData) {
+            s = bufData[(offIdx + (i - i0)) % bufLen];
+          } else {
+            const f = evalParamAt(src.frequency, t);
+            phase += (2 * Math.PI * f) / sr;
+            if (src.type === 'triangle') {
+              const frac = (phase / (2 * Math.PI)) % 1;
+              s = 4 * Math.abs(frac - 0.5) - 1;
+            } else {
+              s = Math.sin(phase);
+            }
+          }
+          preWsL[i] += s * gTot * gL;
+          preWsR[i] += s * gTot * gR;
+        }
+      }
+
+      // Apply WaveShaperNode lookup (input is already pre-scaled by preScaleGain(0.25) in path!)
+      const curve = wsNode?.curve;
+      const shape = (u) => {
+        if (!curve) return u;
+        const cl = Math.max(-1, Math.min(1, u));
+        const pos = ((cl + 1) * 0.5) * (curve.length - 1);
+        const lo = Math.floor(pos), hi = Math.min(curve.length - 1, lo + 1);
+        return curve[lo] + (curve[hi] - curve[lo]) * (pos - lo);
+      };
+      for (let i = 0; i < n; i++) {
+        L[i] = shape(preWsL[i]);
+        R[i] = shape(preWsR[i]);
+      }
+      return {
+        numberOfChannels: 2,
+        length: n,
+        sampleRate: sr,
+        getChannelData: (ch) => (ch === 0 ? L : R),
+      };
+    }
+  };
+}
+
+// ============================================================================
+// W6-P-N01: ambience: ['sfx_foley_reel'], 64 s Continuous victory_suite &
+//           Nominal Audition audioRender()
+// ============================================================================
+
+test('W6-P-N01: audioList exposes 4 music pieces (incl. victory_suite) and 3 ambience items (incl. sfx_foley_reel)', () => {
+  const engine = createWebAudioEngine({ AudioContext: null });
+  const list = engine.audioList();
+  assert.deepEqual(list.music, ['veranda_day', 'study_night', 'crux_focus', 'victory_suite']);
+  assert.deepEqual(list.ambience, ['veranda_breeze', 'lamp_hum', 'sfx_foley_reel']);
+  assert.deepEqual(list.music, [...MUSIC_TRACK_IDS]);
+  assert.deepEqual(list.ambience, [...AMBIENCE_IDS]);
+});
+
+test('W6-P-N01: 64 s continuous victory_suite & all 4 parlor chamber-jazz tracks have distinctBars >= 16, longestSilence <= 4.5 s, peak < 0.95', async () => {
+  const SimOC = createSimOfflineAudioContextClass();
+  const engine = createWebAudioEngine({
+    AudioContext: null,
+    OfflineAudioContext: SimOC,
+    musicEnabled: false, // Saved pref muted! audioRender MUST ignore when opts & __FV omitted
+    sfxEnabled: false,
+  });
+
+  // Render all 4 64 s music tracks at nominal audition defaults (wantWav: false skips WAV)
+  for (const track of MUSIC_TRACK_IDS) {
+    const res = await engine.audioRender(track, 64, false, { rate: 8000 });
+    assert.equal(res.seconds, 64);
+    assert.equal(res.wav, null, `${track}: wantWav=false must skip base64 WAV encoding`);
+    assert.deepEqual(res.levels, { sfx: 0.75, music: 0.40 }, `${track}: must render at nominal 0.75/0.40 when musicEnabled=false`);
+    assert.ok(res.peak > 0.01 && res.peak < BUDGETS.audioPeakGate, `${track}: peak=${res.peak}`);
+    assert.equal(res.clippedSamples, 0, `${track}: zero clipped samples`);
+    assert.ok(res.rmsDb > -40, `${track}: non-silent rmsDb=${res.rmsDb}`);
+    assert.ok(res.longestSilence <= 4.5, `${track}: longestSilence=${res.longestSilence}s > 4.5s`);
+    assert.ok(res.built.distinctBars >= 16, `${track}: distinctBars=${res.built.distinctBars} < 16`);
+    assert.ok(res.built.pitches >= 8, `${track}: pitches=${res.built.pitches} < 8`);
+  }
+});
+
+test('W6-P-N01: ambience sfx_foley_reel (30 s) paces cues with longestSilence <= 1.2 s, valid WAV header when wantWav=true & honors window.__FV', async () => {
+  const SimOC = createSimOfflineAudioContextClass();
+  const engine = createWebAudioEngine({
+    AudioContext: null,
+    OfflineAudioContext: SimOC,
+    musicEnabled: false,
+    sfxEnabled: false,
+  });
+
+  // Nominal audition defaults when opts & window.__FV are omitted
+  assert.deepEqual(resolveRenderLevels(undefined, null), {
+    sfx: 0.75, music: 0.40, ambience: 0.40,
+    sfxEnabled: true, musicEnabled: true, ambienceEnabled: true, nominal: true,
+  });
+
+  // Render 30 s sfx_foley_reel with wantWav=true -> valid RIFF/WAVE base64
+  const reel = await engine.audioRender('sfx_foley_reel', 30, true, { rate: 8000 });
+  assert.equal(reel.seconds, 30);
+  assert.ok(reel.peak > 0.01 && reel.peak < BUDGETS.audioPeakGate, `sfx_foley_reel peak=${reel.peak}`);
+  assert.equal(reel.clippedSamples, 0);
+  assert.ok(reel.longestSilence <= 1.2, `sfx_foley_reel longestSilence=${reel.longestSilence}s > 1.2s`);
+  assert.ok(typeof reel.wav === 'string' && reel.wav.length > 100);
+  const rawWav = Buffer.from(reel.wav, 'base64');
+  assert.equal(rawWav.slice(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(rawWav.slice(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(rawWav.readUInt16LE(22), 2, 'stereo WAV');
+  assert.equal(rawWav.readUInt32LE(24), 8000, 'sampleRate in WAV header');
+
+  // Render veranda_breeze & lamp_hum ambience beds (30 s, non-silent, continuous)
+  for (const bed of ['veranda_breeze', 'lamp_hum']) {
+    const r = await engine.audioRender(bed, 10, false, { rate: 8000 });
+    assert.ok(r.peak > 0.002 && r.peak < BUDGETS.audioPeakGate, `${bed}: peak=${r.peak}`);
+    assert.equal(r.longestSilence, 0, `${bed}: continuous bed longestSilence=${r.longestSilence}`);
+  }
+
+  // Honor window.__FV full-volume override (1.0 / 1.0) even when opts passes { digit: 4 }
+  globalThis.__FV = { sfx: 1.0, music: 1.0 };
+  try {
+    const fvRes = await engine.audioRender('sfx_inscribe_digit', 1, false, { digit: 4, rate: 8000 });
+    assert.deepEqual(fvRes.levels, { sfx: 1.0, music: 1.0 });
+    assert.ok(fvRes.peak > 0.01 && fvRes.peak < BUDGETS.audioPeakGate);
+    assert.equal(fvRes.wav, null);
+  } finally {
+    delete globalThis.__FV;
+  }
+
+  // Standalone encodeWavBase64 + analyzeAudioBuffer sanity check
+  const bufL = new Float32Array(1000).fill(0.25);
+  const bufR = new Float32Array(1000).fill(-0.25);
+  const an = analyzeAudioBuffer(bufL, bufR, 1000, 1, { wantWav: true, name: 'unit' });
+  assert.equal(an.peak, 0.25);
+  assert.equal(an.clippedSamples, 0);
+  assert.ok(an.wav === encodeWavBase64(bufL, bufR, 1000));
 });

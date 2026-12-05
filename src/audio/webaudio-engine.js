@@ -49,6 +49,8 @@ export const TRACE_RING_SIZE = 64;
 export const SUSPEND_RAMP_MS = 30;
 export const RESUME_RAMP_MS = 40;
 export const THEME_CROSSFADE_MS = 250;
+export const MUSIC_TRACK_IDS = F(['veranda_day', 'study_night', 'crux_focus', 'victory_suite']);
+export const AMBIENCE_IDS = F(['veranda_breeze', 'lamp_hum', 'sfx_foley_reel']);
 
 const MS = AUDIO_MUSIC_STATES;
 
@@ -102,6 +104,15 @@ const envAD = (p, t0, pk, att, dur) => {
   p.setValueAtTime(0.0001, t0);
   p.linearRampToValueAtTime(Math.max(0.0002, pk), t0 + att);
   p.exponentialRampToValueAtTime(0.0001, t0 + Math.max(att + 0.005, dur));
+};
+const mkO = (c, ty, f, dst, t0, end, det = 0) => {
+  const o = c.createOscillator(); o.type = ty; o.frequency.value = f;
+  if (det && o.detune) o.detune.value = det;
+  o.connect(dst); o.start(t0); o.stop(end); return o;
+};
+const mkN = (g, dst, t0, end, off = 0) => {
+  const n = g.ctx.createBufferSource(); n.buffer = g.ragBuffer; n.loop = true;
+  n.connect(dst); n.start(t0, ((off % 0.94) + 0.94) % 0.94); n.stop(end); return n;
 };
 
 function mkRoom(c, prof, inp, out) {
@@ -212,17 +223,230 @@ function synthGraphite(g, t0, o = {}) {
   return { endSec, gainNode: bE, stopNodes: [src], durSec: dur };
 }
 
+// 4 Zero-Percussion Diegetic Chamber Voices (WF-4 Section 4A: Piano, Guitar, Upright Bass, Mineral Bell)
+function voicePiano(g, t0, midi, dur, vel, pan, th) {
+  const c = g.ctx, f = midiToHz(midi), lp = mkF(c, 'lowpass', th === 'night_lamp' ? 1650 : 2400, 0.7, 0, mkP(c, pan, g.musicBus));
+  lp.frequency.setValueAtTime(th === 'night_lamp' ? 1650 : 2400, t0);
+  lp.frequency.exponentialRampToValueAtTime(th === 'night_lamp' ? 380 : 520, t0 + Math.max(0.18, dur));
+  const env = mkG(c, 0.0001, lp), end = t0 + dur + 0.28; envAD(env.gain, t0, vel, 0.008, dur + 0.22);
+  mkO(c, 'triangle', f, mkG(c, 0.55, env), t0, end, -3.5);
+  mkO(c, 'triangle', f, mkG(c, 0.55, env), t0, end, 3.5);
+  mkO(c, 'sine', f * 2, mkG(c, 0.316, env), t0, end);
+  const nE = mkG(c, 0.0001, mkF(c, 'bandpass', 1400, 1.2, 0, lp));
+  envAD(nE.gain, t0, vel * 0.24, 0.002, 0.014); mkN(g, nE, t0, t0 + 0.025, (midi % 13) * 0.06);
+}
+function voiceGuitar(g, t0, midi, dur, vel, pan) {
+  const c = g.ctx, f = midiToHz(midi), body = mkF(c, 'peaking', 195, 2, 3.5, mkP(c, pan, g.musicBus));
+  const env = mkG(c, 0.0001, body), end = t0 + dur + 0.22; envAD(env.gain, t0, vel, 0.004, dur + 0.16);
+  mkO(c, 'triangle', f, env, t0, end); mkO(c, 'sine', f * 3, mkG(c, 0.20, env), t0, end);
+  const nE = mkG(c, 0.0001, mkF(c, 'bandpass', 2200, 1.4, 0, body));
+  envAD(nE.gain, t0, vel * 0.20, 0.002, 0.022); mkN(g, nE, t0, t0 + 0.032, (midi % 11) * 0.07);
+}
+function voiceBass(g, t0, midi, dur, vel) {
+  const c = g.ctx, f = midiToHz(midi), lp = mkF(c, 'lowpass', 320, 0.8, 0, g.musicBus);
+  const env = mkG(c, 0.0001, lp), end = t0 + dur + 0.18; envAD(env.gain, t0, vel, 0.01, dur + 0.12);
+  mkO(c, 'sine', f, mkG(c, 0.74, env), t0, end); mkO(c, 'triangle', f, mkG(c, 0.34, env), t0, end);
+  const tE = mkG(c, 0.0001, lp); envAD(tE.gain, t0, vel * 0.26, 0.003, 0.032);
+  const th = mkO(c, 'sine', 140, tE, t0, t0 + 0.04); th.frequency.setValueAtTime(140, t0); th.frequency.exponentialRampToValueAtTime(75, t0 + 0.03);
+}
+function voiceBell(g, t0, midi, dur, vel, pan, dst) {
+  const c = g.ctx, f = midiToHz(midi), env = mkG(c, 0.0001, mkP(c, pan, dst || g.musicBus)), end = t0 + dur + 0.06;
+  envAD(env.gain, t0, vel, 0.018, dur);
+  mkO(c, 'sine', f, env, t0, end); mkO(c, 'sine', f * 3, mkG(c, 0.126, env), t0, end);
+}
+
+// 16 Markov parlor cells across A1-A4, B1-B6, C1-C4, D1-D2 ([chordDeg, bassSteps, melodyPairs, nextPool]).
+const MARKOV_CELLS = F([
+  [0, [0, 4], [[0, 4], [3, 2], [5, 0]], [1, 2, 4, 5]],
+  [5, [0, 4], [[0, 5], [2, 4], [6, 2]], [2, 3, 5, 6]],
+  [3, [0, 4], [[0, 3], [3, 5], [6, 4]], [0, 3, 4, 7]],
+  [4, [0, 4], [[1, 6], [4, 4], [6, 2]], [0, 1, 5, 8]],
+  [0, [0, 4], [[0, 2], [4, 4], [6, 5]], [5, 6, 7, 9]],
+  [1, [0, 4], [[0, 3], [2, 1], [5, 4]], [4, 6, 8, 9]],
+  [4, [0, 4], [[1, 4], [3, 2], [6, 1]], [4, 7, 8, 5]],
+  [5, [0, 4], [[0, 5], [3, 4], [5, 2]], [4, 5, 9, 10]],
+  [2, [0, 4], [[0, 4], [2, 6], [5, 4]], [5, 6, 9, 11]],
+  [3, [0, 4], [[0, 5], [4, 3], [6, 2]], [4, 6, 7, 14]],
+  [0, [0, 2, 4, 6], [[0, 4], [2, 5], [4, 7], [6, 6]], [11, 12, 13, 4]],
+  [3, [0, 2, 4, 6], [[0, 5], [3, 4], [5, 3], [7, 2]], [10, 12, 13, 5]],
+  [4, [0, 2, 4, 6], [[0, 6], [2, 4], [4, 2], [6, 4]], [10, 11, 13, 6]],
+  [5, [0, 2, 4, 6], [[0, 7], [2, 5], [5, 4], [7, 2]], [10, 11, 12, 7]],
+  [0, [0, 4], [[0, 2], [2, 4], [4, 6], [6, 4]], [15, 0, 4, 9]],
+  [3, [0, 4], [[0, 5], [3, 3], [5, 2], [7, 0]], [14, 1, 5, 7]],
+]);
+
+const TRACK_CFG = F({
+  veranda_day:   F({ theme: 'daylight',   bpm: 68, pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],     mode: 'major',  piano: 0.56, guitar: 0.54, bass: 0.68, bell: 0,    tag: false }),
+  study_night:   F({ theme: 'night_lamp', bpm: 64, pool: [4, 5, 6, 7, 8, 9, 14, 15],          mode: 'dorian', piano: 0.62, guitar: 0.40, bass: 0.64, bell: 0,    tag: false }),
+  crux_focus:    F({ theme: 'daylight',   bpm: 72, pool: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],  mode: 'major',  piano: 0.56, guitar: 0.52, bass: 0.70, bell: 0.36, tag: false }),
+  victory_suite: F({ theme: 'daylight',   bpm: 64, pool: [14, 15, 0, 1, 2, 4, 5, 7, 9],       mode: 'major',  piano: 0.64, guitar: 0.36, bass: 0.62, bell: 0.40, tag: true  }),
+});
+
+function pickMarkovCell(cfg, p1, p2, rng) {
+  const lc = p1 >= 0 ? MARKOV_CELLS[p1] : null;
+  const c = (lc ? lc[3].filter((i) => cfg.pool.includes(i)) : cfg.pool).filter((i) => i !== p1 && i !== p2);
+  const pl = c.length ? c : cfg.pool.filter((i) => i !== p1);
+  return pl[(rng() * pl.length) | 0];
+}
+
+function scheduleBar(g, cfg, th, ci, t, capSec, bar, rng, pitches, sigs, visit = 0) {
+  const key = ACTIVE_KEY_REGISTRY[th], beat = 60 / cfg.bpm, step = beat / 2;
+  const [chDeg, bSt, mel] = MARKOV_CELLS[ci];
+  const shift = visit === 0 ? 0 : (visit % 2 === 1 ? 1 : -1) * (1 + ((visit >> 1) % 2));
+  const octS = (visit >= 2 && (bar % 3 === 1)) ? 1 : 0;
+  const rb = key.bassRootMidi + key.major[((chDeg % 7) + 7) % 7], sig = [ci];
+  let notes = 0;
+  for (let i = 0; i < bSt.length; i++) {
+    const bt = t + bSt[i] * step; if (bt >= capSec) break;
+    const bm = i % 2 ? rb + 7 : rb;
+    voiceBass(g, bt, bm, beat * 0.95, cfg.bass * (i === 0 ? 1 : 0.84));
+    pitches?.add(bm); notes++;
+  }
+  const chM = [0, 2, 4].map((o) => resolveScaleMidi(th, chDeg + o, 0, cfg.mode));
+  for (const cs of [0, 4]) {
+    const ct = t + cs * step; if (ct >= capSec) break;
+    for (let k = 0; k < 3; k++) {
+      const nt = Math.max(0.01, ct + (rng() * 0.024 - 0.012) + k * 0.014);
+      if (cfg.guitar > 0 && cs === 4) voiceGuitar(g, nt, chM[k], beat * 1.15, cfg.guitar * 0.56, -0.22 + k * 0.22);
+      else voicePiano(g, nt, chM[k], beat * 1.45, cfg.piano * 0.58, -0.2 + k * 0.2, th);
+      pitches?.add(chM[k]); notes++;
+    }
+  }
+  for (let i = 0; i < mel.length; i++) {
+    const [rawSt, dg] = mel[i];
+    const st = (visit > 0 && i === 1) ? Math.min(7, rawSt + (visit % 2 === 1 ? 1 : -1)) : rawSt;
+    const nt = Math.max(0.01, t + st * step + (rng() * 0.032 - 0.016));
+    if (nt >= capSec) break;
+    const ed = dg + (i === mel.length - 1 ? shift : (visit >= 2 && i === 0 ? 1 : 0));
+    const m = resolveScaleMidi(th, ed, octS, cfg.mode);
+    if (cfg.guitar > 0 && (bar + i) % 2 === 0) voiceGuitar(g, nt, m, beat, cfg.guitar * (0.86 + rng() * 0.14), -0.18 + (i % 3) * 0.18);
+    else voicePiano(g, nt, m, beat * 1.2, cfg.piano * (0.86 + rng() * 0.14), -0.15 + (i % 3) * 0.15, th);
+    pitches?.add(m); notes++; sig.push(`${st}:${ed}:${octS}`);
+  }
+  if (visit > 0 && t + 7 * step < capSec) {
+    const pm = resolveScaleMidi(th, chDeg + (visit % 5), octS, cfg.mode);
+    voicePiano(g, t + 7 * step, pm, beat * 0.75, cfg.piano * 0.62, 0.12, th);
+    pitches?.add(pm); notes++; sig.push(`p${visit}:${chDeg + (visit % 5)}`);
+  }
+  if (cfg.bell > 0 && bar > 0 && bar % 8 === 4 && t + beat < capSec - 0.4) {
+    const bm = resolveScaleMidi(th, chDeg + 4, 1, cfg.mode);
+    voiceBell(g, t + beat, bm, 1.9, cfg.bell, 0.22); pitches?.add(bm); notes++; sig.push('B');
+  }
+  sigs?.add(sig.join(','));
+  return { barDur: beat * 4, notes };
+}
+
+export function scheduleMusicPiece(g, trackName, seconds, seed = 0x1924A1) {
+  const cfg = TRACK_CFG[trackName] || TRACK_CFG.veranda_day, th = cfg.theme, key = ACTIVE_KEY_REGISTRY[th];
+  const rng = mulberry32(seed >>> 0), sigs = new Set(), pitches = new Set(), seen = new Uint8Array(16);
+  let t = 0.05, bar = 0, p1 = -1, p2 = -1, notes = 0;
+  if (cfg.tag) {
+    for (const [d, o, off] of [[0, 0, 0], [2, 0, 0.06], [4, 0, 0.12], [6, 0, 0.2], [1, 1, 0.28]]) {
+      const m = resolveScaleMidi(th, d, o, 'major');
+      voicePiano(g, t + off, m, 3.2, cfg.piano * 0.85, -0.18 + off, th); pitches.add(m); notes++;
+    }
+    const bm = resolveScaleMidi(th, 4, 1, 'major');
+    voiceBell(g, t + 0.15, bm, 2.8, cfg.bell, 0.15); voiceBass(g, t, key.bassRootMidi, 3.4, cfg.bass);
+    pitches.add(bm); pitches.add(key.bassRootMidi); notes += 2; sigs.add('S4_MAJ9_TAG'); t += 3.6; bar++;
+  }
+  while (t < seconds - 0.1) {
+    const ci = pickMarkovCell(cfg, p1, p2, rng); p2 = p1; p1 = ci;
+    const v = seen[ci]++;
+    const r = scheduleBar(g, cfg, th, ci, t, seconds - 0.08, bar++, rng, pitches, sigs, v);
+    notes += r.notes; t += r.barDur;
+  }
+  return { formBars: bar, distinctBars: sigs.size, pitches: pitches.size, notes, track: trackName, theme: th };
+}
+
+function scheduleAmbienceBed(g, name, seconds) {
+  const c = g.ctx, end = Math.max(0.5, seconds);
+  if (name === 'lamp_hum') {
+    mkN(g, mkF(c, 'lowpass', 480, 0.7, 0, mkG(c, 0.14, g.ambienceBus)), 0, end, 0);
+    mkO(c, 'sine', 120, mkG(c, 0.065, g.ambienceBus), 0, end);
+    return { bed: name, targetDbfs: -38 };
+  }
+  const gn = mkG(c, 0.16, g.ambienceBus);
+  mkN(g, mkF(c, 'bandpass', 520, 0.65, 0, gn), 0, end, 0);
+  mkO(c, 'sine', 0.14, mkG(c, 0.05, gn.gain), 0, end);
+  return { bed: name, targetDbfs: -38 };
+}
+
+function bytesToBase64(bytes) {
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+export function encodeWavBase64(L, R, sampleRate) {
+  const n = L.length, bytes = new Uint8Array(44 + n * 4), v = new DataView(bytes.buffer);
+  const wStr = (at, s) => { for (let i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i); };
+  wStr(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); wStr(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 4, true);
+  v.setUint16(32, 4, true); v.setUint16(34, 16, true); wStr(36, 'data'); v.setUint32(40, n * 4, true);
+  for (let i = 0; i < n; i++) {
+    v.setInt16(44 + i * 4, Math.round(Math.max(-1, Math.min(1, L[i])) * 32767), true);
+    v.setInt16(46 + i * 4, Math.round(Math.max(-1, Math.min(1, R[i])) * 32767), true);
+  }
+  return bytesToBase64(bytes);
+}
+
+export function analyzeAudioBuffer(L, R, sampleRate, seconds, { wantWav = false, built = null, name = '', levels = null } = {}) {
+  const n = L.length;
+  let peak = 0, mid = 0, side = 0, run = 0, longest = 0, clipped = 0;
+  const secs = [];
+  for (let s = 0; s * sampleRate < n; s++) {
+    const end = Math.min(n, (s + 1) * sampleRate); let e = 0;
+    for (let i = s * sampleRate; i < end; i++) {
+      const li = L[i], ri = R[i], a = 0.5 * (li + ri), d = 0.5 * (li - ri), p = Math.max(Math.abs(li), Math.abs(ri));
+      if (p > peak) peak = p;
+      if (p >= 1.0) clipped++;
+      e += a * a; side += d * d;
+    }
+    mid += e; const r = Math.sqrt(e / Math.max(1, end - s * sampleRate)); secs.push(+r.toFixed(5));
+    if (r < 0.001) { run++; if (run > longest) longest = run; } else run = 0;
+  }
+  const rms = Math.sqrt(mid / Math.max(1, n)), db = (x) => +(20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+  return {
+    name, seconds, sampleRate, levels,
+    peak: +peak.toFixed(4), rms: +rms.toFixed(4), peakDb: db(peak), rmsDb: db(rms),
+    clippedSamples: clipped, longestSilence: longest,
+    stereo: +(Math.sqrt(side / Math.max(1, n)) / (rms || 1)).toFixed(3),
+    secs, built, wav: wantWav ? encodeWavBase64(L, R, sampleRate) : null,
+  };
+}
+
+export function resolveRenderLevels(opts, fvOverride) {
+  const fv = fvOverride !== undefined ? fvOverride : ((typeof globalThis !== 'undefined' && (globalThis.window?.__FV || globalThis.__FV)) || null);
+  const oLv = opts?.levels || opts || {};
+  const hasO = Boolean(opts && ('levels' in opts || 'sfx' in opts || 'music' in opts || 'ambience' in opts || 'sfxEnabled' in opts || 'musicEnabled' in opts));
+  if (!fv && !hasO) {
+    // W6-P-N01: Ignore saved user mute / musicEnabled:false when opts & window.__FV are omitted.
+    return {
+      sfx: AUDIO_DEFAULTS.sfxVolume, music: AUDIO_DEFAULTS.musicVolume, ambience: AUDIO_DEFAULTS.musicVolume,
+      sfxEnabled: true, musicEnabled: true, ambienceEnabled: true, nominal: true,
+    };
+  }
+  const m = { ...(fv || {}), ...oLv };
+  const sfx = cl01(m.sfx ?? AUDIO_DEFAULTS.sfxVolume), music = cl01(m.music ?? AUDIO_DEFAULTS.musicVolume);
+  return {
+    sfx, music, ambience: cl01(m.ambience ?? music),
+    sfxEnabled: m.sfxEnabled !== false, musicEnabled: m.musicEnabled !== false, ambienceEnabled: m.ambienceEnabled !== false,
+    nominal: false,
+  };
+}
+
 export function createWebAudioEngine(opts = {}) {
   const rig = opts.rigContext || defaultRigContext;
   const Ctor = opts.AudioContext !== undefined ? opts.AudioContext : (typeof globalThis !== 'undefined' ? (globalThis.AudioContext || globalThis.webkitAudioContext) : null);
   const nowMsFn = typeof opts.nowMs === 'function' ? opts.nowMs : () => Date.now();
   const setTm = opts.setTimeout || setTimeout, clrTm = opts.clearTimeout || clearTimeout;
 
-  let ctx = null, graph = null, avail = false, unlocked = false, needsRes = false, epoch = 0, sTm = null, unsub = null;
+  let ctx = null, graph = null, avail = false, unlocked = false, needsRes = false, epoch = 0, sTm = null, mTm = null, unsub = null;
   let th = nTh(opts.theme ?? rig.theme), rm = Boolean(opts.reducedMotion ?? rig.reducedMotion), pn = Boolean(opts.pureNewsprint ?? rig.pureNewsprint);
   let sfxEn = opts.sfxEnabled ?? AUDIO_DEFAULTS.sfxEnabled, sfxVol = cl01(opts.sfxVolume ?? AUDIO_DEFAULTS.sfxVolume);
   let musEn = opts.musicEnabled ?? AUDIO_DEFAULTS.musicEnabled, musVol = cl01(opts.musicVolume ?? AUDIO_DEFAULTS.musicVolume);
-  let mSt = MS.S0_COVER_STILLNESS, preSt = MS.S1_OPENING_BREEZE, lastAud = -Infinity;
+  let mSt = MS.S0_COVER_STILLNESS, preSt = MS.S1_OPENING_BREEZE, lastAud = -Infinity, mNextT = 0, mBar = 0, mP1 = -1, mP2 = -1, mPauseAt = 0;
 
   const ring = new Array(TRACE_RING_SIZE), lanes = { graphite: [], note: [], eraser: [], protected: [] };
   let rHead = 0, rCnt = 0, rSeq = 0, lJit = -1;
@@ -235,7 +459,26 @@ export function createWebAudioEngine(opts = {}) {
     ring[rHead] = r; rHead = (rHead + 1) % TRACE_RING_SIZE; if (rCnt < TRACE_RING_SIZE) rCnt++; return r;
   };
   const audioTrace = () => { const out = [], st = rCnt < TRACE_RING_SIZE ? 0 : rHead; for (let i = 0; i < rCnt; i++) out.push(ring[(st + i) % TRACE_RING_SIZE]); return out; };
-  const syncLv = (r = 0.02) => graph?.setLevels({ sfxEnabled: sfxEn, sfx: sfxEn ? sfxVol : 0, musicEnabled: musEn, music: musEn ? musVol : 0, ambienceEnabled: musEn, ambience: musEn ? musVol : 0 }, r);
+  const syncLv = (r = 0.02) => {
+    graph?.setLevels({ sfxEnabled: sfxEn, sfx: sfxEn ? sfxVol : 0, musicEnabled: musEn, music: musEn ? musVol : 0, ambienceEnabled: musEn, ambience: musEn ? musVol : 0 }, r);
+    if (musEn && ctx?.state === 'running') startMusicTick(); else stopMusicTick();
+  };
+  const stopMusicTick = () => { if (mTm) { clrTm(mTm); mTm = null; } };
+  function tickMusic() {
+    mTm = null;
+    if (!musEn || !ctx || !graph || ctx.state !== 'running') return;
+    if (mSt === MS.S5a_PAUSED_MUFFLE && mPauseAt > 0 && (nowMsFn() - mPauseAt) >= 30000) return;
+    const tNow = ctx.currentTime || 0;
+    if (mNextT < tNow - 0.05) mNextT = tNow + 0.03;
+    const tk = mSt === MS.S3_DOMINO_FLOW ? 'crux_focus' : (mSt === MS.S4_EDITION_RESOLVED || mSt === MS.S5c_SCRAPBOOK_REPRISE ? 'victory_suite' : (th === 'night_lamp' ? 'study_night' : 'veranda_day'));
+    const cfg = TRACK_CFG[tk];
+    if (mNextT < tNow + 0.12) {
+      const ci = pickMarkovCell(cfg, mP1, mP2, rng); mP2 = mP1; mP1 = ci;
+      mNextT += scheduleBar(graph, cfg, th, ci, mNextT, mNextT + 10, mBar++, rng).barDur;
+    }
+    mTm = setTm(tickMusic, 50);
+  }
+  const startMusicTick = () => { if (!mTm && musEn && ctx?.state === 'running') mTm = setTm(tickMusic, 50); };
   const applyStF = (s, ms = null) => { if (!graph) return; const p = S5_PROFILES[s]; graph.setStateFilter(p ? p.gain : 1, p ? p.lpfHz : 20000, ms ?? p?.rampMs ?? 150); };
   const isS5 = (s) => s in S5_PROFILES;
   const safeRes = () => { if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) try { ctx.resume?.()?.catch?.(() => {}); } catch {} };
@@ -262,10 +505,10 @@ export function createWebAudioEngine(opts = {}) {
     if (sTm) { clrTm(sTm); sTm = null; }
     epoch++; safeRes();
     rampParam(graph.masterGate.gain, 1, RESUME_RAMP_MS / 1000, ctx.currentTime || 0);
-    unlocked = true; needsRes = ctx.state !== 'running'; return true;
+    unlocked = true; needsRes = ctx.state !== 'running'; startMusicTick(); return true;
   }
   function handleTabHide(imm = false) {
-    const ep = ++epoch; if (sTm) { clrTm(sTm); sTm = null; }
+    const ep = ++epoch; stopMusicTick(); if (sTm) { clrTm(sTm); sTm = null; }
     if (!ctx || !graph) return { epoch: ep, immediate: imm };
     const t = ctx.currentTime || 0;
     if (imm) { rampParam(graph.masterGate.gain, 0.0001, 0, t); try { ctx.suspend?.(); } catch {} needsRes = true; return { epoch: ep, immediate: true }; }
@@ -277,7 +520,7 @@ export function createWebAudioEngine(opts = {}) {
     const ep = ++epoch; if (sTm) { clrTm(sTm); sTm = null; }
     if (!ctx || !graph) return { epoch: ep };
     safeRes(); rampParam(graph.masterGate.gain, 1, RESUME_RAMP_MS / 1000, ctx.currentTime || 0);
-    needsRes = false; return { epoch: ep };
+    needsRes = false; startMusicTick(); return { epoch: ep };
   }
   function attachLifecycleListeners(env = {}) {
     detachLifecycleListeners();
@@ -312,7 +555,9 @@ export function createWebAudioEngine(opts = {}) {
   function setMusicState(nx, { rampMs } = {}) {
     if (!(nx in MS)) return mSt;
     if (isS5(nx) && !isS5(mSt)) preSt = mSt;
-    mSt = nx; applyStF(nx, rampMs ?? null); rec({ cueId: 'music_state', nextState: nx }); return mSt;
+    mSt = nx; mPauseAt = nx === MS.S5a_PAUSED_MUFFLE ? nowMsFn() : 0; applyStF(nx, rampMs ?? null);
+    if (nx !== MS.S5a_PAUSED_MUFFLE) startMusicTick();
+    rec({ cueId: 'music_state', nextState: nx }); return mSt;
   }
   const enterPauseMuffle = () => setMusicState(MS.S5a_PAUSED_MUFFLE);
   const enterAudioAudition = () => setMusicState(MS.S5b_AUDIO_AUDITION);
@@ -374,16 +619,58 @@ export function createWebAudioEngine(opts = {}) {
     activeVoices: { graphite: lanes.graphite.length, note: lanes.note.length, eraser: lanes.eraser.length, protected: lanes.protected.length },
   });
   const dispose = () => {
-    detachLifecycleListeners(); if (sTm) { clrTm(sTm); sTm = null; }
+    detachLifecycleListeners(); stopMusicTick(); if (sTm) { clrTm(sTm); sTm = null; }
     for (const k of Object.keys(lanes)) while (lanes[k].length) stopV(lanes[k].pop(), 0.005);
     try { ctx?.close?.(); } catch {}
     ctx = graph = null; avail = false;
   };
 
+  function audioList() {
+    return {
+      music: [...MUSIC_TRACK_IDS],
+      ambience: [...AMBIENCE_IDS],
+      sfx: ['sfx_inscribe_digit'],
+    };
+  }
+
+  async function audioRender(name, seconds = 2, wantWav = false, renderOpts = undefined) {
+    const OC = renderOpts?.OfflineAudioContext || opts.OfflineAudioContext
+      || (typeof globalThis !== 'undefined' ? (globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext) : null);
+    if (!OC) throw new Error('OfflineAudioContext unavailable');
+    const sr = Math.max(8000, Math.round(renderOpts?.rate || 44100));
+    const dur = Math.max(0.25, Number(seconds) || (MUSIC_TRACK_IDS.includes(name) ? 64 : (AMBIENCE_IDS.includes(name) ? 30 : 1.5)));
+    const lv = resolveRenderLevels(renderOpts);
+    const renderTheme = nTh(renderOpts?.theme || (name === 'study_night' || name === 'lamp_hum' ? 'night_lamp' : th));
+    const oc = new OC(2, Math.ceil(sr * dur), sr);
+    const g = buildAudioGraph(oc, { ...lv, theme: renderTheme }, { theme: renderTheme, seed: renderOpts?.seed ?? 0x1924A1 });
+
+    let built = null;
+    if (MUSIC_TRACK_IDS.includes(name)) {
+      built = scheduleMusicPiece(g, name, dur, renderOpts?.seed ?? 0x1924A1);
+    } else if (name === 'sfx_foley_reel') {
+      const digits = [1, 4, 5, 8, 2, 3, 6, 7, 9];
+      let k = 0;
+      for (let t = 0.15; t < dur - 0.3; t += 1.08, k++) {
+        synthGraphite(g, t, { digit: digits[k % digits.length], col: k % 9, reducedMotion: Boolean(renderOpts?.reducedMotion) });
+      }
+      built = { reel: true, cuesScheduled: k, spacingSec: 1.08 };
+    } else if (AMBIENCE_IDS.includes(name)) {
+      built = scheduleAmbienceBed(g, name, dur);
+    } else {
+      synthGraphite(g, 0.05, { digit: renderOpts?.digit ?? 4, col: renderOpts?.col ?? 4, reducedMotion: Boolean(renderOpts?.reducedMotion) });
+      built = { cue: name };
+    }
+
+    const buf = await oc.startRendering();
+    const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+    return analyzeAudioBuffer(L, R, sr, dur, { wantWav: Boolean(wantWav), built, name, levels: { sfx: lv.sfx, music: lv.music } });
+  }
+
   return {
     unlock, attachLifecycleListeners, detachLifecycleListeners, handleTabHide, handleTabReturn,
     applyTheme, setReducedMotion, setPureNewsprint, setSfxEnabled, setSfxVolume, setMusicEnabled, setMusicVolume,
     setMusicState, enterPauseMuffle, enterAudioAudition, enterScrapbookReprise, exitPauseOrDrawer,
-    updateGameContext, playCue, chokeVoice, logTrace, audioTrace, onSystemBarrier, getState, getGraph: () => graph, dispose,
+    updateGameContext, playCue, chokeVoice, logTrace, audioTrace, audioList, audioRender,
+    onSystemBarrier, getState, getGraph: () => graph, dispose,
   };
 }
