@@ -354,10 +354,10 @@ test('W3-S3-02 / OD-W5-01: shipped art.json == assets/manifest.json == assets/*.
     'action-key-ivory': { w: 224, h: 140, maxBytes: 25 * 1024, woodcut: false },
     'action-key-navy': { w: 224, h: 140, maxBytes: 25 * 1024, woodcut: false },
     'broadsheet-clasp': { w: 360, h: 220, maxBytes: 40 * 1024, woodcut: false },
-    'clip-civic': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false },
-    'clip-geology': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, hueGuard: true },
-    'clip-landmarks': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false },
-    'clip-legends': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false },
+    'clip-civic': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, minMeanSat: 0.16 },
+    'clip-geology': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, hueGuard: true, minMeanSat: 0.16 },
+    'clip-landmarks': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, minMeanSat: 0.16 },
+    'clip-legends': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, minMeanSat: 0.16 },
     'cover-hero': { w: 1440, h: 810, maxBytes: 420 * 1024, woodcut: false },
     'masthead-engraving': { w: 1120, h: 306, maxBytes: 180 * 1024, woodcut: true },
     'masthead-engraving-night': { w: 1120, h: 306, maxBytes: 180 * 1024, woodcut: true },
@@ -365,7 +365,7 @@ test('W3-S3-02 / OD-W5-01: shipped art.json == assets/manifest.json == assets/*.
     'paper-newsprint-night': { w: 512, h: 512, maxBytes: 40 * 1024, woodcut: false },
     'prop-bevel-eraser': { w: 320, h: 200, maxBytes: 40 * 1024, woodcut: false },
     'prop-brass-loupe': { w: 320, h: 320, maxBytes: 60 * 1024, woodcut: false },
-    'prop-cedar-pencil': { w: 960, h: 180, maxBytes: 60 * 1024, woodcut: false },
+    'prop-cedar-pencil': { w: 960, h: 108, maxBytes: 60 * 1024, woodcut: false },
     'seal-wax-brass': { w: 256, h: 256, maxBytes: 40 * 1024, woodcut: false },
     'table-walnut-night': { w: 1440, h: 810, maxBytes: 250 * 1024, woodcut: false },
     'tray-frame-brass': { w: 512, h: 512, maxBytes: 60 * 1024, woodcut: false },
@@ -397,6 +397,10 @@ test('W3-S3-02 / OD-W5-01: shipped art.json == assets/manifest.json == assets/*.
     if (rule.hueGuard) {
       assert.ok(entry.hueAudit && entry.hueAudit.orangeSharePct < 1.0 && entry.hueAudit.turquoiseSharePct < 1.0,
         `${name} must pass HABS drab-gray tufa hueAudit (got ${JSON.stringify(entry.hueAudit)})`);
+    }
+    if (typeof rule.minMeanSat === 'number') {
+      assert.ok(entry.hueAudit && entry.hueAudit.meanSat >= rule.minMeanSat,
+        `${name} gouache saturation floor meanSat >= ${rule.minMeanSat} (got ${JSON.stringify(entry.hueAudit)})`);
     }
     totalBytes += diskBytes;
   }

@@ -285,25 +285,23 @@ export const tests = [
       t.equal(stS1.nudgesUsed, 1, 'nudgesUsed tracked separately from hintsUsed');
       t.equal(stS1.hintsUsed, 0, 'hintsUsed remains 0 at Stage 1');
 
-      // Collapse to State B via [Let Me Try] -> CD-WF6-16 keeps header intact on wide/inline layouts & uses Header-Swap only on two_state
+      // W6-S2-05 / CD-WF6-29: State-B collapse + Header-Swap apply strictly on two_state; wide/inline dismisses cleanly to DESK_ACTIVE
+      const dockBeforeClose = await t.page.evaluate(() => document.documentElement.dataset.hintDock);
       await t.page.click('#consult-actions button:last-child');
-      const stB = await t.state();
-      t.equal(stB.deskPhase, 'HINT_INSPECT_B', '[Let Me Try] enters State B');
-      const stateBCheck = await t.page.evaluate(() => ({
-        dockMode: document.documentElement.dataset.hintDock,
-        swapVis: !document.getElementById('header-swap-ribbon').hidden,
-        headerVis: !document.getElementById('active-header-bar').hidden,
-        inlineReturn: Array.from(document.querySelectorAll('#consult-actions button')).some((b) => /Return to Hint/i.test(b.textContent)),
-      }));
-      if (stateBCheck.dockMode === 'two_state') {
-        t.equal(stateBCheck.swapVis, true, 'two_state State B pins non-blocking Header-Swap ribbon');
+      const stAfterClose = await t.state();
+      if (dockBeforeClose === 'two_state') {
+        t.equal(stAfterClose.deskPhase, 'HINT_INSPECT_B', 'two_state [Let Me Try] enters State B');
+        const swapVis = await t.page.evaluate(() => !document.getElementById('header-swap-ribbon').hidden);
+        t.equal(swapVis, true, 'two_state State B pins non-blocking Header-Swap ribbon');
         await t.page.click('#btn-header-swap-reopen');
+        t.equal((await t.state()).deskPhase, 'HINT_INSPECT_A', 'tapping reopen returns to State A');
       } else {
-        t.equal(stateBCheck.headerVis, true, 'CD-WF6-16: wide/inline State B keeps #active-header-bar intact');
-        t.equal(stateBCheck.inlineReturn, true, 'CD-WF6-16: wide/inline State B offers inline Return to Hint');
-        await t.page.click('#consult-actions button:first-child');
+        t.equal(stAfterClose.deskPhase, 'DESK_ACTIVE', 'CD-WF6-29: wide/inline [Dismiss] exits cleanly to DESK_ACTIVE');
+        const headerVis = await t.page.evaluate(() => !document.getElementById('active-header-bar').hidden);
+        t.equal(headerVis, true, 'CD-WF6-29: wide/inline keeps #active-header-bar intact');
+        await t.game('act', 'hint');
+        t.equal((await t.state()).deskPhase, 'HINT_INSPECT_A', 're-opening Hint restores State A');
       }
-      t.equal((await t.state()).deskPhase, 'HINT_INSPECT_A', 'tapping reopen returns to State A');
 
       // Advance to Stage 2 Explain
       await t.page.click('#consult-actions button:first-child');

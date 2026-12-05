@@ -542,7 +542,7 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
         const audit = await auditWebpDataUrl('data:image/webp;base64,' + b64, auditOpts);
         entry.opaquePaperInteriorPx = audit.opaquePaperInteriorPx;
       }
-      if (it.hueGuard) {
+      if (it.hueGuard || typeof it.minMeanSat === 'number') {
         entry.hueAudit = await auditHueDataUrl('data:image/webp;base64,' + b64);
       }
       manifest[it.name] = entry;
@@ -557,24 +557,31 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
         delete manifest[k];
       }
     }
-    fs.writeFileSync(manPath, JSON.stringify(manifest, null, 1) + '\n');
+    fs.writeFileSync(manPath, JSON.stringify(manifest, null, 2) + '\n');
 
     const assetEntries = Object.entries(manifest).filter(([, v]) => v && typeof v === 'object' && 'file' in v);
     const total = assetEntries.reduce((a, [, m]) => a + (m.bytes || 0), 0);
     console.log(`  total    ${assetEntries.length} assets, ${(total / 1024).toFixed(1)} KB (${(total / 1024 / 1024).toFixed(2)} MB)`);
 
-    // Contact sheet: Daylight (#F3E9D2) & Night Lamp (#1C1815 + #hsg-night-woodcut <feColorMatrix>) audit rows.
+    // Contact sheet: Daylight (#F3E9D2) & Night Lamp (#1C1815) audit rows driven by art-src/art.json metadata.
     const specByName = new Map(spec.items.map((it) => [it.name, it]));
     const names = assetEntries.map(([k]) => k).sort();
-    const cells = names.map((n) => ({
-      n,
-      w: manifest[n].w,
-      h: manifest[n].h,
-      bytes: manifest[n].bytes,
-      keyed: Boolean(specByName.get(n)?.keyPaperLuma),
-      paperPx: manifest[n].opaquePaperInteriorPx,
-      url: 'data:image/webp;base64,' + fs.readFileSync(path.join(outDir, manifest[n].file)).toString('base64'),
-    }));
+    const cells = names.map((n) => {
+      const sp = specByName.get(n) || {};
+      return {
+        n,
+        w: manifest[n].w,
+        h: manifest[n].h,
+        bytes: manifest[n].bytes,
+        keyed: Boolean(sp.keyPaperLuma),
+        woodcut: Boolean(sp.woodcut || sp.keyPaperLuma || sp.auditWoodcut),
+        theme: sp.theme || 'both',
+        role: sp.role || (sp.source === 'blender-cycles' ? 'Blender Cycles 3D Asset' : 'Painted Plate'),
+        paperPx: manifest[n].opaquePaperInteriorPx,
+        hueAudit: manifest[n].hueAudit || null,
+        url: 'data:image/webp;base64,' + fs.readFileSync(path.join(outDir, manifest[n].file)).toString('base64'),
+      };
+    });
 
     const sheet = await page.evaluate(async (cells) => {
       const pad = 16;
@@ -595,7 +602,7 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
       g.fillRect(0, 0, totalW, totalH);
       g.fillStyle = '#FBF6EA';
       g.font = 'bold 16px system-ui';
-      g.fillText('Central Avenue Sudoku — Packed WebP Review Sheet (Daylight #F3E9D2 vs. Night Lamp #1C1815 <feColorMatrix>)', pad, 28);
+      g.fillText(`Central Avenue Sudoku — ${cells.length}-Asset Packed WebP Review Sheet (Daylight #F3E9D2 vs. Night Lamp #1C1815)`, pad, 28);
 
       let y = headH;
       for (const { c, previewH, labelH } of rows) {
@@ -605,37 +612,48 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
         const k = Math.min((colW - 16) / img.width, (previewH - 12) / img.height);
         const dw = img.width * k, dh = img.height * k;
 
-        // Left pane: Daylight newsprint (#F3E9D2) or checkerboard for veranda
+        // Left pane: Daylight swatch (#F3E9D2)
         g.save();
-        g.fillStyle = c.keyed ? '#F3E9D2' : '#2A2420';
+        g.fillStyle = '#F3E9D2';
         g.fillRect(pad, y, colW, previewH);
-        g.drawImage(img, pad + (colW - dw) / 2, y + (previewH - dh) / 2, dw, dh);
+        if (c.theme === 'night') {
+          g.fillStyle = '#5C5242';
+          g.font = '13px system-ui';
+          g.fillText('Night Lamp dedicated asset — preview on right pane ->', pad + 18, y + previewH / 2 + 4);
+        } else {
+          g.drawImage(img, pad + (colW - dw) / 2, y + (previewH - dh) / 2, dw, dh);
+        }
         g.strokeStyle = '#6B6251';
         g.strokeRect(pad + 0.5, y + 0.5, colW - 1, previewH - 1);
         g.restore();
 
-        // Right pane: Night Lamp (#1C1815) with live SVG #hsg-night-woodcut filter for keyed woodcuts
+        // Right pane: Night Lamp swatch (#1C1815)
         const rx = pad * 2 + colW;
         g.save();
-        g.fillStyle = c.keyed ? '#1C1815' : '#14110E';
+        g.fillStyle = '#1C1815';
         g.fillRect(rx, y, colW, previewH);
-        if (c.keyed) {
+        if (c.theme === 'day' && c.keyed) {
           g.filter = 'url(#hsg-night-woodcut)';
           g.drawImage(img, rx + (colW - dw) / 2, y + (previewH - dh) / 2, dw, dh);
-        } else {
+        } else if (c.theme === 'day') {
           g.fillStyle = '#B5AB99';
           g.font = '13px system-ui';
-          g.fillText('Night Lamp: 0 B veranda load (procedural Bayer #14110E blotter)', rx + 18, y + previewH / 2 + 4);
+          g.fillText('Daylight dedicated asset (Night Lamp uses dedicated counterpart)', rx + 18, y + previewH / 2 + 4);
+        } else {
+          g.drawImage(img, rx + (colW - dw) / 2, y + (previewH - dh) / 2, dw, dh);
         }
         g.filter = 'none';
         g.strokeStyle = '#6B6251';
         g.strokeRect(rx + 0.5, y + 0.5, colW - 1, previewH - 1);
         g.restore();
 
-        const paperNote = c.keyed ? ` · opaquePaperInteriorPx=${c.paperPx}` : ' · Daylight desktop >=768px only';
+        const extra = [];
+        extra.push(c.role);
+        if (c.woodcut && typeof c.paperPx === 'number') extra.push(`opaquePaperInteriorPx=${c.paperPx}`);
+        if (c.hueAudit) extra.push(`sat=${c.hueAudit.meanSat} org=${c.hueAudit.orangeSharePct}% turq=${c.hueAudit.turquoiseSharePct}%`);
         g.fillStyle = '#F3E9D2';
         g.font = '13px system-ui';
-        g.fillText(`${c.n}.webp  (${c.w}x${c.h}, ${(c.bytes / 1024).toFixed(1)} KB${paperNote})`, pad, y + previewH + 17);
+        g.fillText(`${c.n}.webp  (${c.w}x${c.h}, ${(c.bytes / 1024).toFixed(1)} KB · ${extra.join(' · ')})`, pad, y + previewH + 17);
         y += previewH + labelH + pad;
       }
       return cv.toDataURL('image/png').split(',')[1];

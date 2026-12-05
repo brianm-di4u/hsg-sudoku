@@ -898,3 +898,224 @@ test('W6-S5-04: Cast-Iron stamp <180 Hz weight on stampBus, R4/R5/R6 orthogonali
 
   engine.dispose();
 });
+
+// ============================================================================
+// Wave-7 Track B Regressions: W6-S5-02, W6-S5-04, W6-S5-05 & W6-S6-05
+// ============================================================================
+
+test('W6-S5-02: Split ui (cap 2) vs protected (cap 2) SFX voice lanes prevent UI bursts from stealing milestone/victory/error cues', async (t) => {
+  assert.equal(VOICE_CEILINGS.ui, 2);
+  assert.equal(VOICE_CEILINGS.protected, 2);
+  assert.equal(VOICE_CEILINGS.sfxTotal, 6);
+
+  const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, nowMs: () => 5000 });
+  t.after(() => engine.dispose());
+  engine.unlock();
+  const ctx = instances[0];
+
+  // Fill protected lane to cap 2 with milestone + victory cues and snapshot their stopNodes' scheduled stop times
+  const nodesBeforeProtected = ctx.nodes.length;
+  const rHouse = engine.playCue('sfx_house_complete', { col: 3, timeMs: 5000 });
+  const rVictory = engine.playCue('sfx_stamp_victory', { col: 4, timeMs: 5000 });
+  assert.equal(rHouse.lane, 'protected');
+  assert.equal(rVictory.lane, 'protected');
+  const protectedStopNodes = ctx.nodes
+    .slice(nodesBeforeProtected)
+    .filter((n) => n.kind === 'oscillator' || n.kind === 'bufferSource');
+  assert.ok(protectedStopNodes.length >= 4);
+  const initialStopTimes = protectedStopNodes.map((n) => n.stoppedAt);
+
+  // Fire rapid simultaneous UI taps (all 6 UI cue types) + graphite + notes at the same audio currentTime!
+  const uiCues = ['sfx_cell_select', 'sfx_ui_keycap', 'sfx_pencil_toggle', 'sfx_undo_redo', 'sfx_paper_fold', 'sfx_lamp_pullchain'];
+  for (let i = 0; i < uiCues.length; i++) {
+    const r = engine.playCue(uiCues[i], { col: i % 9, timeMs: 6000 + i * 100 });
+    assert.equal(r.played, true, `${uiCues[i]} must play`);
+    assert.equal(r.lane, 'ui', `${uiCues[i]} must route to ui lane`);
+  }
+  for (let i = 0; i < 4; i++) engine.playCue('sfx_inscribe_digit', { digit: 8, cell: i, col: i, timeMs: 7000 });
+  for (let i = 0; i < 4; i++) engine.playCue('sfx_pencil_note_add', { digit: 3, cell: 10 + i, col: i, timeMs: 7000 });
+
+  const av = engine.getState().activeVoices;
+  assert.ok(av.ui <= VOICE_CEILINGS.ui, `ui lane=${av.ui} must stay <= ${VOICE_CEILINGS.ui}`);
+  assert.equal(av.protected, VOICE_CEILINGS.protected, 'protected lane must remain untouched at 2');
+  const totalSfx = av.ui + av.graphite + av.note + av.eraser + av.protected;
+  assert.ok(totalSfx <= VOICE_CEILINGS.sfxTotal, `total SFX voices ${totalSfx} exceeded sfxTotal=${VOICE_CEILINGS.sfxTotal}`);
+
+  // Confirm ZERO protected voice nodes were truncated/evicted early by UI/graphite/note bursts
+  for (let i = 0; i < protectedStopNodes.length; i++) {
+    assert.equal(protectedStopNodes[i].stoppedAt, initialStopTimes[i], `protected node ${i} was voice-stolen!`);
+  }
+
+  // Full-volume peak headroom sanity check with split lanes (< 0.95, 0 clips)
+  const SimOC = createSimOfflineAudioContextClass();
+  const offEngine = createWebAudioEngine({ AudioContext: null, OfflineAudioContext: SimOC });
+  const mix = await offEngine.audioRender('mix:victory_cascade', 4.0, false, { sfx: 1.0, music: 1.0, rate: 8000 });
+  assert.ok(mix.peak < BUDGETS.audioPeakGate, `full-volume peak ${mix.peak} >= 0.95`);
+  assert.equal(mix.clippedSamples, 0);
+});
+
+test('W6-S5-04: S2 idleThin at 45 s genuinely thins arrangement by -3 dB (~0.708), skips beat-2 chords & rests even-beat melody (zero guitar->piano reroute)', (t) => {
+  for (const theme of ['daylight', 'night_lamp']) {
+    const runPass = (idleMs) => {
+      const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+      const timers = [];
+      const engine = createWebAudioEngine({
+        AudioContext: FakeAudioContext,
+        theme,
+        musicEnabled: true,
+        musicVolume: 0.4,
+        seed: 0x202607,
+        setTimeout: (fn, ms) => { const id = { fn, ms, cleared: false }; timers.push(id); return id; },
+        clearTimeout: (id) => { if (id) id.cleared = true; },
+      });
+      t.after(() => engine.dispose());
+      engine.unlock();
+      const ctx = instances[0];
+      engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'classic', progress: 0.45, emptyCells: 40, conflicts: 0, idleMs });
+
+      const startNodeIdx = ctx.nodes.length;
+      // Advance audio clock across 4 bars (~15 seconds) so beat-2 chords and even/odd melody notes are scheduled
+      for (let step = 0; step < 8; step++) {
+        ctx.currentTime = 1.0 + step * 2.5;
+        const nextTimer = timers.findLast((tm) => !tm.cleared);
+        if (nextTimer) { nextTimer.cleared = true; nextTimer.fn(); }
+      }
+      const created = ctx.nodes.slice(startNodeIdx);
+      const guitarBodyFilters = created.filter((n) => n.kind === 'biquad' && n.type === 'peaking' && Math.abs(n.frequency.value - 195) < 1);
+      const oscs = created.filter((n) => n.kind === 'oscillator');
+      // Extract scheduled envelope peak gains (first expRamp/linRamp target on each voice gain node)
+      const voicePeaks = [];
+      let zeroPeakVoices = 0;
+      for (const n of created) {
+        if (n.kind !== 'gain') continue;
+        const ramps = n.gain.ops.filter((o) => o.op === 'linRamp' || o.op === 'expRamp');
+        if (ramps.length >= 2) {
+          const pk = ramps[0].v;
+          if (pk <= 0.0002) zeroPeakVoices++;
+          else voicePeaks.push(pk);
+        }
+      }
+      return { guitarCount: guitarBodyFilters.length, oscCount: oscs.length, maxPeak: Math.max(0, ...voicePeaks), zeroPeakVoices };
+    };
+
+    const normal = runPass(0);
+    const thinned = runPass(45000);
+
+    assert.ok(normal.guitarCount > 0, `${theme}: active S2 must include nylon guitar chords`);
+    assert.equal(thinned.guitarCount, 0, `${theme}: idleThin (45 s) must drop guitar completely`);
+    assert.equal(thinned.zeroPeakVoices, 0, `${theme}: idleThin must not allocate silent 0-gain piano/guitar voices`);
+    assert.ok(thinned.oscCount < normal.oscCount, `${theme}: idleThin oscCount (${thinned.oscCount}) must be strictly fewer than active S2 (${normal.oscCount}) — no guitar->piano reroute`);
+    const ratio = thinned.maxPeak / normal.maxPeak;
+    assert.ok(ratio > 0.65 && ratio <= 0.74, `${theme}: idleThin peak gain ratio=${ratio.toFixed(3)} must approximate -3 dB (0.708)`);
+  }
+});
+
+test('W6-S5-05: Vein Mineral Bell is strictly gated on Vein mode in live S3 & S4 victory tag (0 leaks in Classic, fires in Vein)', async (t) => {
+  // vBell uniquely creates a sine 3x overtone into a 0.126 gain -> envelope gain -> panner (no biquad)
+  const hasMineralBellVoice = (nodes) => nodes.some((n) => (
+    n.kind === 'oscillator'
+    && n.type === 'sine'
+    && n.connections.some((g1) => (
+      g1.kind === 'gain'
+      && Math.abs(g1.gain.value - 0.126) < 1e-6
+      && g1.connections.some((envG) => envG.kind === 'gain' && envG.connections.some((p) => p.kind === 'panner'))
+    ))
+  ));
+
+  for (const theme of ['daylight', 'night_lamp']) {
+    const runMode = (mode) => {
+      const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+      const timers = [];
+      const engine = createWebAudioEngine({
+        AudioContext: FakeAudioContext,
+        theme,
+        mode,
+        musicEnabled: true,
+        musicVolume: 0.4,
+        seed: 0x5505,
+        setTimeout: (fn, ms) => { const id = { fn, ms, cleared: false }; timers.push(id); return id; },
+        clearTimeout: (id) => { if (id) id.cleared = true; },
+      });
+      t.after(() => engine.dispose());
+      engine.unlock();
+      const ctx = instances[0];
+
+      // 1. Live S3_DOMINO_FLOW across 6 bars (covers bellMod=4 & bellMod=8 bar indices)
+      const beforeS3 = ctx.nodes.length;
+      engine.updateGameContext({ phase: 'DESK_ACTIVE', mode, progress: 0.85, emptyCells: 10, conflicts: 0 });
+      for (let step = 0; step < 12; step++) {
+        ctx.currentTime = 1.0 + step * 2.0;
+        const nextTimer = timers.findLast((tm) => !tm.cleared);
+        if (nextTimer) { nextTimer.cleared = true; nextTimer.fn(); }
+      }
+      const s3Nodes = ctx.nodes.slice(beforeS3);
+
+      // 2. Live S4_EDITION_RESOLVED victory tag
+      const beforeS4 = ctx.nodes.length;
+      ctx.currentTime += 3.0;
+      engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
+      const s4Nodes = ctx.nodes.slice(beforeS4);
+
+      return {
+        s3HasBell: hasMineralBellVoice(s3Nodes),
+        s4HasBell: hasMineralBellVoice(s4Nodes),
+        victoryTagPlayed: engine.getState().victoryTagPlayed,
+      };
+    };
+
+    const classic = runMode('classic');
+    assert.equal(classic.victoryTagPlayed, true);
+    assert.equal(classic.s3HasBell, false, `${theme} Classic S3 must NEVER schedule Vein Mineral Bell`);
+    assert.equal(classic.s4HasBell, false, `${theme} Classic S4 victory tag must NEVER schedule Vein Mineral Bell`);
+
+    const vein = runMode('vein');
+    assert.equal(vein.victoryTagPlayed, true);
+    assert.equal(vein.s3HasBell, true, `${theme} Vein S3 must schedule Mineral Bell`);
+    assert.equal(vein.s4HasBell, true, `${theme} Vein S4 victory tag must schedule Mineral Bell`);
+  }
+
+  // Standalone offline victory_suite showcase render stays unaffected & non-silent
+  const SimOC = createSimOfflineAudioContextClass();
+  const offEngine = createWebAudioEngine({ AudioContext: null, OfflineAudioContext: SimOC });
+  const vs = await offEngine.audioRender('victory_suite', 8, false, { rate: 8000 });
+  assert.ok(vs.peak > 0.02 && vs.peak < BUDGETS.audioPeakGate);
+  assert.equal(vs.clippedSamples, 0);
+});
+
+test('W6-S6-05: handleTabReturn/ret() keeps needsResume true whenever ctx.state !== running (suspended or Safari interrupted)', async (t) => {
+  for (const blockedState of ['suspended', 'interrupted']) {
+    const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 48000, initialState: 'running' });
+    class BlockedResumeAudioContext extends FakeAudioContext {
+      resume() {
+        this.resumeCalls++;
+        if (this.blockResume) return Promise.reject(new Error('gesture required'));
+        this.setState('running');
+        return Promise.resolve();
+      }
+    }
+    const engine = createWebAudioEngine({ AudioContext: BlockedResumeAudioContext });
+    t.after(() => engine.dispose());
+    engine.unlock();
+    const ctx = instances[0];
+    ctx.blockResume = true;
+
+    // Context enters suspended or Safari/iOS 'interrupted' state
+    ctx.setState(blockedState);
+    assert.equal(engine.getState().needsResume, true);
+
+    // Tab return attempts resume(), which rejects (non-gesture Safari policy) -> needsResume MUST stay true!
+    engine.handleTabReturn();
+    assert.equal(engine.getState().needsResume, true, `${blockedState}: ret() must set needsResume from ctx.state !== 'running'`);
+    await Promise.resolve();
+    assert.equal(engine.getState().needsResume, true, `${blockedState}: needsResume must remain true after rejected resume()`);
+    assert.equal(engine.getState().contextState, blockedState);
+
+    // Subsequent user-gesture unlock succeeds -> ctx transitions to 'running' and needsResume clears to false
+    ctx.blockResume = false;
+    engine.unlock();
+    await Promise.resolve();
+    assert.equal(engine.getState().contextState, 'running');
+    assert.equal(engine.getState().needsResume, false);
+  }
+});

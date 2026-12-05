@@ -948,3 +948,114 @@ test('W6-S5-02: Independent two-thumb pointer ownership, 12px glide/cancel slop,
   assert.equal(fsm.getSnapshot().depressedControl, null);
 });
 
+// ============================================================================
+// Wave-7 Track B Regressions: W6-P-N01 (0 Hz Idle Clock Drift) &
+//                             W6-P-N04 (Stage-0 Neutral Hint Handling)
+// ============================================================================
+
+test('W6-P-N01: inter-input timing uses wall/input clock (not frozen 0 Hz animClockMs) for undo throttle, stroke cascade & Vein velocity snap', () => {
+  const rig = createRigContext({ animClockMs: 1000, reducedMotion: false });
+  let wallMs = 1000;
+  const spies = createSpies();
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    wallNowFn: () => wallMs,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  // 1. Undo/Redo throttle at 0 Hz idle (rig.animClockMs stays frozen at 1000 while wallMs advances!)
+  const u1 = fsm.commitUndoRedo({ cells: [1], burstDepth: 1 });
+  assert.equal(u1.audioThrottled, false);
+  // Rapid 30 ms tap (< 83.33 ms) still throttles!
+  wallMs += 30;
+  const uRapid = fsm.commitUndoRedo({ cells: [2], burstDepth: 1 });
+  assert.equal(uRapid.audioThrottled, true);
+  // 2 s later at 0 Hz idle (rig.animClockMs STILL 1000) -> MUST NOT be throttled!
+  wallMs += 2000;
+  const u2 = fsm.commitUndoRedo({ cells: [3], burstDepth: 1 });
+  assert.equal(u2.audioThrottled, false);
+  wallMs += 5000;
+  const u3 = fsm.commitUndoRedo({ cells: [4], burstDepth: 1, isRedo: true });
+  assert.equal(u3.audioThrottled, false);
+  const undoCues = spies.events.filter((e) => e.op === 'playCue' && e.cueId === 'sfx_undo_redo');
+  assert.equal(undoCues.length, 3, 'Deliberate Undo/Redo across 0 Hz idle must emit all 3 sfx_undo_redo cues');
+  assert.equal(undoCues[2].payload.timeMs, wallMs, 'Audio cue timeMs must track inputNowMs(), not frozen animClockMs');
+
+  // 2. Digit stroke cascade streak resets cleanly after real idle gap while preserving animation startMs = animClockMs!
+  spies.events.length = 0;
+  const s1 = fsm.commitDigitStroke({ cell: 10, digit: 8 });
+  assert.equal(s1.cascadeStreak, 1);
+  assert.equal(s1.durationMs, 220);
+  // Advance animClockMs only 265 ms (simulating stroke + flick completion) while player thinks for 5 minutes!
+  rig.animClockMs += 265;
+  wallMs += 300000;
+  const s2 = fsm.commitDigitStroke({ cell: 11, digit: 8 });
+  assert.equal(s2.cascadeStreak, 1, '5-minute idle gap MUST reset cascadeStreak to 1 (not falsely compress)');
+  assert.equal(s2.durationMs, 220, 'Digit 8 after idle gap must stay full 220 ms');
+  const enq2 = spies.events.findLast((e) => e.op === 'enqueueStroke' && e.cell === 11);
+  assert.equal(enq2.startMs, rig.animClockMs, 'Canvas animation timeline startMs MUST remain on rig.animClockMs');
+
+  // 3. Vein focus velocity snap does NOT false-trigger across 0 Hz idle gaps
+  const v1 = fsm.triggerFocusSelect(M_ALPHA_CENTER_CELL, { mode: 'vein', prevCell: -1 });
+  assert.equal(v1.veinResonanceSnapped, false);
+  wallMs += 2000; // rig.animClockMs stays frozen!
+  const v2 = fsm.triggerFocusSelect(cellIndex(3, 3), { mode: 'vein', prevCell: M_ALPHA_CENTER_CELL });
+  assert.equal(v2.veinResonanceSnapped, false, '2 s idle between Vein cells must NOT trigger >8 cps velocity snap');
+  assert.ok(v2.velocityCps < 8, `expected velocityCps < 8, got ${v2.velocityCps}`);
+
+  // 4. Reduced Motion undo/redo (where animClockMs stays permanently 0) still honors wall clock throttle cleanly
+  fsm.setMotionPref('reduced');
+  wallMs += 500;
+  assert.equal(fsm.commitUndoRedo({ cells: [5], burstDepth: 1 }).audioThrottled, false);
+  wallMs += 20;
+  assert.equal(fsm.commitUndoRedo({ cells: [6], burstDepth: 1 }).audioThrottled, true);
+  wallMs += 150;
+  assert.equal(fsm.commitUndoRedo({ cells: [7], burstDepth: 1 }).audioThrottled, false);
+
+  fsm.dispose();
+});
+
+test('W6-P-N04: openHintInspect({ stage: 0 }) stays neutral Stage 0 (no false escalation to Stage 1, neutral cue, sweeps unblocked)', () => {
+  const rig = createRigContext({ animClockMs: 500 });
+  const spies = createSpies();
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  // Stage 0 diagnostic must keep stage === 0 via ?? (never coerce 0 -> 1 via ||)
+  const r0 = fsm.openHintInspect({ stage: 0, compactSheet: true });
+  assert.equal(r0.ok, true);
+  assert.equal(r0.stage, 0);
+  assert.equal(r0.stage3ArmAtMs, 0);
+  assert.equal(fsm.getSnapshot().hintStage, 0);
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.HINT_INSPECT_A);
+
+  // Neutral paper fold cue emitted; NO false Stage-1 hint nudge or Stage-2 explain cue!
+  assert.equal(spies.events.some((e) => e.op === 'playCue' && e.cueId === 'sfx_hint_nudge'), false);
+  assert.equal(spies.events.some((e) => e.op === 'playCue' && e.cueId === 'sfx_hint_explain'), false);
+  const foldCue = spies.events.find((e) => e.op === 'playCue' && e.cueId === 'sfx_paper_fold' && e.payload.stage === 0);
+  assert.ok(foldCue, 'Stage 0 diagnostic must emit neutral sfx_paper_fold cue with stage === 0');
+
+  // Stage 3 apply must reject on Stage 0; house sweeps must NOT be suppressed on neutral Stage 0
+  assert.equal(fsm.requestApplyHintStage3().reason, 'not_stage2');
+  const sw = fsm.triggerHouseSweeps([{ houseIndex: 0 }]);
+  assert.equal(sw.suppressed, undefined);
+  assert.equal(sw.fired, 1);
+
+  // Explicit null/undefined stage still defaults to 1 via ??
+  spies.events.length = 0;
+  const rNull = fsm.openHintInspect({ stage: null, compactSheet: false });
+  assert.equal(rNull.stage, 1);
+  assert.equal(fsm.getSnapshot().hintStage, 1);
+  assert.equal(spies.events.some((e) => e.op === 'playCue' && e.cueId === 'sfx_hint_nudge'), true);
+  assert.equal(fsm.triggerHouseSweeps([{ houseIndex: 1 }]).suppressed, true, 'Stage 1+ still suppresses house sweeps');
+
+  fsm.dispose();
+});
+
+

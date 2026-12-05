@@ -1517,7 +1517,8 @@ test('W6-S3-02 (CD-WF6-20): Standard Snyder leftover skips Stage-0B & Pure Newsp
   assert.equal(hStd.hint.stage0Kind, 'ok');
 
   // Part B: Pure Newsprint anti-exploit — jot peer-blocked digit in cell X, run Stage-0B Repair
-  // Must prune strictly to 0 (NEVER dump legal candidates) while keeping Clean Ink / Pure Newsprint honest
+  // Stage-0B diagnosis stays free & zero-oracle, while explicit auto-pruning in Pure Newsprint
+  // stays strictly prune-only AND forfeits Clean Ink + Pure Newsprint seals (W6-S3-02 / CD-WF6-27).
   const gamePN = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
   gamePN.setPrefs({ pureNewsprint: true });
   gamePN.openDaily({ mode: 'classic', tier: 'easy' });
@@ -1530,11 +1531,31 @@ test('W6-S3-02 (CD-WF6-20): Standard Snyder leftover skips Stage-0B & Pure Newsp
   assert.equal(hPN.ok, true);
   assert.equal(hPN.stage, 0);
   assert.equal(hPN.hint.stage0Kind, 'stale_notes');
-  const ap = gamePN.applyActiveHint();
-  assert.equal(ap.ok, true);
-  assert.equal(gamePN.getState().manualNotes[emptyX], 0, 'Stage-0B must prune to 0, NEVER auto-fill legal candidates');
+  assert.equal(hPN.hint.applyWaivesSeals, true);
+  assert.match(hPN.hint.applyLabel, /Waives Seals/i);
+  assert.match(hPN.hint.detail, /forfeits Clean Ink and Pure Newsprint/i);
+  // Diagnosis alone keeps seals intact until player clicks Auto-Prune
   assert.equal(gamePN.getState().cleanInkEligible, true);
   assert.equal(gamePN.getState().pureNewsprintEligible, true);
+
+  const ap = gamePN.applyActiveHint();
+  assert.equal(ap.ok, true);
+  assert.equal(ap.assisted, true);
+  assert.equal(gamePN.getState().manualNotes[emptyX], 0, 'Stage-0B must prune to 0, NEVER auto-fill legal candidates');
+  assert.equal(gamePN.getState().cleanInkEligible, false, 'W6-S3-02: Pure Newsprint auto-prune forfeits Clean Ink');
+  assert.equal(gamePN.getState().pureNewsprintEligible, false, 'W6-S3-02: Pure Newsprint auto-prune forfeits Pure Newsprint');
+  assert.equal(gamePN.getState().attemptFlags[stPN.puzzleInstanceId].everAssisted, true);
+
+  // Dismissing Stage-0B and clearing the stale note manually keeps both seals intact
+  const gamePNManual = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  gamePNManual.setPrefs({ pureNewsprint: true });
+  gamePNManual.openDaily({ mode: 'classic', tier: 'easy' });
+  assert.equal(gamePNManual.toggleNote(emptyX, blockedD).ok, true);
+  assert.equal(gamePNManual.requestHint().hint.stage0Kind, 'stale_notes');
+  gamePNManual.dismissConsultDock();
+  assert.equal(gamePNManual.toggleNote(emptyX, blockedD).ok, true);
+  assert.equal(gamePNManual.getState().cleanInkEligible, true, 'Manual resolution after Stage-0B keeps Clean Ink');
+  assert.equal(gamePNManual.getState().pureNewsprintEligible, true, 'Manual resolution after Stage-0B keeps Pure Newsprint');
 });
 
 test('W6-S3-03 (CD-WF6-20): Pure Newsprint Stage-3 elimination via state.applyActiveHint prunes notes & reports targetNotesWereEmpty', () => {
@@ -1827,4 +1848,205 @@ test('W6-S6-04: attachLifecycle forwards exact visibilitychange (incl. doc.hidde
   winListeners.get('pagehide')();
   assert.deepEqual(reasons, ['visibilitychange', 'blur', 'pagehide']);
   detach();
+});
+
+// ============================================================================
+// Wave-7 Regression Tests (W6-P-N02, W6-S3-01, W6-S3-02, W6-S3-03)
+// ============================================================================
+
+test('W6-S3-01 (CD-WF6-27): Assisted solves (Hint-Apply, Auto-Check, Proofread, Pure Auto-Prune) and Primer #513 never overwrite bestTimesMs', () => {
+  let now = Date.UTC(2026, 11, 4, 19, 0, 0);
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => now });
+
+  // 1. Clean unassisted Classic Easy Daily at 60s sets official bestTimesMs.easy = 60000
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const c0 = findFirstEmptyCell(game.getState());
+  const sol0 = solveMvr(game.getState().givens, 'classic');
+  game.placeDigit(c0, sol0[c0]);
+  now += 60000;
+  const cleanComp = game.solveActiveDirectlyForTest();
+  assert.equal(cleanComp.cleanInk, true);
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.easy, 60000);
+
+  // 2. Faster Free Classic Easy solved with Stage-3 Hint-Apply (5s) must NOT overwrite 60s Best Time
+  game.openFreeIssue({ mode: 'classic', tier: 'easy', confirmed: true });
+  game.requestHint();
+  game.advanceHintToExplain();
+  game.applyActiveHint();
+  now += 5000;
+  const hintComp = game.solveActiveDirectlyForTest();
+  assert.equal(hintComp.cleanInk, false);
+  assert.equal(game.getState().ledgers.classic.totalSolves, 2);
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.easy, 60000, 'Hint-assisted solve must not overwrite bestTimesMs');
+
+  // 3. Free Classic Hard solved with Auto-Check (8s) must NOT write bestTimesMs.hard
+  game.openFreeIssue({ mode: 'classic', tier: 'hard', confirmed: true });
+  game.setPrefs({ autoCheck: true });
+  const cH = findFirstEmptyCell(game.getState());
+  const solH = solveMvr(game.getState().givens, 'classic');
+  game.placeDigit(cH, solH[cH]);
+  now += 8000;
+  game.solveActiveDirectlyForTest();
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.hard, null, 'Auto-Check solve must not set bestTimesMs');
+  game.setPrefs({ autoCheck: false });
+
+  // 4. Free Classic Medium solved with Editorial Proofread (10s) must NOT write bestTimesMs.medium
+  game.openFreeIssue({ mode: 'classic', tier: 'medium', confirmed: true });
+  game.proofreadBoard({ confirmed: true });
+  now += 10000;
+  game.solveActiveDirectlyForTest();
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.medium, null, 'Proofread solve must not set bestTimesMs');
+
+  // 5. Pure Newsprint Stage-0B Auto-Prune (W6-S3-02) must NOT write bestTimesMs.expert
+  game.setPrefs({ pureNewsprint: true });
+  game.openFreeIssue({ mode: 'classic', tier: 'expert', confirmed: true });
+  const stExp = game.getState();
+  const cExp = findFirstEmptyCell(stExp);
+  const blkD = stExp.givens[PEERS_CLASSIC[cExp].find((p) => stExp.givens[p] !== 0)];
+  game.toggleNote(cExp, blkD);
+  assert.equal(game.requestHint().hint.stage0Kind, 'stale_notes');
+  game.applyActiveHint();
+  now += 6000;
+  game.solveActiveDirectlyForTest();
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.expert, null, 'Pure Newsprint Auto-Prune solve must not set bestTimesMs');
+  game.setPrefs({ pureNewsprint: false });
+
+  // 6. Clean Alpha Fault Primer (#513) in 4s credits veinSolves + Clipping, NEVER sets vein.bestTimesMs.easy
+  game.openIntroAlpha({ confirmed: true });
+  const solIntro = solveMvr(game.getState().givens, 'vein');
+  game.placeDigit(M_ALPHA_CENTER_CELL, solIntro[M_ALPHA_CENTER_CELL]);
+  now += 4000;
+  const introComp = game.solveActiveDirectlyForTest();
+  assert.equal(introComp.cleanInk, true);
+  assert.equal(game.getState().ledgers.vein.veinSolves, 1);
+  assert.equal(game.getState().ledgers.vein.bestTimesMs.easy, null, 'Primer #513 must never record vein.bestTimesMs.easy');
+
+  // 7. Clean unassisted Thermal Vein Easy Daily in 45s DOES record vein.bestTimesMs.easy = 45000
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  const cV = findFirstEmptyCell(game.getState());
+  const solV = solveMvr(game.getState().givens, 'vein');
+  game.placeDigit(cV, solV[cV]);
+  now += 45000;
+  game.solveActiveDirectlyForTest();
+  assert.equal(game.getState().ledgers.vein.bestTimesMs.easy, 45000);
+});
+
+test('W6-S3-03 (CD-WF6-27): restartIssue() resets per-attempt assist counters and re-syncs relaxedTouched while preserving anti-laundering flags', () => {
+  // Case A: Relaxed -> disable Relaxed -> restartIssue() unlocks timer on restarted board
+  let now = Date.UTC(2026, 11, 4, 20, 0, 0);
+  const gA = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => now });
+  gA.setPrefs({ relaxedDefault: true });
+  gA.openDaily({ mode: 'classic', tier: 'easy' });
+  const cA = findFirstEmptyCell(gA.getState());
+  const solA = solveMvr(gA.getState().givens, 'classic');
+  gA.placeDigit(cA, solA[cA]);
+  now += 5000;
+  assert.equal(gA.getState().relaxedTouched, true);
+  assert.equal(gA.getState().elapsedMs, 0);
+
+  gA.setPrefs({ relaxedDefault: false });
+  assert.equal(gA.getState().relaxedTouched, true, 'Mid-run untoggling Relaxed keeps current attempt relaxed');
+  gA.restartIssue({ confirmed: true });
+  assert.equal(gA.getState().relaxedTouched, false, 'restartIssue() must re-sync relaxedTouched to current prefs.relaxedDefault');
+  assert.equal(gA.getState().restarted, true);
+  assert.equal(gA.getState().cleanInkEligible, false);
+  gA.placeDigit(cA, solA[cA]);
+  assert.equal(gA.getState().timerRunning, true, 'Restarted Timed board must start wall-clock timer on Move 1');
+  now += 3200;
+  assert.equal(gA.getState().elapsedMs, 3200);
+
+  // Case B: Restarting an assisted solved issue clears hintsUsed/nudgesUsed/proofreadCount for clean Practice Replay
+  const gB = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => now });
+  gB.openDaily({ mode: 'classic', tier: 'medium' });
+  const idB = gB.getState().puzzleInstanceId;
+  gB.requestHint();
+  gB.advanceHintToExplain();
+  gB.applyActiveHint();
+  gB.proofreadBoard({ confirmed: true });
+  assert.ok(gB.getState().nudgesUsed >= 1 && gB.getState().hintsUsed >= 1 && gB.getState().proofreadCount >= 1);
+  gB.solveActiveDirectlyForTest();
+
+  gB.restartIssue({ confirmed: true });
+  assert.equal(gB.getState().hintsUsed, 0, 'restartIssue() must reset hintsUsed');
+  assert.equal(gB.getState().nudgesUsed, 0, 'restartIssue() must reset nudgesUsed');
+  assert.equal(gB.getState().proofreadCount, 0, 'restartIssue() must reset proofreadCount');
+  assert.equal(gB.getState().attemptFlags[idB].everRestarted, true, 'attemptFlags.everRestarted must stay latched');
+  assert.equal(gB.getState().attemptFlags[idB].everAssisted, true, 'attemptFlags.everAssisted must stay latched');
+
+  const replayComp = gB.solveActiveDirectlyForTest();
+  assert.equal(replayComp.practiceReplay, true);
+  assert.equal(replayComp.cleanInk, false, 'Anti-laundering keeps cleanInk=false on restarted replay');
+  assert.equal(replayComp.restarted, true);
+  assert.equal(replayComp.hintsUsed, 0, 'Clean Practice Replay Share Card reports 0 hintsUsed');
+  assert.equal(replayComp.nudgesUsed, 0, 'Clean Practice Replay Share Card reports 0 nudgesUsed');
+  assert.equal(replayComp.proofreadCount, 0, 'Clean Practice Replay Share Card reports 0 proofreadCount');
+});
+
+test('W6-P-N02 (CD-WF6-26): syncAutoCheckErrors() maintains proofreadErrors across Undo/Redo, Erase+Undo, Slot Switch, Cold Reload, StorageEvent & Tab Conflict', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 4, 21, 0, 0);
+  const game = createGameState({ storage, dateKey: '2026-12-04', tabId: 'tab-1', nowFn: () => now });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  const c0 = findFirstEmptyCell(st0);
+  const wrongD = (sol[c0] % 9) + 1;
+
+  // Enable Auto-Check and place a wrong digit -> caret = 1
+  game.setPrefs({ autoCheck: true });
+  game.placeDigit(c0, wrongD);
+  assert.equal(game.getState().proofreadErrors[c0], 1);
+
+  // 1. Undo then Redo restores caret = 1
+  game.undo();
+  assert.equal(game.getState().grid[c0], 0);
+  assert.equal(game.getState().proofreadErrors[c0], 0);
+  game.redo();
+  assert.equal(game.getState().grid[c0], wrongD);
+  assert.equal(game.getState().proofreadErrors[c0], 1, 'Redo under Auto-Check must restore error caret');
+
+  // 2. Erase then Undo restores caret = 1
+  game.eraseCell(c0);
+  assert.equal(game.getState().grid[c0], 0);
+  assert.equal(game.getState().proofreadErrors[c0], 0);
+  game.undo();
+  assert.equal(game.getState().grid[c0], wrongD);
+  assert.equal(game.getState().proofreadErrors[c0], 1, 'Undo after Erase under Auto-Check must restore error caret');
+
+  // 3. Switch to Slot 1 (Vein Daily) and return to Slot 0 -> caret = 1 restored cleanly
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  assert.ok(game.getState().proofreadErrors.every((v) => v === 0));
+  game.switchToSlot(SLOT_CLASSIC_DAILY);
+  assert.equal(game.getState().grid[c0], wrongD);
+  assert.equal(game.getState().proofreadErrors[c0], 1, 'Switching back to draft slot under Auto-Check must hydrate error caret');
+
+  // 4. Cold reload from localStorage hydrates error caret immediately & on enterDesk() with 0 storage writes
+  let reloadWrites = 0;
+  const spyStorage = {
+    getItem: (k) => storage.getItem(k),
+    setItem: (k, v) => { reloadWrites += 1; storage.setItem(k, v); },
+    removeItem: (k) => storage.removeItem(k),
+  };
+  const reloaded = createGameState({ storage: spyStorage, dateKey: '2026-12-04', tabId: 'tab-2', nowFn: () => now });
+  assert.equal(reloaded.getState().grid[c0], wrongD);
+  assert.equal(reloaded.getState().proofreadErrors[c0], 1, 'Cold reload with Auto-Check ON must hydrate error caret');
+  reloaded.enterDesk();
+  assert.equal(reloaded.getState().proofreadErrors[c0], 1, 'enterDesk() keeps Auto-Check error caret hydrated');
+  assert.equal(reloadWrites, 0, 'Cold reload + enterDesk() must perform 0 localStorage writes');
+
+  // 5. Cross-tab storage event & resolveTabConflict hydrate Auto-Check carets cleanly
+  const otherTab = createGameState({ storage, dateKey: '2026-12-04', tabId: 'tab-other', nowFn: () => (now += 1000) });
+  let c1 = -1;
+  for (let i = c0 + 1; i < 81; i++) {
+    if (st0.givens[i] === 0) { c1 = i; break; }
+  }
+  const wrongD1 = (sol[c1] % 9) + 1;
+  otherTab.placeDigit(c1, wrongD1);
+  const rawFromOther = storage.getItem(SAVE_KEY);
+  const evRes = game.handleStorageEvent({ key: SAVE_KEY, newValue: rawFromOther });
+  assert.equal(evRes.kind, 'tab_conflict');
+  assert.equal(game.getState().proofreadErrors[c0], 1, 'StorageEvent keeps local wrong caret hydrated before conflict resolution');
+  game.resolveTabConflict('load_latest');
+  assert.equal(game.getState().proofreadErrors[c0], 1, 'resolveTabConflict(load_latest) preserves first wrong caret');
+  assert.equal(game.getState().proofreadErrors[c1], 1, 'resolveTabConflict(load_latest) hydrates remote wrong caret');
 });

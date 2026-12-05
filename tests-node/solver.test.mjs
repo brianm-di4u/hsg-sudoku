@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   CELL_COUNT,
+  HOUSES,
   IS_VEIN_CELL,
   M_ALPHA_BRIDGES,
   M_ALPHA_CELLS_SORTED,
@@ -1240,4 +1241,183 @@ test('W6-S3-06: Classic Expert & Vein Hard technique diversity quotas and minBuc
       }
     }
   }
+});
+
+test('W6-S3-04: Vein Turbot Fish (vein_two_string_kite & vein_skyscraper) emit exact bridgeHouse, veinRole & truthful <=155-char explanations', () => {
+  const no9 = maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+
+  // 1. vein_two_string_kite (weak_bridge): Row 3 {(3,3),(3,6)} & Col 2 {(5,2),(8,2)} -> (3,6)&(5,2) link strictly via M_alpha
+  const ovWeak = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 3) ovWeak[idx] = (c === 3 || c === 6) ? ALL_DIGITS_MASK : no9;
+      else if (c === 2) ovWeak[idx] = (r === 5 || r === 8) ? ALL_DIGITS_MASK : no9;
+      else ovWeak[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fWeak = makeCandidateFixture(ovWeak);
+  const hWeak = getSmartHint({ grid: fWeak.grid, hintEliminatedMask: fWeak.elim, mode: 'vein' });
+  assert.equal(hWeak.technique, 'vein_two_string_kite');
+  assert.equal(hWeak.veinRole, 'weak_bridge');
+  assert.equal(hWeak.bridgeHouse, VEIN_HOUSE_INDEX);
+  assert.match(hWeak.stage2.explainText, /link via the Thermal Vein/);
+  assert.ok(hWeak.stage2.explainText.length <= 155);
+
+  // 2. vein_two_string_kite (strong_pair): Row 0 {(0,0),(0,5)} & Thermal Vein {(1,1),(5,2)} -> (0,0)&(1,1) link via Box 1; free ends (0,5)&(5,2) eliminate at (0,2)? Wait: Row 0 has no other 9, so target is (5,5)!
+  const ovStrong = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0) ovStrong[idx] = (c === 0 || c === 5) ? ALL_DIGITS_MASK : no9;
+      else if (IS_VEIN_CELL[idx]) ovStrong[idx] = (idx === cellIndex(1, 1) || idx === cellIndex(5, 2)) ? ALL_DIGITS_MASK : no9;
+      else ovStrong[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fStrong = makeCandidateFixture(ovStrong);
+  const hStrong = getSmartHint({ grid: fStrong.grid, hintEliminatedMask: fStrong.elim, mode: 'vein' });
+  assert.equal(hStrong.technique, 'vein_two_string_kite');
+  assert.equal(hStrong.veinRole, 'strong_pair');
+  assert.equal(hStrong.bridgeHouse, 18); // Box 1
+  assert.equal(hStrong.houses[1], VEIN_HOUSE_INDEX);
+  assert.match(hStrong.stage2.explainText, /pairs in Row 1 & the Thermal Vein link via Box 1/);
+  assert.ok(hStrong.stage2.explainText.length <= 155);
+
+  // 3. vein_two_string_kite (target_peer): Row 6 {(6,1)[Vein],(6,6)[Box8]} & Col 8 {(5,8),(7,8)[Box8]}
+  //    Weak bridge is Classic Box 9 (index 26); target (3,6)[Vein] sees (6,1) via M_alpha & (5,8) via Box 5!
+  //    Remove classic intersection (5,1) so only Vein target (3,6) survives (ensuring Classic 2-String Kite does not preempt).
+  const ovTarget = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 6) ovTarget[idx] = (c === 1 || c === 6) ? ALL_DIGITS_MASK : no9;
+      else if (c === 8) ovTarget[idx] = (r === 5 || r === 7) ? ALL_DIGITS_MASK : no9;
+      else if (r === 5 && c === 1) ovTarget[idx] = no9;
+      else ovTarget[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fTarget = makeCandidateFixture(ovTarget);
+  const hTarget = getSmartHint({ grid: fTarget.grid, hintEliminatedMask: fTarget.elim, mode: 'vein' });
+  assert.equal(hTarget.technique, 'vein_two_string_kite');
+  assert.equal(hTarget.veinRole, 'target_peer');
+  assert.equal(hTarget.bridgeHouse, 26); // Box 9
+  assert.doesNotMatch(hTarget.stage2.explainText, /link via the Thermal Vein/, 'Must NOT falsely claim Classic pairs link via Thermal Vein');
+  assert.match(hTarget.stage2.explainText, /Row 7 & Column 9 link via Box 9, removing 9 via Thermal Vein from Row 4, Column 7/);
+  assert.ok(hTarget.stage2.explainText.length <= 155);
+
+  // 4. vein_skyscraper (weak_bridge): Row 2 {(2,0),(2,7)[Vein]} & Row 5 {(5,0)? no -> (5,2)[Vein],(5,5)} -> (2,7)&(5,2) link via M_alpha; free ends (2,0)&(5,5) eliminate at (2,5)? Row 2 lacks 9, so target is (5,0)? Row 5 lacks 9 -> use free ends (2,1)&(5,2)? Better: Row 2 {(2,4),(2,7)[Vein]} & Row 5 {(5,2)[Vein],(5,4)? no, (5,5)} -> free ends (2,4)&(5,5) share Box 1/4? (2,4) in Box 1, (5,5) in Box 4 -> common classic peers are (0,5),(1,5),(3,4),(4,4)!
+  const ovSkyWeak = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 2) ovSkyWeak[idx] = (c === 4 || c === 7) ? ALL_DIGITS_MASK : no9;
+      else if (r === 5) ovSkyWeak[idx] = (c === 2 || c === 5) ? ALL_DIGITS_MASK : no9;
+      else ovSkyWeak[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fSkyWeak = makeCandidateFixture(ovSkyWeak);
+  const hSkyWeak = getSmartHint({ grid: fSkyWeak.grid, hintEliminatedMask: fSkyWeak.elim, mode: 'vein' });
+  assert.equal(hSkyWeak.technique, 'vein_skyscraper');
+  assert.equal(hSkyWeak.veinRole, 'weak_bridge');
+  assert.equal(hSkyWeak.bridgeHouse, VEIN_HOUSE_INDEX);
+  assert.match(hSkyWeak.stage2.explainText, /Row 3 & Row 6 link via the Thermal Vein/);
+  assert.ok(hSkyWeak.stage2.explainText.length <= 155);
+
+  // 5. vein_skyscraper (target_peer): Row 3 {(3,2)[Box3],(3,6)[Box5,Vein]} & Row 7 {(7,2)[Box6],(7,5)[Box7]}
+  //    Weak bridge is Column 3 ((3,2)&(7,2)); roofs are (3,6)[Vein] & (7,5) with zero Classic intersections;
+  //    Vein target (1,5)[Vein] sees (3,6) via M_alpha & (7,5) via Column 6!
+  const ovSkyTgt = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 3) ovSkyTgt[idx] = (c === 2 || c === 6) ? ALL_DIGITS_MASK : no9;
+      else if (r === 7) ovSkyTgt[idx] = (c === 2 || c === 5) ? ALL_DIGITS_MASK : no9;
+      else ovSkyTgt[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fSkyTgt = makeCandidateFixture(ovSkyTgt);
+  const hSkyTgt = getSmartHint({ grid: fSkyTgt.grid, hintEliminatedMask: fSkyTgt.elim, mode: 'vein' });
+  assert.equal(hSkyTgt.technique, 'vein_skyscraper');
+  assert.equal(hSkyTgt.veinRole, 'target_peer');
+  assert.equal(hSkyTgt.bridgeHouse, 11); // Column 3
+  assert.match(hSkyTgt.stage2.explainText, /Row 4 & Row 8 link via Column 3, removing 9 via Thermal Vein from Row 2, Column 6/);
+  assert.ok(hSkyTgt.stage2.explainText.length <= 155);
+
+  // 6. Full semantic audit across all Vein Hard & Vein Expert seeds: zero false bridges, zero fallbacks, 100% Vein context
+  let checkedTurbot = 0;
+  for (const tier of ['hard', 'expert']) {
+    for (let i = 0; i < 64; i++) {
+      const g = decodeBankSeed('vein', tier, i);
+      const notes = new Uint16Array(81);
+      const elim = new Uint16Array(81);
+      for (let st = 0; st < 400; st++) {
+        let emp = 0;
+        for (let k = 0; k < 81; k++) if (g[k] === 0) emp++;
+        if (emp === 0) break;
+        const h = getSmartHint({ grid: g, manualNotes: notes, hintEliminatedMask: elim, mode: 'vein' });
+        assert.equal(h.stage0Kind, 'ok');
+        if (h.technique === 'vein_two_string_kite' || h.technique === 'vein_skyscraper') {
+          checkedTurbot++;
+          const txt = h.stage2.explainText;
+          assert.ok(txt.length <= 155, `Turbot prose >155c: ${txt}`);
+          assert.ok(txt.includes('Thermal Vein'), `Vein Turbot proof must explain Vein role: ${txt}`);
+          assert.doesNotMatch(txt, /Vein-Bridged (2-String Kite|Skyscraper) in /, `Degraded fallback emitted: ${txt}`);
+          assert.ok(Number.isInteger(h.bridgeHouse) && h.bridgeHouse >= 0 && h.bridgeHouse <= VEIN_HOUSE_INDEX);
+          const bSet = new Set(HOUSES[h.bridgeHouse].cells);
+          const inBridge = h.proofCells.filter((c) => bSet.has(c)).length;
+          assert.ok(inBridge >= 2, `bridgeHouse ${h.bridgeHouse} must contain >=2 proofCells on ${tier}#${i}`);
+          if (txt.includes('link via the Thermal Vein')) {
+            assert.equal(h.veinRole, 'weak_bridge');
+            assert.equal(h.bridgeHouse, VEIN_HOUSE_INDEX);
+            assert.ok(h.proofCells.filter((c) => IS_VEIN_CELL[c]).length >= 2);
+          }
+        }
+        applyHintStep({ grid: g, manualNotes: notes, hintEliminatedMask: elim, hint: h, pureNewsprint: false });
+      }
+    }
+  }
+  assert.ok(checkedTurbot >= 100, `Expected >=100 Vein Turbot steps audited (got ${checkedTurbot})`);
+});
+
+test('W6-S3-05: Curated vein/expert bank enforces cruxProgress>=0.25, maxVeinTier=4>=56/64, capped Vein Kite/Coloring & diverse T4 techniques', () => {
+  let lowCrux = 0;
+  let maxV4 = 0;
+  let vKite = 0;
+  let vSC = 0;
+  let vscMax = 0;
+  let sfOrEr = 0;
+  let sf = 0;
+  let er = 0;
+  let wings = 0;
+  const t4Seen = new Set();
+  for (let i = 0; i < 64; i++) {
+    const r = solveHuman(decodeBankSeed('vein', 'expert', i), 'vein');
+    assert.equal(r.solved, true);
+    assert.equal(r.maxTier, 4);
+    assert.ok(r.turn1Singles >= 2, `vein/expert#${i} turn1Singles=${r.turn1Singles} < 2`);
+    assert.ok(r.postCruxSingles <= 22, `vein/expert#${i} postCruxSingles=${r.postCruxSingles} > 22`);
+    if (r.cruxProgress < 0.25) lowCrux++;
+    if (r.maxVeinTier === 4) maxV4++;
+    const t = r.techniquesUsed;
+    if (t.vein_two_string_kite) vKite++;
+    if (t.vein_simple_coloring) {
+      vSC++;
+      if (t.vein_simple_coloring > vscMax) vscMax = t.vein_simple_coloring;
+    }
+    if (t.swordfish) sf++;
+    if (t.empty_rectangle) er++;
+    if (t.swordfish || t.empty_rectangle) sfOrEr++;
+    if (t.vein_xy_wing || t.vein_xyz_wing || t.vein_w_wing || t.xy_wing || t.xyz_wing || t.w_wing) wings++;
+    for (const k of Object.keys(t)) {
+      if (TECHNIQUE_META[k]?.tier === 4) t4Seen.add(k);
+    }
+  }
+  assert.equal(lowCrux, 0, `vein/expert must have 0/64 front-loaded seeds with cruxProgress < 0.25 (got ${lowCrux})`);
+  assert.ok(maxV4 >= 56, `vein/expert requires maxVeinTier === 4 on >= 56/64 seeds (got ${maxV4})`);
+  assert.ok(vKite <= 42, `vein/expert caps vein_two_string_kite <= 42/64 (got ${vKite})`);
+  assert.ok(vSC <= 36, `vein/expert caps vein_simple_coloring <= 36/64 (got ${vSC})`);
+  assert.ok(vscMax <= 4, `vein/expert caps per-seed vein_simple_coloring <= 4 (got ${vscMax})`);
+  assert.ok(sf >= 4 && er >= 8 && sfOrEr >= 12, `vein/expert requires richer Swordfish/ER (sf=${sf}, er=${er}, combined=${sfOrEr})`);
+  assert.ok(wings >= 48, `vein/expert requires strong Wing representation >= 48/64 (got ${wings})`);
+  assert.ok(t4Seen.size >= 8, `vein/expert requires >= 8 distinct T4 techniques (got ${t4Seen.size})`);
 });

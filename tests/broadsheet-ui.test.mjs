@@ -394,7 +394,7 @@ export const tests = [
         if (c.expectCompact || land.rightPaneW < 285) {
           t.equal(land.edLabel1, 'Med ▾', `${c.w}x${c.h} (<285px) collapses to Med ▾`);
           t.equal(land.edLabel2Hidden, true, `${c.w}x${c.h} (<285px) hides line 2`);
-          t.equal(land.veinTextHidden, true, `${c.w}x${c.h} (<285px) hides duplicate 0/9 text beside 3x3 Vein pip-seal`);
+          t.equal(land.veinTextHidden, false, `${c.w}x${c.h} (<285px) keeps compact 0/9 Vein count visible (W6-S4-05)`);
         }
       }
       await t.shot('w6s212-active-landscape-844x335');
@@ -408,7 +408,7 @@ export const tests = [
       }));
       t.equal(zoomCheck.compactAttr, 'true', '>=125% scale collapses landscape strip cleanly');
       t.equal(zoomCheck.edLabel1, 'Med ▾', '>=125% scale collapses edition button to Med ▾');
-      t.equal(zoomCheck.veinTextHidden, true, '>=125% scale hides duplicate 0/9 text');
+      t.equal(zoomCheck.veinTextHidden, false, '>=125% scale keeps compact 0/9 Vein count visible (W6-S4-05)');
 
       // Reset safe insets and largePrint
       await t.game('act', 'setPrefs', { largePrint: false });
@@ -656,7 +656,7 @@ export const tests = [
       t.equal(primer.onboardingWhisper?.kind, 'rung4', 'Alpha Fault Primer mounts Rung-4 whisper');
       await t.game('act', 'openDrawer', 'editions');
       const veinCopy = await t.page.textContent('#ed-vein-summary');
-      t.expect(veinCopy.includes('9 shaded squares form one extra 1–9 group'), 'Edition Switcher preserves Thermal Vein daily summary');
+      t.expect(veinCopy.includes('9 chamfered sage squares form one extra 1–9 group'), 'Edition Switcher preserves Thermal Vein chamfered-square summary (W6-S2-03)');
       await t.game('act', 'closeDrawer');
 
       // 5. Complete 1 solve -> Cover promotes Pure Newsprint chip + 1-line caption

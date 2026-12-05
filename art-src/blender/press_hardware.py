@@ -556,13 +556,13 @@ def prop_cedar_pencil():
     gold_stamp = mat_brushed_brass('gold_stamp', (0.94, 0.78, 0.36), rough=0.18, bump_strength=0.02)
 
     add_shadow_catcher(size=24.0, z=0.0)
-    R = 0.34
+    R = 0.20
     zc = R + 0.01
 
-    # Pencil lies along X axis: tip at x = -4.65, eraser end at x = +4.65
-    # 1) Hexagonal lacquered yellow cedar shaft: x in [-2.88, +3.04], strictly horizontal along X!
-    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=R, depth=5.92,
-                                        location=(0.08, 0.0, zc), rotation=(0, math.pi / 2, 0))
+    # Pencil lies along X axis: tip at x = -5.00, eraser end at x = +4.94 (~25:1 real #2 slenderness)
+    # 1) Hexagonal lacquered yellow cedar shaft: x in [-3.73, +3.75], strictly horizontal along X!
+    bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=R, depth=7.48,
+                                        location=(0.01, 0.0, zc), rotation=(0, math.pi / 2, 0))
     shaft = bpy.context.object
     shaft.name = 'pencil_shaft'
     # Rotate around world X (roll the hex facets) AFTER laying horizontal along X!
@@ -576,68 +576,68 @@ def prop_cedar_pencil():
         v.co.x = x0 * math.cos(a) - y0 * math.sin(a)
         v.co.y = x0 * math.sin(a) + y0 * math.cos(a)
     me.update()
-    smooth_bevel(shaft, 0.022, lacquer, segs=3)
+    smooth_bevel(shaft, 0.014, lacquer, segs=3)
 
     # Subtle stamped gold decorative trim lines along upper face of pencil
-    for y_off in (-0.055, 0.055):
+    for y_off in (-0.036, 0.036):
         bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.55, y_off, zc + R * 0.87))
         st = bpy.context.object
-        st.scale = (2.10, 0.011, 0.007)
+        st.scale = (3.20, 0.008, 0.005)
         st.data.materials.append(gold_stamp)
 
-    # 2) Sharpened raw cedar wood cone: x in [-4.05, -2.85]
-    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=R * 0.96, radius2=0.095, depth=1.22,
-                                    location=(-3.45, 0.0, zc), rotation=(0, -math.pi / 2, 0))
+    # 2) Sharpened raw cedar wood cone: x in [-4.58, -3.72]
+    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=R * 0.96, radius2=0.060, depth=0.88,
+                                    location=(-4.15, 0.0, zc), rotation=(0, -math.pi / 2, 0))
     cone = bpy.context.object
     cone.name = 'cedar_cone'
     cone.data.materials.append(cedar)
     bpy.ops.object.shade_smooth()
 
-    # 3) Sharp metallic-sheen #2 graphite core cone: x in [-4.62, -4.05]
-    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=0.098, radius2=0.018, depth=0.58,
-                                    location=(-4.33, 0.0, zc), rotation=(0, -math.pi / 2, 0))
+    # 3) Sharp metallic-sheen #2 graphite core cone: x in [-5.00, -4.58]
+    bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=0.062, radius2=0.012, depth=0.42,
+                                    location=(-4.79, 0.0, zc), rotation=(0, -math.pi / 2, 0))
     tip = bpy.context.object
     tip.name = 'graphite_core'
     tip.data.materials.append(graphite)
     bpy.ops.object.shade_smooth()
 
-    # 4) Crimped antique-brass ferrule: x in [+3.02, +3.96]
-    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=R * 0.99, depth=0.94,
-                                        location=(3.49, 0.0, zc), rotation=(0, math.pi / 2, 0))
+    # 4) Crimped antique-brass ferrule: x in [+3.74, +4.46]
+    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=R * 0.99, depth=0.72,
+                                        location=(4.10, 0.0, zc), rotation=(0, math.pi / 2, 0))
     fer = bpy.context.object
     fer.name = 'brass_ferrule'
     fer.data.materials.append(brass)
     bpy.ops.object.shade_smooth()
 
     # Twin raised brass crimp ridges + classic heritage-green ferrule band (Hot Springs mineral green!)
-    for xr in (3.12, 3.22, 3.74, 3.84):
-        bpy.ops.mesh.primitive_torus_add(major_radius=R * 0.99, minor_radius=0.022,
+    for xr in (3.82, 3.90, 4.30, 4.38):
+        bpy.ops.mesh.primitive_torus_add(major_radius=R * 0.99, minor_radius=0.014,
                                          location=(xr, 0.0, zc), rotation=(0, math.pi / 2, 0))
         rg = bpy.context.object
         rg.data.materials.append(brass)
         bpy.ops.object.shade_smooth()
 
-    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=R * 1.005, depth=0.22,
-                                        location=(3.48, 0.0, zc), rotation=(0, math.pi / 2, 0))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=R * 1.006, depth=0.17,
+                                        location=(4.10, 0.0, zc), rotation=(0, math.pi / 2, 0))
     gb = bpy.context.object
     gb.data.materials.append(green_band)
     bpy.ops.object.shade_smooth()
 
-    # 5) Rounded matte coral-pink rubber eraser nub: x in [+3.95, +4.65]
-    bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=R * 0.92, depth=0.46,
-                                        location=(4.18, 0.0, zc), rotation=(0, math.pi / 2, 0))
+    # 5) Rounded matte coral-pink rubber eraser nub: x in [+4.45, +4.94]
+    bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=R * 0.92, depth=0.36,
+                                        location=(4.63, 0.0, zc), rotation=(0, math.pi / 2, 0))
     eb = bpy.context.object
     eb.data.materials.append(eraser)
     bpy.ops.object.shade_smooth()
     bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=R * 0.92,
-                                         location=(4.40, 0.0, zc))
+                                         location=(4.81, 0.0, zc))
     ec = bpy.context.object
     ec.scale.x = 0.62
     ec.data.materials.append(eraser)
     bpy.ops.object.shade_smooth()
 
-    camera_lights(10.0, (0.0, -0.02), key_energy=1150, tilt_deg=6.0, crisp_shadow=True)
-    render('prop-cedar-pencil', 1024, 192)
+    camera_lights(10.6, (0.0, -0.02), key_energy=1150, tilt_deg=6.0, crisp_shadow=True)
+    render('prop-cedar-pencil', 1024, 112)
 
 
 # ------------------------------------------------------------------ 8: Two-Tone Vulcanized Bevel Eraser
@@ -769,7 +769,7 @@ def build_action_key(name, face_col, rim_col, dark_rim_col, face_rough=0.19, fac
     reset(samples=96)
     brass = mat_brushed_brass('act_brass', rim_col, rough=0.22, bump_strength=0.05)
     brass_dk = mat_brushed_brass('act_brass_dk', dark_rim_col, rough=0.35, bump_strength=0.04)
-    face = mat_enamel('act_face', face_col, rough=face_rough, coat=face_coat, coat_rough=0.08, metallic=face_metal)
+    face = mat_enamel('act_face', face_col, rough=face_rough, coat=face_coat, coat_rough=0.24, metallic=face_metal)
     plunger = mat_brushed_brass('act_stem', (0.14, 0.11, 0.08), rough=0.45, bump_strength=0.02)
 
     add_shadow_catcher(size=10.0, z=0.0)
@@ -796,7 +796,7 @@ def action_key_ivory():
 def action_key_ebony():
     build_action_key('action-key-ebony',
                      face_col=(0.065, 0.052, 0.044), rim_col=(0.80, 0.60, 0.27), dark_rim_col=(0.35, 0.24, 0.10),
-                     face_rough=0.17, face_coat=0.90)
+                     face_rough=0.30, face_coat=0.35)
 
 
 def action_key_gold():

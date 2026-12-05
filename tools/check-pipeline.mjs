@@ -889,17 +889,22 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         } else if ('opaquePaperInteriorPx' in entry && entry.opaquePaperInteriorPx !== 0) {
           failures.push(`CD-WF6-05 violation: ${entry.file} has opaquePaperInteriorPx=${entry.opaquePaperInteriorPx} (must be 0)`);
         }
-        // W6-S1-01 HABS drab-gray tufa hue guardrail for clip-geology
-        if (specItem && specItem.hueGuard === 'habs-drab-tufa') {
+        // W6-S1-01 HABS drab-gray tufa hue guardrail & gouache saturation floor
+        if (specItem && (specItem.hueGuard === 'habs-drab-tufa' || typeof specItem.minMeanSat === 'number')) {
           const ha = entry.hueAudit;
-          if (!ha || typeof ha.orangeSharePct !== 'number' || typeof ha.turquoiseSharePct !== 'number') {
+          if (!ha || typeof ha.orangeSharePct !== 'number' || typeof ha.turquoiseSharePct !== 'number' || typeof ha.meanSat !== 'number') {
             failures.push(`W6-S1-01 violation: ${entry.file} missing hueAudit metadata (run npm run pack:art)`);
           } else {
-            if (ha.orangeSharePct >= 1.0) {
-              failures.push(`W6-S1-01 violation: ${entry.file} Yellowstone-orange share ${ha.orangeSharePct}% >= 1.0% (CD-WF3-05 drab-gray tufa required)`);
+            if (specItem.hueGuard === 'habs-drab-tufa') {
+              if (ha.orangeSharePct >= 1.0) {
+                failures.push(`W6-S1-01 violation: ${entry.file} Yellowstone-orange share ${ha.orangeSharePct}% >= 1.0% (CD-WF3-05 drab-gray tufa required)`);
+              }
+              if (ha.turquoiseSharePct >= 1.0) {
+                failures.push(`W6-S1-01 violation: ${entry.file} bright turquoise share ${ha.turquoiseSharePct}% >= 1.0% (CD-WF3-05 drab-gray tufa required)`);
+              }
             }
-            if (ha.turquoiseSharePct >= 1.0) {
-              failures.push(`W6-S1-01 violation: ${entry.file} bright turquoise share ${ha.turquoiseSharePct}% >= 1.0% (CD-WF3-05 drab-gray tufa required)`);
+            if (typeof specItem.minMeanSat === 'number' && ha.meanSat < specItem.minMeanSat) {
+              failures.push(`W6-S1-01 violation: painted plate ${entry.file} meanSat=${ha.meanSat} < ${specItem.minMeanSat} (monochrome engraving drift banned)`);
             }
           }
         }
@@ -1308,6 +1313,30 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     const retiredArtMatch = cssSrc.match(/\[data-art="1"\][^{]*\.keycap-digit\.keycap--retired\s*\{([^}]*)\}/);
     if (retiredArtMatch && /opacity\s*:\s*0?\.[0-8]/i.test(retiredArtMatch[1]) && /brightness\(/i.test(retiredArtMatch[1])) {
       failures.push('W6-S4-01 / CD-WF6-22 violation: retired art-mode digit keycaps must not stack whole-element opacity + brightness() dimming');
+    }
+    // 4. CD-WF6-25 / W6-S4-02: Muted slider must not dim whole container via opacity < 0.9, and [aria-checked="true"] must be styled in standard + forced-colors
+    const mutedSliderBlocks = [...cssSrc.matchAll(/\.pica-slider-wrap\[data-muted="true"\][^{]*\{([^}]*)\}/g)];
+    for (const ms of mutedSliderBlocks) {
+      const opMatch = ms[1].match(/opacity\s*:\s*(0?\.\d+)/i);
+      if (opMatch && Number(opMatch[1]) < 0.9) {
+        failures.push(`CD-WF6-25 / W6-S4-02 violation: .pica-slider-wrap[data-muted="true"] applies opacity:${opMatch[1]} < 0.9`);
+      }
+    }
+    if (!/\.keycap\[aria-checked="true"\]/.test(cssSrc)) {
+      failures.push('CD-WF6-25 / W6-S4-02 violation: missing .keycap[aria-checked="true"] styling in broadsheet.css');
+    }
+    const forcedColorsIdx = cssSrc.indexOf('forced-colors:active') >= 0
+      ? cssSrc.indexOf('forced-colors:active')
+      : cssSrc.indexOf('forced-colors: active');
+    if (forcedColorsIdx >= 0 && !/aria-checked="true"/.test(cssSrc.slice(forcedColorsIdx))) {
+      failures.push('CD-WF6-25 / W6-S4-02 violation: @media (forced-colors: active) missing [aria-checked="true"] parity');
+    }
+    // 5. CD-WF6-30 / W6-S6-01: No CSS tabletop url() background rules on mobile_landscape
+    const mobileLandMatches = [...cssSrc.matchAll(/@media[^{]*max-height\s*:\s*520px[^{]*\{([\s\S]*?\n\})/g)];
+    for (const ml of mobileLandMatches) {
+      if (/url\([^)]*(?:veranda-table|table-walnut-night)\.webp/i.test(ml[1])) {
+        failures.push('CD-WF6-30 / W6-S6-01 violation: mobile_landscape CSS must not bind desktop tabletop WebP url() backgrounds');
+      }
     }
   }
   const uiJsPath = path.join(srcDir, 'ui', 'broadsheet-ui.js');

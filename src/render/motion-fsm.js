@@ -8,22 +8,23 @@ import { advanceAnimClock, rigContext as defaultRigContext, setAnimClock, update
 import { hitTestBoardPoint } from './layout-metrics.js';
 import { NOTE_DURATIONS_MS, getAudioStrokeLut, getEffectiveDurationMs, selectGlyphVariant } from './glyph-rigs.js';
 
-const mirror = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((k) => [k, k])));
-const enumIdx = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((k, i) => [k, i])));
+const F = Object.freeze, { max, min } = Math;
+const mirror = (s) => F(Object.fromEntries(s.split(' ').map((k) => [k, k])));
+const enumIdx = (s) => F(Object.fromEntries(s.split(' ').map((k, i) => [k, i])));
 
 export const DESK_PHASES = mirror('COVER_IDLE FOLD_OPENING DESK_READY_MOVE0 DESK_ACTIVE HINT_INSPECT_A HINT_INSPECT_B PAUSED_CURTAIN VICTORY_ANTICIPATE VICTORY_STAMP_IMPACT VICTORY_RIBBON_SETTLE SOLVED_SUMMARY');
 export const CELL_STATES = enumIdx('IDLE_EMPTY DRAWING_DIGIT SETTLED_PLAYER REPLACING_DIGIT DRAWING_NOTE SETTLED_NOTES TOGGLING_NOTE ERASING SETTLED_GIVEN GIVEN_BENIGN_SELECT GIVEN_REFUSE_DETENT BULK_MUTATION_FOLD');
 export const HAND_MODES = mirror('HAND_HIDDEN NIB_WRITING ERASER_RUBBING');
 export const CANCEL_PRIORITY = enumIdx('L0_SYSTEM_BARRIER L1_BULK_STATE_MUTATION L2_DIRECT_PLAYER_INPUT L3_DIAGNOSTIC_FEEDBACK L4_CEREMONIAL_AFFIRMATION L5_PASSIVE_AMBIENT');
-export const SELECTION_SOURCES = Object.freeze({ AUTO: 'auto', USER: 'user' });
-export const INPUT_STYLES = Object.freeze({ SMART: 'smart', DIGIT_FIRST: 'digit_first', CELL_FIRST: 'cell_first' });
-export const INPUT_TIMING = Object.freeze({
+export const SELECTION_SOURCES = F({ AUTO: 'auto', USER: 'user' });
+export const INPUT_STYLES = F({ SMART: 'smart', DIGIT_FIRST: 'digit_first', CELL_FIRST: 'cell_first' });
+export const INPUT_TIMING = F({
   touchSlopPx: 12, mouseSlopPx: 14, longPressDeadZoneMs: 120, longPressLockMs: 320,
   doubleTapWindowMs: 280, keycapDepressMs: 40, touchClickDedupMs: 450,
   arrowRepeatInitialMs: 220, arrowRepeatFloorMs: 65, undoRepeatInitialMs: 320, undoRepeatFloorMs: 90,
 });
 
-export const FSM_TIMING = Object.freeze({
+export const FSM_TIMING = F({
   strokePoolSize: 8, notePoolSize: 12, bulkFoldThreshold: 3, bulkSettleMs: 90, bulkRubAudioMs: 220,
   audioChokeMs: 11, eraserDurationMs: 165, nibFlickLiftMs: 45, nibFinalTuckMs: 15,
   givenRefusalStdMs: 70, givenRefusalRmMs: MATERIAL_CONFIG.rmRefusalDurationMs,
@@ -52,41 +53,38 @@ const badCell = (c) => c < 0 || c >= CELL_COUNT;
 const badDigit = (d) => d < 1 || d > 9;
 
 export function resolveEffectiveReducedMotion(motionPref, osPrefersReduced) {
-  return motionPref === 'reduced' ? true : (motionPref === 'full' ? false : Boolean(osPrefersReduced));
+  return motionPref === 'reduced' ? true : (motionPref === 'full' ? false : !!osPrefersReduced);
 }
 
 export function resolveSameDigitAction({ digit, cellDigit, isGiven, pencilMode, digitFirstLocked = 0 }) {
   const d = digit | 0, cur = cellDigit | 0;
   if (badDigit(d)) return act('invalid', false, false);
-  if (pencilMode) {
-    if (isGiven) return act('refuse_given', false, false);
-    return cur > 0 ? act('noop_occupied_cell', false, false, { cellDigit: cur }) : act('toggle_note', true, true);
-  }
+  if (pencilMode) return isGiven ? act('refuse_given', false, false) : (cur > 0 ? act('noop_occupied_cell', false, false, { cellDigit: cur }) : act('toggle_note', true, true));
   if (isGiven) return cur === d ? act('noop_matching_given', false, false, { suppressRefusal: true }) : act('refuse_given', false, false);
   if (cur === d) return digitFirstLocked === d ? act('toggle_erase', true, true) : act('noop_same_digit', false, false);
   return act('place_digit', true, true, { replacing: cur !== 0 });
 }
 
 export function computeLongPressCharge(heldMs) {
-  const h = Math.max(0, Number(heldMs) || 0);
+  const h = max(0, Number(heldMs) || 0);
   if (h < K.longPressDeadZoneMs) return { charge: 0, activeBar: false, locked: false };
-  return { charge: Math.min(1, (h - K.longPressDeadZoneMs) / (K.longPressLockMs - K.longPressDeadZoneMs)), activeBar: true, locked: h >= K.longPressLockMs };
+  return { charge: min(1, (h - K.longPressDeadZoneMs) / (K.longPressLockMs - K.longPressDeadZoneMs)), activeBar: true, locked: h >= K.longPressLockMs };
 }
 
 export function computeRepeatIntervalMs(kind, repeatCount = 0) {
   const isArr = kind === 'arrow';
-  return Math.max(isArr ? K.arrowRepeatFloorMs : K.undoRepeatFloorMs, Math.round((isArr ? K.arrowRepeatInitialMs : K.undoRepeatInitialMs) * Math.pow(0.76, Math.max(0, repeatCount | 0))));
+  return max(isArr ? K.arrowRepeatFloorMs : K.undoRepeatFloorMs, Math.round((isArr ? K.arrowRepeatInitialMs : K.undoRepeatInitialMs) * (0.76 ** max(0, repeatCount | 0))));
 }
 
 export function evalVictoryTimeline(elapsedMs, reducedMotion = false) {
-  const t = Math.max(0, Number(elapsedMs) || 0);
+  const t = max(0, Number(elapsedMs) || 0);
   const mk = (phase, stampVisible, stampContact, scaleX, scaleY, ribbonSettled, canSkip, done, flipStarted) =>
     ({ phase, stampVisible, stampContact, scaleX, scaleY, boardShiftPx: 0, ribbonSettled, canSkip, done, flipStarted, beat2RailReady: flipStarted });
   if (reducedMotion) return mk(P.SOLVED_SUMMARY, true, true, 1, 1, true, false, true, true);
   if (t < T.victoryDropStartMs) return mk(P.VICTORY_ANTICIPATE, false, false, 1.28, 1.28, false, false, false, false);
   if (t < T.victoryReleaseEndMs) {
     let sx = 1, sy = 1;
-    if (t < T.victoryPlatenContactMs) { const p = (t - T.victoryDropStartMs) / 55; sx = sy = 1.28 - 0.32 * p * p * p; }
+    if (t < T.victoryPlatenContactMs) { const p = (t - T.victoryDropStartMs) / 55; sx = sy = 1.28 - 0.32 * p ** 3; }
     else if (t < T.victoryPlatenDwellEndMs) { sx = 1.02; sy = 0.94; }
     else { const p = (t - T.victoryPlatenDwellEndMs) / 55; sx = 1.02 - 0.02 * p; sy = 0.94 + 0.06 * p; }
     return mk(P.VICTORY_STAMP_IMPACT, true, t >= T.victoryPlatenContactMs, sx, sy, false, false, false, false);
@@ -107,10 +105,10 @@ export function createMotionFsm(o = {}) {
   const onRmChange = typeof o.onReducedMotionChange === 'function' ? o.onReducedMotionChange : null;
   const onDismissBoardFullConflict = typeof o.onDismissBoardFullConflict === 'function' ? o.onDismissBoardFullConflict : null;
   const attachWinHideDefault = o.attachWindowHide !== undefined ? Boolean(o.attachWindowHide) : true;
-  const hasCustomWallNow = typeof o.wallNowFn === 'function';
-  const readWallNow = hasCustomWallNow
-    ? o.wallNowFn
-    : () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const customWallNow = typeof o.wallNowFn === 'function' ? o.wallNowFn : (typeof o.nowFn === 'function' ? o.nowFn : null);
+  const hasCustomWallNow = customWallNow !== null;
+  const readWallNow = customWallNow
+    || (() => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()));
   const setTimer = typeof o.setTimeout === 'function' ? o.setTimeout : setTimeout;
   const clearTimer = typeof o.clearTimeout === 'function' ? o.clearTimeout : clearTimeout;
 
@@ -172,7 +170,7 @@ export function createMotionFsm(o = {}) {
 
   function logAu(e) { if (aLog.length >= 64) aLog.shift(); aLog.push(e); }
   function emit(cueId, payload = {}) {
-    const e = { cueId, timeMs: now(), suppressedLive: muteLive, reducedMotion: rig.reducedMotion, ...payload };
+    const e = { cueId, timeMs: inputNowMs(), suppressedLive: muteLive, reducedMotion: rig.reducedMotion, ...payload };
     logAu(e);
     if (au) { if (muteLive) au.logTrace?.(e); else au.playCue?.(cueId, e); }
     return e;
@@ -188,11 +186,16 @@ export function createMotionFsm(o = {}) {
     tel.bakeCalls++;
     if (typeof cb === 'function') cb(cell);
     if (paint) cv?.repaintCell?.(cell);
-    if (cell >= 0 && cell < CELL_COUNT) { cst[cell] = nextState; cUntil[cell] = 0; }
+    if (!badCell(cell)) { cst[cell] = nextState; cUntil[cell] = 0; }
   }
 
+  function hideHand() { hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0; }
+  function chokeCell(cell) {
+    for (const s of sPool) if (s.active && s.cell === cell) { s.active = false; s.onComplete = null; choke(cell, 'stroke'); }
+    for (const n of nPool) if (n.active && n.cell === cell) { n.active = false; n.onComplete = null; choke(cell, 'note'); }
+  }
   function resetOv() {
-    hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0;
+    hideHand();
     ov.veinResonanceUntilMs = ov.conflictUntilMs = ov.proofreadUntilMs = ov.sweepUntilMs = 0;
     ov.rung4Active = false; ov.rung4UntilMs = ov.digitRetireUntilMs = ov.bulkSettleUntilMs = 0;
   }
@@ -358,10 +361,12 @@ export function createMotionFsm(o = {}) {
     return ok({ closed, autoResumed: false, phase });
   }
 
-  function openHintInspect({ stage = 1, compactSheet = true } = {}) {
-    hStage = stage; h3Arm = stage >= 2 ? inputNowMs() + T.hintStage3DebounceMs : 0; ov.rung4Active = false;
+  function openHintInspect(opts = {}) {
+    const st = opts?.stage ?? 1, compactSheet = opts?.compactSheet ?? true;
+    hStage = st; h3Arm = st >= 2 ? inputNowMs() + T.hintStage3DebounceMs : 0; ov.rung4Active = false;
     setPhase(compactSheet ? P.HINT_INSPECT_A : P.HINT_INSPECT_B);
-    emit(stage >= 2 ? 'sfx_hint_explain' : 'sfx_hint_nudge', { stage });
+    if (st === 0) emit('sfx_paper_fold', { kind: 'stage0_diagnostic', stage: 0 });
+    else emit(st >= 2 ? 'sfx_hint_explain' : 'sfx_hint_nudge', { stage: st });
     return ok({ phase, stage: hStage, stage3ArmAtMs: h3Arm });
   }
 
@@ -389,10 +394,10 @@ export function createMotionFsm(o = {}) {
     if (badCell(cell) || badDigit(digit)) return fail('invalid_arg');
     clearHintOnMutation();
     ov.rung4Active = false; markFirstMoveArmed();
-    const t = now();
-    const interInputMs = Number.isFinite(lastStrokeMs) ? Math.max(0, t - lastStrokeMs) : 999;
+    const t = now(), it = inputNowMs();
+    const interInputMs = Number.isFinite(lastStrokeMs) ? Math.max(0, it - lastStrokeMs) : 999;
     streak = interInputMs <= T.cascadeInterInputMs ? streak + 1 : 1;
-    lastStrokeMs = t;
+    lastStrokeMs = it;
 
     const variant = selectGlyphVariant(puzzleInstanceId, cell, digit);
     const kOpts = { isFinal81st, cascadeStreak: streak, interInputMs };
@@ -454,7 +459,7 @@ export function createMotionFsm(o = {}) {
     const t = now(); tel.bulkFolds++;
     const set = new Set(cells);
     clearPool(sPool, (s) => set.has(s.cell)); clearPool(nPool, (n) => set.has(n.cell));
-    hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0;
+    hideHand();
     const settleMs = rig.reducedMotion ? 0 : T.bulkSettleMs;
     ov.bulkSettleUntilMs = settleMs > 0 ? t + settleMs : 0;
     for (const c of cells) if (!badCell(c)) { cst[c] = settleMs > 0 ? C.BULK_MUTATION_FOLD : C.IDLE_EMPTY; cUntil[c] = ov.bulkSettleUntilMs; }
@@ -481,8 +486,7 @@ export function createMotionFsm(o = {}) {
     if (cells.length > T.bulkFoldThreshold || opts.forceBulkFold) return commitBulkMutation(cells, { kind: opts.kind || 'erase_bulk', playBroadRub: true });
     const t = now();
     for (const c of cells) {
-      for (const s of sPool) if (s.active && s.cell === c) { s.active = false; s.onComplete = null; choke(c, 'stroke'); }
-      for (const n of nPool) if (n.active && n.cell === c) { n.active = false; n.onComplete = null; choke(c, 'note'); }
+      chokeCell(c);
       cst[c] = rig.reducedMotion ? C.IDLE_EMPTY : C.ERASING;
       cUntil[c] = rig.reducedMotion ? 0 : t + T.eraserDurationMs;
     }
@@ -500,21 +504,19 @@ export function createMotionFsm(o = {}) {
   function commitUndoRedo({ cells = [], burstDepth = 1, isRedo = false } = {}) {
     clearHintOnMutation();
     const cellList = Array.isArray(cells) ? cells : [];
-    const t = now(), allow = (t - lastUndoMs) >= T.undoAudioMinIntervalMs;
+    const it = inputNowMs(), allow = (it - lastUndoMs) >= T.undoAudioMinIntervalMs;
     if (cellList.length > T.bulkFoldThreshold || burstDepth > T.undoBurstFoldCount) {
       const res = commitBulkMutation(cellList, { kind: isRedo ? 'redo_burst' : 'undo_burst', playBroadRub: allow });
-      if (allow) lastUndoMs = t;
+      if (allow) lastUndoMs = it;
       return { ...res, isRedo, audioThrottled: !allow };
     }
     if (cellList.length > 0) {
       const set = new Set(cellList);
-      for (const s of sPool) if (s.active && set.has(s.cell)) { s.active = false; s.onComplete = null; choke(s.cell, 'stroke'); }
-      for (const n of nPool) if (n.active && set.has(n.cell)) { n.active = false; n.onComplete = null; choke(n.cell, 'note'); }
-      if (hand.mode !== H.HAND_HIDDEN && set.has(hand.cell)) { hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0; }
-      for (const c of cellList) if (!badCell(c)) { cst[c] = C.IDLE_EMPTY; cUntil[c] = 0; }
+      for (const c of cellList) { chokeCell(c); if (!badCell(c)) { cst[c] = C.IDLE_EMPTY; cUntil[c] = 0; } }
+      if (hand.mode !== H.HAND_HIDDEN && set.has(hand.cell)) hideHand();
       cv?.repaintCells?.(cellList);
     }
-    if (allow) { lastUndoMs = t; emit('sfx_undo_redo', { isRedo, cellCount: cellList.length }); }
+    if (allow) { lastUndoMs = it; emit('sfx_undo_redo', { isRedo, cellCount: cellList.length }); }
     return ok({ folded: false, isRedo, audioThrottled: !allow, cellCount: cellList.length });
   }
 
@@ -534,8 +536,9 @@ export function createMotionFsm(o = {}) {
   }
 
   function triggerFocusSelect(cell, { isGiven = false, mode = 'classic', prevCell = -1 } = {}) {
-    const t = now(), cps = 1000 / (Number.isFinite(lastNavMs) ? Math.max(1, t - lastNavMs) : 999);
-    lastNavMs = t; ov.focusCell = cell;
+    const t = now(), it = inputNowMs();
+    const cps = 1000 / (Number.isFinite(lastNavMs) ? Math.max(1, it - lastNavMs) : 999);
+    lastNavMs = it; ov.focusCell = cell;
     if (isGiven && !badCell(cell)) { cst[cell] = C.GIVEN_BENIGN_SELECT; cUntil[cell] = 0; }
     if (isVeinMode(mode) && !rig.pureNewsprint && cell >= 0 && IS_VEIN_CELL[cell] === 1) {
       ov.veinResonanceSnapped = rig.reducedMotion || cps > T.veinResonanceVelocitySnapCps;
@@ -573,7 +576,7 @@ export function createMotionFsm(o = {}) {
 
   function triggerHouseSweeps(houseEvents = [], { conflictFirst = true } = {}) {
     if (!houseEvents?.length) return ok({ fired: 0 });
-    if (solved || hStage >= 1 || (rig.pureNewsprint && !conflictFirst) || inHint() || phase === P.VICTORY_ANTICIPATE) {
+    if (solved || hStage >= 1 || (rig.pureNewsprint && !conflictFirst) || phase === P.VICTORY_ANTICIPATE) {
       return ok({ fired: 0, suppressed: true });
     }
     const t = now();
@@ -759,19 +762,14 @@ export function createMotionFsm(o = {}) {
     return ok({ selectedCell: sel, selectionSource: selSrc, armedClock: false });
   }
 
+  const clearSel = () => { sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc); };
   function selectCell(cell, { source = S.USER, toggleDeselect = true } = {}) {
     ov.rung4Active = false;
-    if (badCell(cell)) {
-      sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc);
-      return ok({ selectedCell: -1, selectionSource: selSrc, deselected: true });
-    }
+    if (badCell(cell)) { clearSel(); return ok({ selectedCell: -1, selectionSource: selSrc, deselected: true }); }
     const info = readBoard();
     if (cell === sel && dfLock === 0) {
       if (selSrc === S.AUTO) { selSrc = S.USER; onAction?.onSelectChange?.(cell, selSrc); return selRes(true, false); }
-      if (toggleDeselect) {
-        sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc);
-        return selRes(false, true);
-      }
+      if (toggleDeselect) { clearSel(); return selRes(false, true); }
       return selRes(false, false);
     }
     const prevCell = sel; sel = cell; selSrc = source === S.AUTO ? S.AUTO : S.USER;
@@ -895,7 +893,8 @@ export function createMotionFsm(o = {}) {
     const hit = hitCell(cell, x, y, metrics);
     if (hit < 0) return fail('out_of_bounds');
     ov.rung4Active = false;
-    const collapsedHintA = phase === P.HINT_INSPECT_A ? (collapseHintToLivePad(), true) : false;
+    const isTwoStateDock = !metrics?.hintDockMode || metrics.hintDockMode === 'two_state';
+    const collapsedHintA = (phase === P.HINT_INSPECT_A && isTwoStateDock) ? (collapseHintToLivePad(), true) : false;
     let dismissedBoardFullConflict = false;
     if (readBoard()?.consultDock?.kind === 'BOARD_FULL_CONFLICT') {
       gs?.dismissConsultDock?.();
@@ -922,24 +921,23 @@ export function createMotionFsm(o = {}) {
   function boardPointerUp({ pointerId, x = 0, y = 0, cell, metrics = null } = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
     const { type, glide, cancel, sCell, lCell, hitA, dismissedConflict } = bPtr;
+    const meta = { collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict };
     clearBPtr();
     if (type === 'touch') lastTouchMs = inputNowMs();
-    if (cancel) return ok({ cancelledBySlop: true, inscribed: false, collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict });
+    if (cancel) return ok({ cancelledBySlop: true, inscribed: false, ...meta });
     const hit = hitCell(cell, x, y, metrics), fin = hit >= 0 ? hit : (glide ? lCell : sCell);
     if (glide) {
       if (fin >= 0) selectCell(fin, { source: S.USER, toggleDeselect: false });
-      return ok({ glidedToCell: fin, inscribed: false, collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict, selectedCell: sel, selectionSource: selSrc });
+      return ok({ glidedToCell: fin, inscribed: false, ...meta, selectedCell: sel, selectionSource: selSrc });
     }
     if (dfLock > 0) {
       lastTap.boardAct = true;
-      if (!badCell(fin) && (readBoard().givens?.[fin] | 0) === 0) {
-        sel = fin; selSrc = S.USER; ov.focusCell = fin;
-      }
-      return { ...executeDigitOnCell(fin, dfLock), collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict, cell: fin, selectedCell: sel, selectionSource: selSrc, digitFirstLocked: dfLock };
+      if (!badCell(fin) && (readBoard().givens?.[fin] | 0) === 0) { sel = fin; selSrc = S.USER; ov.focusCell = fin; }
+      return { ...executeDigitOnCell(fin, dfLock), ...meta, cell: fin, selectedCell: sel, selectionSource: selSrc, digitFirstLocked: dfLock };
     }
     return type === 'mouse'
-      ? ok({ collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict, selectedCell: sel, selectionSource: selSrc, committedOnDown: true })
-      : { ...selectCell(fin, { source: S.USER, toggleDeselect: true }), collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict };
+      ? ok({ ...meta, selectedCell: sel, selectionSource: selSrc, committedOnDown: true })
+      : { ...selectCell(fin, { source: S.USER, toggleDeselect: true }), ...meta };
   }
 
   const boardPointerCancel = ({ pointerId } = {}) => cancelPtr(bPtr, clearBPtr, { controlsPointerId: cPtr.id }, pointerId);

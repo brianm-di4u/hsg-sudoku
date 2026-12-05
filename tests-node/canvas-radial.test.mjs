@@ -51,6 +51,12 @@ import {
 } from '../src/render/broadsheet-canvas.js';
 import { getEffectiveDurationMs } from '../src/render/glyph-rigs.js';
 import { DESK_PHASES, createMotionFsm } from '../src/render/motion-fsm.js';
+import {
+  DESK_PROP_BINDINGS,
+  createArtLoader,
+  shouldLoadNightTable,
+  shouldLoadVeranda,
+} from '../src/render/art-loader.js';
 import { runPipelineChecks } from '../tools/check-pipeline.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1151,4 +1157,281 @@ test('W6-S4-01: settledBoardCache refreshes same-digit match washes (selDigit) a
   assert.equal(hasNoteInCell(settledCanvas._ctx.ops, 51), true, 'peer cell 51 derived-mask note 7 must resurface on non-selected erase');
 
   engine.dispose();
+});
+
+// ============================================================================
+// Wave-7 Track B Regressions: W6-S5-06, W6-S4-06, W6-S6-01 & W6-S6-02
+// ============================================================================
+
+test('W6-S5-06: Switching selection directly between two cells holding the SAME digit repaints 1.5px baseline on both without full rebuild', () => {
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', reducedMotion: true, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({
+    createCanvas: harness.createCanvas,
+    rigContext: rig,
+    nowFn: () => rig.animClockMs,
+  });
+
+  const mDesk = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(mDesk);
+
+  // Two non-peer cells (0 and 20) both hold digit 5
+  const grid = new Uint8Array(CELL_COUNT);
+  const givens = new Uint8Array(CELL_COUNT);
+  givens[0] = 5; grid[0] = 5;
+  givens[20] = 5; grid[20] = 5;
+  const state = {
+    puzzleInstanceId: 'w6-s5-06-same-digit-sel',
+    mode: 'classic',
+    grid,
+    givens,
+    manualNotes: new Uint16Array(CELL_COUNT),
+    smudges: new Uint8Array(CELL_COUNT),
+    conflicts: new Uint8Array(CELL_COUNT),
+    proofreadErrors: new Uint8Array(CELL_COUNT),
+    selectedCell: 0,
+    digitFirstLocked: 0,
+    conflictFirst: true,
+    activeHint: null,
+  };
+
+  engine.setBoardState(state);
+  const settledCanvas = harness.canvases.find((cv) => cv !== engine.boardCanvas && cv.width === Math.round(mDesk.boardPx * mDesk.effectiveDpr));
+  assert.ok(settledCanvas);
+  const focusColor = PALETTES.daylight.foregrounds.focus_ring;
+
+  const hasBaselineBar = (ops, cellIdx) => {
+    const ox = mDesk.colX[CELL_COL[cellIdx]];
+    const oy = mDesk.rowY[CELL_ROW[cellIdx]];
+    const c = mDesk.cellCss;
+    return ops.some((o) => o.op === 'fillRect' && o.fillStyle === focusColor && o.h === 1.5 && o.x >= ox && o.x < ox + c && o.y >= oy && o.y < oy + c);
+  };
+  const cellRepainted = (ops, cellIdx) => {
+    const ox = mDesk.colX[CELL_COL[cellIdx]];
+    const oy = mDesk.rowY[CELL_ROW[cellIdx]];
+    return ops.some((o) => o.op === 'fillRect' && o.x === ox && o.y === oy && o.w === mDesk.cellCss && o.h === mDesk.cellCss);
+  };
+
+  // Initial state: cell 0 selected (NO baseline bar), cell 20 matches 5 (HAS baseline bar)
+  assert.equal(hasBaselineBar(settledCanvas._ctx.ops, 0), false, 'Selected cell 0 must NOT have same-digit baseline bar');
+  assert.equal(hasBaselineBar(settledCanvas._ctx.ops, 20), true, 'Unselected matching cell 20 MUST have same-digit baseline bar');
+
+  // Switch selection directly from cell 0 -> cell 20 (same digit 5 -> cell_match surface key unchanged on both!)
+  const rebuildsBefore = engine.perfStats().settledCacheRebuilds;
+  state.selectedCell = 20;
+  settledCanvas._ctx.ops.length = 0;
+  engine.setBoardState(state);
+
+  assert.equal(engine.perfStats().settledCacheRebuilds, rebuildsBefore, 'Same-digit selection change must use fast dirty-cell path');
+  assert.equal(cellRepainted(settledCanvas._ctx.ops, 0), true, 'Previous selected cell 0 must be marked dirty and repainted');
+  assert.equal(cellRepainted(settledCanvas._ctx.ops, 20), true, 'New selected cell 20 must be marked dirty and repainted');
+  assert.equal(hasBaselineBar(settledCanvas._ctx.ops, 0), true, 'Previously selected cell 0 must now render 1.5px baseline bar');
+  assert.equal(hasBaselineBar(settledCanvas._ctx.ops, 20), false, 'Newly selected cell 20 must clear 1.5px baseline bar');
+
+  // Deselect to -1 while Digit-First 5 stays locked -> cell 20 stays cell_match and MUST regain 1.5px baseline bar!
+  state.selectedCell = -1;
+  state.digitFirstLocked = 5;
+  settledCanvas._ctx.ops.length = 0;
+  engine.setBoardState(state);
+  assert.equal(cellRepainted(settledCanvas._ctx.ops, 20), true, 'Deselecting cell 20 under Digit-First lock must mark cell 20 dirty');
+  assert.equal(hasBaselineBar(settledCanvas._ctx.ops, 20), true, 'Deselected cell 20 under Digit-First lock must repaint 1.5px baseline bar');
+
+  engine.dispose();
+});
+
+test('W6-S4-06: DPR <= 1.05 enforces 1.05px micro-note ink floor with half-pixel-snapped coordinates & zero slotPx drift (honoring CD-WF6-04)', () => {
+  const harness = createMockCanvasHarness();
+  const caches = createOffscreenCaches({ createCanvas: harness.createCanvas });
+
+  // Verify both compact 1x viewports (844x335 landscape c=34px & 320x568 portrait c=33px, both < 38px)
+  for (const vp of [{ width: 844, height: 335, dpr: 1 }, { width: 320, height: 568, dpr: 1 }]) {
+    const m1x = computeBoardLayoutMetrics(vp);
+    assert.ok(m1x.cellCss < 38, `expected compact <38px cellCss, got ${m1x.cellCss}`);
+    assert.equal(m1x.effectiveDpr, 1);
+
+    // Direct stroke-width resolver check: 1x enforces 1.05px floor while 2x preserves 0.85px
+    assert.equal(resolveMicroNoteStrokeWidth(m1x.radial, { highContrast: false, dpr: 1 }), 1.05);
+    assert.equal(resolveMicroNoteStrokeWidth(m1x.radial, { highContrast: true, dpr: 1 }), 1.05);
+    assert.equal(resolveMicroNoteStrokeWidth(m1x.radial, { highContrast: false, dpr: 2 }), m1x.radial.noteStrokeW);
+    assert.equal(resolveMicroNoteStrokeWidth(m1x.radial, { highContrast: false }), m1x.radial.noteStrokeW);
+
+    // Sync offscreen microStrip at 1x -> verify 1.05px ink floor, zero slotPx drift, and exact .5 pixel-center snapping
+    const s1xStd = caches.sync({ metrics: m1x, theme: 'daylight', highContrast: false });
+    assert.equal(s1xStd.microStrip.glyphStrokeW, 1.05);
+    assert.equal(s1xStd.microStrip.slotPx, s1xStd.microStrip.slotCss, '1x slotPx must equal slotCss (zero 2px/glyph drift)');
+    assert.equal(s1xStd.microStrip.canvas.width, s1xStd.microStrip.slotPx * 18);
+
+    const coordOps = s1xStd.microStrip.canvas._ctx.ops.filter((o) => o.op === 'moveTo' || o.op === 'lineTo');
+    assert.ok(coordOps.length > 50, 'micro-note strip must draw glyph strokes');
+    for (const op of coordOps) {
+      assert.ok(Math.abs((op.x % 1) - 0.5) < 1e-9, `1x micro-note x=${op.x} must snap to exact half-pixel center (.5)`);
+      assert.ok(Math.abs((op.y % 1) - 0.5) < 1e-9, `1x micro-note y=${op.y} must snap to exact half-pixel center (.5)`);
+    }
+
+    // Verify HC on c < 38 @ 1x still honors CD-WF6-04 zero boost (stays 1.05px, not 1.25px)
+    const s1xHc = caches.sync({ metrics: m1x, theme: 'daylight', highContrast: true });
+    assert.equal(s1xHc.microStrip.glyphStrokeW, 1.05);
+  }
+
+  caches.dispose();
+});
+
+test('W6-S6-01 & W6-S6-02: art-loader single ownership — Night Lamp Cover 0 B Daylight fetch, showTabletop firewall & decode-before-reveal props', async () => {
+  const manifest = {
+    'masthead-engraving': { file: 'masthead-engraving.webp' },
+    'masthead-engraving-night': { file: 'masthead-engraving-night.webp' },
+    'cover-hero': { file: 'cover-hero.webp' },
+    'veranda-table': { file: 'veranda-table.webp' },
+    'table-walnut-night': { file: 'table-walnut-night.webp' },
+    'prop-cedar-pencil': { file: 'prop-cedar-pencil.webp' },
+    'prop-bevel-eraser': { file: 'prop-bevel-eraser.webp' },
+    'prop-brass-loupe': { file: 'prop-brass-loupe.webp' },
+    'broadsheet-clasp': { file: 'broadsheet-clasp.webp' },
+    'seal-wax-brass': { file: 'seal-wax-brass.webp' },
+  };
+
+  // Verify all 8 required DESK_PROP_BINDINGS IDs are present
+  const bindingIds = DESK_PROP_BINDINGS.map((b) => b.id);
+  for (const id of [
+    'prop-cedar-pencil-img', 'prop-bevel-eraser-img', 'prop-brass-loupe-img',
+    'cover-clasp-img', 'desk-clasp-img', 'keepsake-seal-img', 'pause-seal-img', 'archivist-seal-img',
+  ]) {
+    assert.ok(bindingIds.includes(id), `DESK_PROP_BINDINGS missing ${id}`);
+  }
+
+  // Verify pure tabletop gating helpers accept explicit showTabletop boolean
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 844, showTabletop: false, manifest }), false);
+  assert.equal(shouldLoadNightTable({ theme: 'night_lamp', viewportWidth: 844, showTabletop: false, manifest }), false);
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 844, showTabletop: true, manifest }), true);
+  assert.equal(shouldLoadNightTable({ theme: 'night_lamp', viewportWidth: 844, showTabletop: true, manifest }), true);
+
+  // Controllable fake DOM + deferred Image constructor to verify decode-before-reveal & exact asset fetches
+  const makeEl = (tag, id = '') => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      className: '',
+      src: '',
+      hidden: false,
+      attrs: {},
+      dataset: {},
+      children: [],
+      parentNode: null,
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'hidden') this.hidden = true; },
+      removeAttribute(k) { delete this.attrs[k]; if (k === 'hidden') this.hidden = false; },
+      hasAttribute(k) { return k in this.attrs; },
+      appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+      insertBefore(c, ref) { c.parentNode = this; const idx = ref ? this.children.indexOf(ref) : -1; if (idx >= 0) this.children.splice(idx, 0, c); else this.children.push(c); return c; },
+      querySelector(sel) {
+        if (sel.startsWith('#')) return this.children.find((c) => c.id === sel.slice(1)) || null;
+        if (sel.startsWith('.')) return this.children.find((c) => (c.className || '').split(/\s+/).includes(sel.slice(1))) || null;
+        return this.children.find((c) => c.tagName === sel.toUpperCase()) || null;
+      },
+    };
+    return el;
+  };
+
+  const byId = new Map();
+  const reg = (tag, id, hidden = false) => { const el = makeEl(tag, id); el.hidden = hidden; byId.set(id, el); return el; };
+  const shell = reg('div', 'app-shell');
+  const coverHeroLayer = reg('img', 'cover-hero-layer', true);
+  const coverHeroScrim = reg('div', 'cover-hero-scrim', true);
+  const verandaLayer = reg('img', 'veranda-table-layer', true);
+  const nightLayer = reg('img', 'night-table-layer', true);
+  const pencilImg = reg('img', 'prop-cedar-pencil-img', true);
+  const pencilSvg = reg('svg', 'desk-cedar-pencil-svg', false);
+  const eraserImg = reg('img', 'prop-bevel-eraser-img', true);
+  const keepsakeSeal = reg('img', 'keepsake-seal-img', true);
+  const coverSlot = reg('div', 'cover-slot');
+  const coverSvg = makeEl('svg'); coverSvg.className = 'cover-skyline-svg'; coverSlot.appendChild(coverSvg);
+  const doc = {
+    documentElement: { dataset: {}, style: { setProperty() {} } },
+    body: shell,
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => makeEl(tag),
+  };
+
+  const requests = [];
+  const pendingImages = new Map();
+  class DeferredImage {
+    set src(url) {
+      this._src = url;
+      requests.push(url);
+      pendingImages.set(url, this);
+    }
+    get src() { return this._src; }
+    decode() { return Promise.resolve(); }
+  }
+
+  const loader = createArtLoader({ document: doc, window: { location: { search: '' } }, manifest, Image: DeferredImage });
+
+  // 1. Night Lamp cold-boot Cover engraving: decodes masthead-engraving-night directly (ZERO fetch of Daylight WebP!)
+  const covP = loader.loadCoverEngraving(coverSlot, { theme: 'night_lamp' });
+  assert.equal(requests.includes('assets/masthead-engraving-night.webp'), true);
+  assert.equal(requests.includes('assets/masthead-engraving.webp'), false, 'Night Lamp cold-boot must NEVER fetch Daylight masthead-engraving.webp');
+  pendingImages.get('assets/masthead-engraving-night.webp').onload();
+  assert.equal(await covP, true);
+  assert.equal(loader.getStatus().coverRequested, true);
+  assert.equal(loader.getStatus().coverLoaded, true);
+  assert.equal(coverSlot.querySelector('#cover-engraving-img').src, 'assets/masthead-engraving-night.webp');
+
+  // 2. syncTabletop single ownership: showTabletop=false on wide 844px viewport fetches 0 B tabletop & hides both layers
+  requests.length = 0;
+  const noTab = await loader.syncTabletop({ theme: 'daylight', viewportWidth: 844, screen: 'desk', showTabletop: false });
+  assert.equal(noTab, false);
+  assert.equal(requests.length, 0, 'showTabletop:false must fetch 0 B of tabletop WebPs even at viewportWidth >= 768');
+  assert.equal(verandaLayer.hidden, true);
+  assert.equal(nightLayer.hidden, true);
+  assert.equal(coverHeroLayer.hidden, true);
+
+  // 3. syncTabletop on Cover shows cover-hero & hides both tabletops; Desk with showTabletop:true switches cleanly
+  const heroP = loader.syncTabletop({ theme: 'daylight', viewportWidth: 1280, screen: 'cover', isBoot: true, showTabletop: true });
+  pendingImages.get('assets/cover-hero.webp').onload();
+  assert.equal(await heroP, true);
+  assert.equal(coverHeroLayer.hidden, false);
+  assert.equal(coverHeroScrim.hidden, false);
+  assert.equal(verandaLayer.hidden, true);
+  assert.equal(nightLayer.hidden, true);
+
+  const dayDeskP = loader.syncTabletop({ theme: 'daylight', viewportWidth: 1280, screen: 'desk', showTabletop: true });
+  pendingImages.get('assets/veranda-table.webp').onload();
+  assert.equal(await dayDeskP, true);
+  assert.equal(coverHeroLayer.hidden, true);
+  assert.equal(verandaLayer.hidden, false);
+  assert.equal(nightLayer.hidden, true);
+
+  const nightDeskP = loader.syncTabletop({ theme: 'night_lamp', viewportWidth: 1280, screen: 'desk', showTabletop: true });
+  pendingImages.get('assets/table-walnut-night.webp').onload();
+  assert.equal(await nightDeskP, true);
+  assert.equal(verandaLayer.hidden, true);
+  assert.equal(nightLayer.hidden, false);
+
+  // 4. loadDeskProps decode-before-reveal, broken-image SVG fallback retention, & omitted-prop mobile guard
+  // Simulate mobile viewport where broadsheet-ui hid #desk-cedar-pencil-svg and omits prop-cedar-pencil-img from allowedSet
+  pencilSvg.setAttribute('hidden', '');
+  const mobP = loader.loadDeskProps(doc, ['keepsake-seal-img']);
+  assert.equal(pencilImg.hidden, true);
+  assert.equal(pencilSvg.hidden, true, 'Omitting prop-cedar-pencil-img from allowedSet MUST NOT unhide #desk-cedar-pencil-svg');
+  assert.equal(keepsakeSeal.hidden, true, 'Allowed prop MUST stay hidden until decode resolves');
+  pendingImages.get('assets/seal-wax-brass.webp').onload();
+  const mobRes = await mobP;
+  assert.equal(mobRes.loaded, 1);
+  assert.equal(keepsakeSeal.hidden, false, 'Decoded allowed prop reveals cleanly');
+
+  // Desktop viewport: pencil decodes OK (hides SVG fallback ONLY after decode); eraser fails onerror (stays hidden)
+  pencilSvg.removeAttribute('hidden');
+  const deskP = loader.loadDeskProps(doc, ['prop-cedar-pencil-img', 'prop-bevel-eraser-img']);
+  assert.equal(pencilImg.hidden, true, 'Pencil img stays hidden while decoding');
+  assert.equal(pencilSvg.hidden, false, 'Pencil SVG fallback stays visible while decoding');
+  assert.equal(eraserImg.hidden, true);
+  pendingImages.get('assets/prop-cedar-pencil.webp').onload();
+  pendingImages.get('assets/prop-bevel-eraser.webp').onerror();
+  const deskRes = await deskP;
+  assert.equal(deskRes.loaded, 1);
+  assert.equal(pencilImg.hidden, false, 'Pencil img reveals after decode');
+  assert.equal(pencilSvg.hidden, true, 'Pencil SVG fallback hides ONLY after successful decode');
+  assert.equal(eraserImg.hidden, true, 'Failed prop decode stays hidden (no broken image icon)');
+
+  loader.destroy();
 });

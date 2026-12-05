@@ -34,7 +34,7 @@ export const AUDIO_MUSIC_STATES = F(O.fromEntries([S0, S1, S2, S3, S4, S5a, S5b,
 const mkS5 = (db, lpfHz, rampMs) => F({ db, gain: +dbG(db).toFixed(6), lpfHz, rampMs });
 const S5 = F({ [S5a]: mkS5(-10, 900, 250), [S5b]: mkS5(0, 20000, 150), [S5c]: mkS5(-6, 3200, 220) });
 export const S5_PROFILES = S5;
-export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, protected: 2, engineTotal: 10 });
+export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, ui: 2, protected: 2, engineTotal: 10 });
 export const SLIDER_AUDITION_THROTTLE_MS = 180;
 export const VEIN_HUM_COOLDOWN_MS = 180;
 export const SELECT_MIN_INTERVAL_MS = 35;
@@ -52,7 +52,12 @@ const SX = F('inscribe_digit pencil_note_add pencil_note_remove eraser_rub erase
 export const CANONICAL_SFX_IDS = SX;
 const MX = F(['mix:victory_cascade', 'mix:rapid_notes_music']);
 export const STRESS_MIX_IDS = MX;
-const LANE_OF = { inscribe_digit: 'graphite', pencil_note_add: 'note', pencil_note_remove: 'note', eraser_rub: 'eraser', eraser_bulk_rub: 'eraser' };
+const LANE_OF = {
+  inscribe_digit: 'graphite', pencil_note_add: 'note', pencil_note_remove: 'note',
+  eraser_rub: 'eraser', eraser_bulk_rub: 'eraser',
+  cell_select: 'ui', ui_keycap: 'ui', pencil_toggle: 'ui', undo_redo: 'ui', paper_fold: 'ui', lamp_pullchain: 'ui',
+};
+const EVICT_ORDER = ['ui', 'note', 'graphite', 'eraser'];
 
 const hz = (m) => 440 * M.pow(2, (m - 69) / 12);
 export const midiToHz = hz;
@@ -86,7 +91,7 @@ const mkO = (c, ty, f, d, t, e, dt = 0) => { const o = c.createOscillator(); o.t
 const oG = (c, ty, f, gv, d, t, e, dt = 0) => mkO(c, ty, f, mkG(c, gv, d), t, e, dt);
 const mkN = (g, d, t, e, o = 0) => { const n = g.ctx.createBufferSource(); n.buffer = g.ragBuffer; n.loop = true; n.connect(d); n.start(t, ((o % .94) + .94) % .94); if (e != null) n.stop(e); return n; };
 const tone = (c, dst, t, ty, f0, f1, pk, a, d, st) => { const e = vEnv(c, dst, t, pk, a, d), o = mkO(c, ty, f0, e, t, t + d + .025); swp(o.frequency, f0, f1, t, d); st?.push(o); return e; };
-const nB = (g, dst, t, f0, f1, q, pk, a, d, o, st) => { const fl = mkF(g.ctx, 'b', f0, q, 0, dst); swp(fl.frequency, f0, f1, t, d); const e = vEnv(g.ctx, fl, t, pk, a, d); st?.push(mkN(g, e, t, t + d + .02, o)); return e; };
+const nB = (g, dst, t, f0, f1, q, pk, a, d, o, st) => { const fl = mkF(g.ctx, 'b', f0, q, 0, dst); swp(fl.frequency, f0, f1, t, d); const e = vEnv(g.ctx, fl, t, pk, a, d), n = mkN(g, e, t, t + d + .02, o); st?.push(n); return e; };
 const mkRoom = (c, pf, inp, out, on) => {
   const lpf = mkF(c, 'l', pf.lpfHz, .7, 0), hpf = mkF(c, 'h', pf.hpfHz, .7, 0, lpf), wetGain = mkG(c, on ? pf.wet : 0, out);
   inp.connect(hpf);
@@ -167,7 +172,8 @@ const vBass = (g, t, m, d, v) => {
 };
 const vBell = (g, t, m, d, v, p, dst, st) => {
   const c = g.ctx, f = hz(m), e = vEnv(c, mkP(c, p, dst || g.musicBus), t, v, .018, d), end = t + d + .06;
-  st?.push(mkO(c, 's', f, e, t, end), oG(c, 's', f * 3, .126, e, t, end)); return e;
+  const o1 = mkO(c, 's', f, e, t, end), o2 = oG(c, 's', f * 3, .126, e, t, end);
+  st?.push(o1, o2); return e;
 };
 
 const rD = (N, a, b) => (N.rm ? a : b);
@@ -224,17 +230,20 @@ const TCFG = [
 ];
 const pickCell = (cf, p1, p2, r) => { const pl = cf[2], c = (p1 >= 0 ? CELLS[p1][3].filter((i) => pl.includes(i)) : pl).filter((i) => i !== p1 && i !== p2), s = c.length ? c : pl.filter((i) => i !== p1); return s[(r() * s.length) | 0]; };
 function schedBar(g, cf, th, ci, t, cap, b, r, pt, sg, vi = 0, bellMod = 8) {
-  const [, bm, , md, pv, gv, bv, bl] = cf, ky = AK[th], bt = 60 / bm, sp = bt / 2, [cD, bS, ml] = CELLS[ci];
+  const [, bm, , md, pv, gv, bv, bl, , idleThin = 0] = cf, ky = AK[th], bt = 60 / bm, sp = bt / 2, [cD, bS, ml] = CELLS[ci];
   const sh = vi ? (vi & 1 ? 1 : -1) * (1 + ((vi >> 1) & 1)) : 0, oS = vi >= 2 && b % 3 === 1 ? 1 : 0;
   const rb = ky.bassRootMidi + ky.major[((cD % 7) + 7) % 7], s0 = [ci]; let ns = 0;
   const add = (m) => { pt?.add(m); ns++; }, pl = (iG, nt, m, bd, vv, pn) => (iG ? vGuitar(g, nt, m, bd, vv, pn) : vPiano(g, nt, m, bd, vv, pn, th), add(m));
   if (bv > 0) bS.forEach((s, i) => { const x = t + s * sp; if (x < cap) { const m = i & 1 ? rb + 7 : rb; vBass(g, x, m, bt * .95, bv * (i ? .84 : 1)); add(m); } });
   for (const cs of B2) {
+    if (cs === 4 && gv <= 0) continue;
     const c0 = t + cs * sp; if (c0 >= cap) break;
     [0, 2, 4].forEach((o, k) => pl(gv > 0 && cs === 4, mx(.01, c0 + r() * .024 - .012 + k * .014), rsm(th, cD + o, 0, md), bt * (cs ? 1.15 : 1.45), cs ? gv * .56 : pv * .58, -.2 + k * .2));
   }
   for (let i = 0; i < ml.length; i += 2) {
-    const j = i >> 1, st = vi > 0 && j === 1 ? mn(7, ml[i] + (vi & 1 ? 1 : -1)) : ml[i], nt = mx(.01, t + st * sp + r() * .032 - .016);
+    const j = i >> 1;
+    if (idleThin && ((b + j) & 1) === 0) continue;
+    const st = vi > 0 && j === 1 ? mn(7, ml[i] + (vi & 1 ? 1 : -1)) : ml[i], nt = mx(.01, t + st * sp + r() * .032 - .016);
     if (nt >= cap) continue;
     const ed = ml[i + 1] + (i === ml.length - 2 ? sh : vi >= 2 && !j ? 1 : 0), v = .86 + r() * .14, iG = gv > 0 && ((b + j) & 1) === 0;
     pl(iG, nt, rsm(th, ed, oS, md), bt * (iG ? 1 : 1.2), (iG ? gv : pv) * v, -.16 + (j % 3) * .16); s0.push(`${st}:${ed}:${oS}`);
@@ -245,8 +254,9 @@ function schedBar(g, cf, th, ci, t, cap, b, r, pt, sg, vi = 0, bellMod = 8) {
 }
 function schedVictoryTag(g, cf, th, t, add, sg) {
   [[0,0],[2,.06],[4,.12],[6,.2],[8,.28]].forEach(([d, f]) => { const m = rsm(th, d); vPiano(g, t + f, m, 3.2, cf[4] * .85, -.18 + f, th); add?.(m); });
-  const bm = rsm(th, 4, 1), br = AK[th].bassRootMidi; vBell(g, t + .15, bm, 2.8, cf[7], .15); vBass(g, t, br, 3.4, cf[6]);
-  add?.(bm); add?.(br); sg?.add('TAG'); return 3.6;
+  if (cf[7] > 0) { const bm = rsm(th, 4, 1); vBell(g, t + .15, bm, 2.8, cf[7], .15); add?.(bm); }
+  const br = AK[th].bassRootMidi; vBass(g, t, br, 3.4, cf[6]);
+  add?.(br); sg?.add('TAG'); return 3.6;
 }
 export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1) {
   const cf = TCFG[mx(0, MT.indexOf(name))], th = cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
@@ -328,7 +338,7 @@ export function createWebAudioEngine(o0 = {}) {
   let mSt = S0, pSt = S1, lA = -Infinity, lV = -Infinity, lS = -Infinity, lK = -Infinity, nT = 0, mB = 0, mP1 = -1, mP2 = -1, pA = 0, rH = 0, rC = 0, rS = 0, lJ = -1;
   let vTagPlayed = false;
   const liveSn = new Uint8Array(16), pendingCues = [];
-  const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], protected: [] };
+  const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], ui: [], protected: [] };
   const rng = m32((o0.seed ?? 0xC4121924) >>> 0), jSl = [[.92,.89,.05],[1.07,1.08,.31],[.96,.95,.59],[1.09,1.04,.81]];
   const LIVE_S1_DAY = [DL, 68, hex('01234567'), 'major', .48, .50, .44, 0, 0];
   const LIVE_S1_NIGHT = [NL, 64, hex('456789'), 'dorian', .52, .42, .42, 0, 0];
@@ -373,9 +383,10 @@ export function createWebAudioEngine(o0 = {}) {
     else if (mSt === S1) base = th === NL ? LIVE_S1_NIGHT : LIVE_S1_DAY;
     else if (mSt === S2) base = th === NL ? LIVE_S2_NIGHT : LIVE_S2_DAY;
     else base = th === NL ? TCFG[1] : TCFG[0];
-    const gv = (mSt === S2 && gIdleMs >= 45000) ? 0 : base[5];
-    const bl = mSt === S5c ? 0 : mx(base[7], vBell);
-    return [base[0], base[1], base[2], base[3], base[4], gv, base[6], bl, base[8]];
+    const idleThin = mSt === S2 && gIdleMs >= 45000, thin = idleThin ? .708 : 1;
+    const gv = idleThin ? 0 : base[5];
+    const bl = (mSt === S5c || !isV) ? 0 : mx(base[7], vBell);
+    return [base[0], base[1], base[2], base[3], base[4] * thin, gv, base[6] * thin, bl, base[8], idleThin ? 1 : 0];
   };
   const resetMusicPhraseState = ({ keepTag = false, resetIdle = false } = {}) => {
     liveSn.fill(0); mP1 = -1; mP2 = -1; mB = 0;
@@ -476,16 +487,31 @@ export function createWebAudioEngine(o0 = {}) {
     for (let i = 0; i < gns.length; i++) gns[i]?.gain && rp(gns[i].gain, 1e-4, s, t);
     (v.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + s + .005)));
   };
-  const regV = (k, v) => { const t = ct(ctx), a = ln[k], cap = VOICE_CEILINGS[k] || 2; for (let i = a.length - 1; i >= 0; i--) if (a[i].endSec <= t) a.splice(i, 1); while (a.length >= cap) stopV(a.shift(), .011); a.push(v); };
+  const regV = (k, v) => {
+    const t = ct(ctx), a = ln[k], cap = VOICE_CEILINGS[k] || 2;
+    let tot = 0;
+    for (const arr of O.values(ln)) {
+      for (let i = arr.length - 1; i >= 0; i--) if (arr[i].endSec <= t) arr.splice(i, 1);
+      tot += arr.length;
+    }
+    while (a.length >= cap) { stopV(a.shift(), .011); tot--; }
+    while (tot >= VOICE_CEILINGS.sfxTotal) {
+      let victim = k !== 'protected' && a.length ? a : null;
+      if (!victim) for (const ek of EVICT_ORDER) if (ln[ek].length) { victim = ln[ek]; break; }
+      if (!victim) break;
+      stopV(victim.shift(), .011); tot--;
+    }
+    a.push(v);
+  };
   const unlock = () => { if (!ensCtx()) return false; resG(); unl = true; nRes = ctx.state !== 'running'; return true; };
   const hide = (im = false) => {
     const e = ++ep, imm = !!im; stopMT(); stopAmb(imm ? 0 : .025); clrS(); pendingCues.length = 0; resumePending = false; if (!g) return { epoch: e, immediate: imm };
-    const susp = () => { tryC(() => ctx.suspend?.()); nRes = true; };
+    const susp = () => { tryC(() => ctx.suspend?.()?.catch?.(() => {})); nRes = true; };
     rp(g.masterGate.gain, 1e-4, imm ? 0 : .03, ct(ctx));
     if (imm) susp(); else { sTm = sT(() => { sTm = null; if (e === ep && ctx?.state === 'running') susp(); }, 35); sTm?.unref?.(); }
     return { epoch: e, immediate: imm };
   };
-  const ret = () => (!g ? { epoch: ++ep } : (resG(), nRes = false, { epoch: ep }));
+  const ret = () => (!g ? { epoch: ++ep } : (resG(), nRes = ctx.state !== 'running', { epoch: ep }));
   const apTh = (nx, ms = 250) => { th = nTh(nx); g?.setTheme(th, ms); syncAmb(); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
   const setRm = (v) => { rm = !!v; rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
   const setP = (id, k, v, r, au) => { au && mAud(1); syncLv(r); rec({ cueId: id, [k]: v }); return au !== undefined ? { [k]: v, musicState: mSt } : { [k]: v }; };
@@ -574,7 +600,7 @@ export function createWebAudioEngine(o0 = {}) {
       activeVoices: O.fromEntries(O.entries(ln).map(([k, a]) => [k, a.length])),
     }),
     getGraph: () => g,
-    dispose() { us?.(); stopMT(); stopAmb(0); clrS(); pendingCues.length = 0; resumePending = false; O.values(ln).forEach((a) => { while (a.length) stopV(a.pop(), .005); }); tryC(() => ctx?.close?.()); ctx = g = null; av = false; },
+    dispose() { us?.(); stopMT(); stopAmb(0); clrS(); pendingCues.length = 0; resumePending = false; O.values(ln).forEach((a) => { while (a.length) stopV(a.pop(), .005); }); tryC(() => ctx?.close?.()?.catch?.(() => {})); ctx = g = null; av = false; },
     audioList: () => ({ music: [...MT], ambience: [...AM], sfx: [...SX, ...MX] }),
     async audioRender(name, sec = 2, wW = false, ro = undefined) {
       const o = ro || {}, OC = o.OfflineAudioContext || o0.OfflineAudioContext || G.OfflineAudioContext || G.webkitOfflineAudioContext;
