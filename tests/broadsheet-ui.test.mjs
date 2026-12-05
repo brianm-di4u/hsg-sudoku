@@ -271,4 +271,145 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'W6-S2-12: 320x568 emergency header (<=312px), >=356px Scotch double-rule, zero 143F mobile slug & fluid 44px landscape strip',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.state();
+
+      // 1. 320x568 emergency <356px portrait header (<=312px total: 98-104 + 106-112 + 44+2+44)
+      await t.page.setViewportSize({ width: 320, height: 568 });
+      await t.game('newGame', { mode: 'vein', tier: 'medium', dateKey: '2026-12-04' });
+      await t.waitIdle();
+      await t.shot('w6s212-active-320x568');
+
+      const n320 = await t.page.evaluate(() => {
+        const bar = document.getElementById('active-header-bar').getBoundingClientRect();
+        const zoneL = document.getElementById('btn-edition').getBoundingClientRect();
+        const zoneC = document.getElementById('hdr-ledger').getBoundingClientRect();
+        const pauseR = document.getElementById('btn-pause').getBoundingClientRect();
+        const menuR = document.getElementById('btn-menu').getBoundingClientRect();
+        const l1 = document.getElementById('hdr-edition-l1').textContent.trim();
+        const l2 = document.getElementById('hdr-edition-l2').textContent.trim();
+        const mastheadVis = getComputedStyle(document.getElementById('desktop-masthead-band')).display !== 'none';
+        const deskText = document.getElementById('desk-top-bar').innerText + ' ' + document.getElementById('whisper-strip').innerText;
+        return {
+          barW: Math.round(bar.width), barH: Math.round(bar.height),
+          zoneLW: Math.round(zoneL.width), zoneLH: Math.round(zoneL.height),
+          zoneCW: Math.round(zoneC.width), zoneCH: Math.round(zoneC.height),
+          pauseW: Math.round(pauseR.width), menuW: Math.round(menuR.width),
+          zoneRGap: Math.round(menuR.left - pauseR.right),
+          l1, l2, mastheadVis,
+          has143Slug: /143°?F|47 Vents/i.test(deskText),
+          overlapLC: zoneL.right > zoneC.left + 0.5,
+          overlapCR: zoneC.right > pauseR.left + 0.5,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      t.expect(n320.barW <= 312, `320x568 header total width <= 312px (${n320.barW}px)`);
+      t.equal(n320.barH, 48, '320x568 active header height is exact 48px');
+      t.expect(n320.zoneLW >= 98 && n320.zoneLW <= 104 && n320.zoneLH === 44, `Zone L 98-104x44px (${n320.zoneLW}x${n320.zoneLH})`);
+      t.expect(n320.zoneCW >= 106 && n320.zoneCW <= 112 && n320.zoneCH === 44, `Zone C 106-112x44px (${n320.zoneCW}x${n320.zoneCH})`);
+      t.expect(n320.pauseW >= 44 && n320.menuW >= 44 && n320.zoneRGap >= 2, `Zone R 44+2+44 (${n320.pauseW}+${n320.zoneRGap}+${n320.menuW})`);
+      t.equal(n320.l1, 'VEIN ▾', '320px Zone L line 1 displays VEIN ▾');
+      t.equal(n320.l2, 'Dec 4·M', '320px Zone L line 2 pins compact Dec 4·M');
+      t.equal(n320.overlapLC, false, 'Zero overlap between Zone L and Zone C at 320px');
+      t.equal(n320.overlapCR, false, 'Zero overlap between Zone C and Zone R at 320px');
+      t.equal(n320.mastheadVis, false, 'Zero active mobile mini-masthead (CD-WF5-04)');
+      t.equal(n320.has143Slug, false, 'Zero 143°F whisper slug in active mobile chrome (CD-WF5-04)');
+      t.expect(n320.overflowX <= 0, `Zero horizontal overflow at 320x568 (${n320.overflowX})`);
+
+      // 2. >=356px portrait header (360x580 & 375x553): 'Dec 4 · Med' + Scotch double-rule bottom border
+      for (const [w, h] of [[360, 580], [375, 553]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.game('newGame', { mode: 'vein', tier: 'medium', dateKey: '2026-12-04' });
+        const std = await t.page.evaluate(() => {
+          const bar = document.getElementById('active-header-bar');
+          const cs = getComputedStyle(bar);
+          const after = getComputedStyle(bar, '::after');
+          return {
+            l2: document.getElementById('hdr-edition-l2').textContent.trim(),
+            borderBottomW: parseFloat(cs.borderBottomWidth),
+            afterH: parseFloat(after.height),
+            scrollY: document.documentElement.scrollHeight - window.innerHeight,
+            overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        t.equal(std.l2, 'Dec 4 · Med', `${w}x${h} displays standard Dec 4 · Med`);
+        t.expect(std.borderBottomW >= 2 && std.afterH >= 0.9, `${w}x${h} renders Scotch double-rule bottom border`);
+        t.expect(std.overflowX <= 0 && std.scrollY <= 1, `${w}x${h} fits with 0px scroll (ox=${std.overflowX}, sy=${std.scrollY})`);
+      }
+      await t.shot('w6s212-active-375x553');
+
+      // 3. Fluid Mobile Landscape 44px Right-Pane strip (640x360, 667x355, 844x335 lr=44 sb=21)
+      const landCases = [
+        { w: 640, h: 360, lr: 0, sb: 0, expectCompact: true },
+        { w: 667, h: 355, lr: 0, sb: 0, expectCompact: false },
+        { w: 844, h: 335, lr: 44, sb: 21, expectCompact: false },
+      ];
+      for (const c of landCases) {
+        await t.page.setViewportSize({ width: c.w, height: c.h });
+        await t.page.evaluate(({ lr, sb }) => {
+          document.documentElement.style.setProperty('--safe-left', `${lr}px`);
+          document.documentElement.style.setProperty('--safe-right', `${lr}px`);
+          document.documentElement.style.setProperty('--safe-bottom', `${sb}px`);
+          window.dispatchEvent(new Event('resize'));
+        }, { lr: c.lr, sb: c.sb });
+        await t.game('newGame', { mode: 'vein', tier: 'medium', dateKey: '2026-12-04' });
+        const land = await t.page.evaluate(() => {
+          const strip = document.getElementById('landscape-active-bar').getBoundingClientRect();
+          const ed = document.getElementById('btn-land-edition');
+          const edR = ed.getBoundingClientRect();
+          const ledR = document.getElementById('land-ledger').getBoundingClientRect();
+          const pauseR = document.getElementById('btn-land-pause').getBoundingClientRect();
+          const menuR = document.getElementById('btn-land-menu').getBoundingClientRect();
+          const lm = window.__game.layoutMetrics();
+          return {
+            rightPaneW: lm.rightPaneWidthPx,
+            stripH: Math.round(strip.height),
+            edW: Math.round(edR.width), edH: Math.round(edR.height),
+            pauseW: Math.round(pauseR.width), menuW: Math.round(menuR.width),
+            edLabel1: document.getElementById('land-ed-l1').textContent.trim(),
+            edLabel2Hidden: document.getElementById('land-ed-l2').hidden,
+            veinTextHidden: document.getElementById('land-vein-count').hidden,
+            ariaLabel: ed.getAttribute('aria-label'),
+            overlapEdLed: edR.right > ledR.left + 0.5,
+            overlapLedPause: ledR.right > pauseR.left + 0.5,
+            overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        t.equal(land.stripH, 44, `${c.w}x${c.h} landscape Right-Pane strip is exact 44px`);
+        t.expect(land.edH >= 44 && land.pauseW >= 44 && land.menuW >= 44, `${c.w}x${c.h} strip buttons >= 44px`);
+        t.equal(land.overlapEdLed, false, `${c.w}x${c.h} zero overlap Edition <-> Ledger`);
+        t.equal(land.overlapLedPause, false, `${c.w}x${c.h} zero overlap Ledger <-> Pause`);
+        t.expect(land.overflowX <= 0, `${c.w}x${c.h} zero horizontal overflow`);
+        t.expect(land.ariaLabel.includes('Thermal Vein') && land.ariaLabel.includes('Dec 4'), `${c.w}x${c.h} full static aria-label preserved`);
+        if (c.expectCompact || land.rightPaneW < 285) {
+          t.equal(land.edLabel1, 'Med ▾', `${c.w}x${c.h} (<285px) collapses to Med ▾`);
+          t.equal(land.edLabel2Hidden, true, `${c.w}x${c.h} (<285px) hides line 2`);
+          t.equal(land.veinTextHidden, true, `${c.w}x${c.h} (<285px) hides duplicate 0/9 text beside 3x3 Vein pip-seal`);
+        }
+      }
+      await t.shot('w6s212-active-landscape-844x335');
+
+      // >=125% zoom (Large Print 1.25x) also collapses landscape strip cleanly
+      await t.game('act', 'setPrefs', { largePrint: true });
+      const zoomCheck = await t.page.evaluate(() => ({
+        compactAttr: document.documentElement.dataset.compactLandStrip,
+        edLabel1: document.getElementById('land-ed-l1').textContent.trim(),
+        veinTextHidden: document.getElementById('land-vein-count').hidden,
+      }));
+      t.equal(zoomCheck.compactAttr, 'true', '>=125% scale collapses landscape strip cleanly');
+      t.equal(zoomCheck.edLabel1, 'Med ▾', '>=125% scale collapses edition button to Med ▾');
+      t.equal(zoomCheck.veinTextHidden, true, '>=125% scale hides duplicate 0/9 text');
+
+      // Reset safe insets and largePrint
+      await t.game('act', 'setPrefs', { largePrint: false });
+      await t.page.evaluate(() => {
+        document.documentElement.style.removeProperty('--safe-left');
+        document.documentElement.style.removeProperty('--safe-right');
+        document.documentElement.style.removeProperty('--safe-bottom');
+      });
+    },
+  },
 ];

@@ -106,13 +106,26 @@ function syncAudioContext(state = gs.getState(), snap = fsm.getSnapshot()) {
   au.updateGameContext({ phase: snap.deskPhase, progress: (81 - emptyCells) / 81, emptyCells, conflicts, relaxedMode: state.relaxedTouched, pureNewsprint: state.prefs.pureNewsprint, hintActive: snap.hintStage >= 1 });
 }
 
+function readSafeInsets() {
+  if (!doc?.documentElement || !win?.getComputedStyle) return { safeTop: 0, safeRight: 0, safeBottom: 0, safeLeft: 0 };
+  const cs = win.getComputedStyle(doc.documentElement);
+  return {
+    safeTop: parseFloat(cs.getPropertyValue('--safe-top')) || 0,
+    safeRight: parseFloat(cs.getPropertyValue('--safe-right')) || 0,
+    safeBottom: parseFloat(cs.getPropertyValue('--safe-bottom')) || 0,
+    safeLeft: parseFloat(cs.getPropertyValue('--safe-left')) || 0,
+  };
+}
+
 function computeAndApplyLayout(force = false) {
   const vw = Math.max(240, Math.round(win?.visualViewport?.width || win?.innerWidth || 1280));
   const vh = Math.max(240, Math.round(win?.visualViewport?.height || win?.innerHeight || 800));
-  const next = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1 });
+  const insets = readSafeInsets();
+  const next = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1, ...insets });
   const changed = force || !currentMetrics || next.viewportWidth !== currentMetrics.viewportWidth
     || next.viewportHeight !== currentMetrics.viewportHeight || next.effectiveDpr !== currentMetrics.effectiveDpr
-    || next.boardPx !== currentMetrics.boardPx || next.breakpoint !== currentMetrics.breakpoint;
+    || next.boardPx !== currentMetrics.boardPx || next.breakpoint !== currentMetrics.breakpoint
+    || next.usableW !== currentMetrics.usableW || next.usableH !== currentMetrics.usableH;
   currentMetrics = next; lastViewportW = vw; lastViewportH = vh;
   if (changed) { updateRigContext({ dpr: next.effectiveDpr }); cv.setLayout(next); ui.syncLayout(next); }
   return currentMetrics;

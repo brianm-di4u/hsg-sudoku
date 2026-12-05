@@ -238,17 +238,24 @@ export function createBroadsheetUi(deps = {}) {
     uim?.bindElements?.({ ribbonStamp: byId(isLand ? 'land-solved-stamp' : 'solved-ribbon-stamp'), solvedRibbon: byId(isLand ? 'landscape-solved-ribbon' : 'solved-ribbon') });
   }
 
+  function isCompactLandscapeStrip(metrics, prefs) {
+    if (!metrics || metrics.breakpoint !== BREAKPOINTS.MOBILE_LANDSCAPE) return false;
+    const zoomScale = win?.visualViewport?.scale || 1;
+    return metrics.rightPaneWidthPx < 285 || zoomScale >= 1.25 || Boolean(prefs?.largePrint);
+  }
+
   function syncLayout(metrics) {
     if (!metrics) return;
     currentMetrics = metrics;
     const bp = metrics.breakpoint, isWide = bp === BREAKPOINTS.DESKTOP_WIDE || bp === BREAKPOINTS.DESKTOP_TWO_COL;
+    const prefs = gs?.getState?.().prefs;
     Object.assign(root.dataset, {
       bp, wide: String(isWide), tabletop: String(Boolean(metrics.showTabletop)),
       narrowHeader: String(Boolean(metrics.emergencyNarrowHeader)), emergencyCompact: String(Boolean(metrics.emergencyCompact)),
       compactDesktop: String(isWide && metrics.usableH < 620), midDesktop: String(isWide && metrics.usableH >= 620 && metrics.usableH < 760),
       compactVeranda: String(bp === BREAKPOINTS.TABLET_PORTRAIT && metrics.usableH <= 620),
       compactLandCover: String(bp === BREAKPOINTS.MOBILE_LANDSCAPE && metrics.viewportWidth < 720),
-      compactLandStrip: String(bp === BREAKPOINTS.MOBILE_LANDSCAPE && metrics.rightPaneWidthPx < 285),
+      compactLandStrip: String(isCompactLandscapeStrip(metrics, prefs)),
       shortCover: String(metrics.viewportHeight <= 600 || metrics.viewportWidth <= 355),
       scrollFallback: String(bp === BREAKPOINTS.MOBILE_PORTRAIT && metrics.usableH < 500),
     });
@@ -303,11 +310,15 @@ export function createBroadsheetUi(deps = {}) {
   function renderHeaders(state, snap, screen) {
     const isVein = isVeinMode(state.mode), isSolved = screen === 'solved' || Boolean(state.solved);
     const isLand = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
-    const isNarrow = Boolean(currentMetrics?.emergencyNarrowHeader), isCompactLand = Boolean(isLand && currentMetrics.rightPaneWidthPx < 285);
+    const isNarrow = Boolean(currentMetrics?.emergencyNarrowHeader);
+    const isCompactLand = isCompactLandscapeStrip(currentMetrics, state.prefs);
+    root.dataset.compactLandStrip = String(isCompactLand);
     const modeBadge = isVein ? 'VEIN ▾' : 'CLASSIC ▾', dateline = formatDatelineShort(state.dateKey, state.tier, isNarrow);
     const filled = state.grid.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
     const timer = state.relaxedTouched ? 'Relaxed' : formatTimerClock(state.elapsedMs);
     const fullAria = `Switch edition: ${isVein ? 'Thermal Vein' : 'Classic'} ${formatDatelineShort(state.dateKey, state.tier, false)}`;
+    const landVeinWrap = byId('land-vein-wrap');
+    if (landVeinWrap) landVeinWrap.setAttribute('aria-label', `Thermal Vein ${state.veinProgress} of 9`);
 
     for (const id of ['btn-edition', 'btn-land-edition']) {
       const b = byId(id); if (b) { b.dataset.mode = isVein ? 'vein' : 'classic'; b.setAttribute('aria-label', fullAria); }
