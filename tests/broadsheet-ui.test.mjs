@@ -292,6 +292,8 @@ export const tests = [
         const menuR = document.getElementById('btn-menu').getBoundingClientRect();
         const l1 = document.getElementById('hdr-edition-l1').textContent.trim();
         const l2 = document.getElementById('hdr-edition-l2').textContent.trim();
+        const l2FontPx = parseFloat(getComputedStyle(document.getElementById('hdr-edition-l2')).fontSize);
+        const pureFontPx = parseFloat(getComputedStyle(document.getElementById('hdr-pure-badge')).fontSize);
         const mastheadVis = getComputedStyle(document.getElementById('desktop-masthead-band')).display !== 'none';
         const deskText = document.getElementById('desk-top-bar').innerText + ' ' + document.getElementById('whisper-strip').innerText;
         return {
@@ -300,7 +302,7 @@ export const tests = [
           zoneCW: Math.round(zoneC.width), zoneCH: Math.round(zoneC.height),
           pauseW: Math.round(pauseR.width), menuW: Math.round(menuR.width),
           zoneRGap: Math.round(menuR.left - pauseR.right),
-          l1, l2, mastheadVis,
+          l1, l2, l2FontPx, pureFontPx, mastheadVis,
           has143Slug: /143°?F|47 Vents/i.test(deskText),
           overlapLC: zoneL.right > zoneC.left + 0.5,
           overlapCR: zoneC.right > pauseR.left + 0.5,
@@ -314,6 +316,7 @@ export const tests = [
       t.expect(n320.pauseW >= 44 && n320.menuW >= 44 && n320.zoneRGap >= 2, `Zone R 44+2+44 (${n320.pauseW}+${n320.zoneRGap}+${n320.menuW})`);
       t.equal(n320.l1, 'VEIN ▾', '320px Zone L line 1 displays VEIN ▾');
       t.equal(n320.l2, 'Dec 4·M', '320px Zone L line 2 pins compact Dec 4·M');
+      t.expect(n320.l2FontPx >= 11 && n320.pureFontPx >= 11, `CD-WF5-03: 320px header labels >= 11px (l2=${n320.l2FontPx}px, pure=${n320.pureFontPx}px)`);
       t.equal(n320.overlapLC, false, 'Zero overlap between Zone L and Zone C at 320px');
       t.equal(n320.overlapCR, false, 'Zero overlap between Zone C and Zone R at 320px');
       t.equal(n320.mastheadVis, false, 'Zero active mobile mini-masthead (CD-WF5-04)');
@@ -372,6 +375,8 @@ export const tests = [
             pauseW: Math.round(pauseR.width), menuW: Math.round(menuR.width),
             edLabel1: document.getElementById('land-ed-l1').textContent.trim(),
             edLabel2Hidden: document.getElementById('land-ed-l2').hidden,
+            edL2FontPx: parseFloat(getComputedStyle(document.getElementById('land-ed-l2')).fontSize),
+            landStampFontPx: parseFloat(getComputedStyle(document.getElementById('land-solved-stamp')).fontSize),
             veinTextHidden: document.getElementById('land-vein-count').hidden,
             ariaLabel: ed.getAttribute('aria-label'),
             overlapEdLed: edR.right > ledR.left + 0.5,
@@ -384,6 +389,7 @@ export const tests = [
         t.equal(land.overlapEdLed, false, `${c.w}x${c.h} zero overlap Edition <-> Ledger`);
         t.equal(land.overlapLedPause, false, `${c.w}x${c.h} zero overlap Ledger <-> Pause`);
         t.expect(land.overflowX <= 0, `${c.w}x${c.h} zero horizontal overflow`);
+        t.expect(land.edL2FontPx >= 11 && land.landStampFontPx >= 11, `${c.w}x${c.h} CD-WF5-03 landscape captions >= 11px (l2=${land.edL2FontPx}px, stamp=${land.landStampFontPx}px)`);
         t.expect(land.ariaLabel.includes('Thermal Vein') && land.ariaLabel.includes('Dec 4'), `${c.w}x${c.h} full static aria-label preserved`);
         if (c.expectCompact || land.rightPaneW < 285) {
           t.equal(land.edLabel1, 'Med ▾', `${c.w}x${c.h} (<285px) collapses to Med ▾`);

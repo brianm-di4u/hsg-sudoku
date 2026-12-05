@@ -222,7 +222,7 @@ html[data-bp="mobile_portrait"] .solved-ribbon{height:48px;padding:0 2px}
 html[data-narrow-header="true"] .active-header-bar{gap:2px;padding:0 2px;max-width:312px;margin:0 auto}
 html[data-narrow-header="true"] .edition-keycap{min-width:98px;width:100px;max-width:104px;padding:2px 5px}
 html[data-narrow-header="true"] .edition-line1{font-size:11px;letter-spacing:.02em}
-html[data-narrow-header="true"] .edition-line2{font-size:10.5px}
+html[data-narrow-header="true"] .edition-line2{font-size:11px}
 html[data-narrow-header="true"] .inert-ledger{min-width:106px;max-width:112px;padding:0 2px}
 html[data-narrow-header="true"] .ledger-row1{font-size:11.5px;gap:3px}
 html[data-narrow-header="true"] .ledger-row2{font-size:11px}
@@ -239,7 +239,7 @@ html[data-compact-land-strip="true"] .land-ed-l1{font-size:11px}
 .ledger-row1{display:flex;align-items:center;justify-content:center;gap:6px;font-size:13px;font-weight:700;white-space:nowrap}
 .ledger-row2{font-size:12px;color:var(--inm);white-space:nowrap}
 .vein-pip-wrap{display:inline-flex;align-items:center;gap:3px;color:var(--vn);font-weight:700}
-.pure-badge{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:1px 4px;border:1px solid var(--bd);color:var(--inm)}
+.pure-badge{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:1px 4px;border:1px solid var(--bd);color:var(--inm)}
 .header-zone-r{flex:0 0 auto;display:flex;align-items:center;gap:4px}
 
 .header-swap-ribbon{background:var(--hnb);border-bottom-color:var(--hnt);padding:0 4px}
@@ -307,13 +307,13 @@ html[data-handedness="left"][data-bp="desktop_wide"] .desk-left-ghost{order:3}
 .land-mode-icon{width:16px;height:16px}
 .land-ed-text{align-items:flex-start;min-width:0;overflow:hidden;line-height:1.05}
 .land-ed-l1{font-size:11px;font-weight:800;max-width:100%}
-.land-ed-l2{font-size:10px;color:var(--inm);max-width:100%}
+.land-ed-l2{font-size:11px;color:var(--inm);max-width:100%}
 .land-ledger{padding:0 2px}
 .land-ledger .ledger-row1{font-size:12px;gap:4px}
 .land-ledger .ledger-row2{font-size:11px}
 .land-swap-ribbon,.land-solved-ribbon{height:44px;padding:0 2px;border-bottom-width:2px}
 .land-solved-ribbon::after{display:none}
-.land-solved-ribbon .solved-stamp{font-size:10.5px;padding:3px 6px}
+.land-solved-ribbon .solved-stamp{font-size:11px;padding:3px 5px}
 
 /* Consult Dock & Whisper */
 .consult-dock{width:100%;background:var(--drw);border:1.5px solid var(--rs);border-radius:2px;padding:8px 10px;gap:6px}
