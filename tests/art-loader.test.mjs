@@ -14,6 +14,7 @@ export const tests = [
         return {
           artStatus: st.artStatus,
           mastheadFont: document.documentElement.dataset.mastheadFont,
+          mastheadFontVar: getComputedStyle(document.documentElement).getPropertyValue('--font-masthead'),
           displayFontVar: getComputedStyle(document.documentElement).getPropertyValue('--fd'),
           fontLinks: document.querySelectorAll('link[data-hsg-masthead-font]').length,
           assetUrls: res.filter((u) => u.includes('/assets/') || u.includes('/vendor/')),
@@ -29,18 +30,16 @@ export const tests = [
       t.equal(boot.artStatus.fontLoaded, true, 'OD-W1-01: Grenze Gotisch 700 stylesheet loaded');
       t.equal(boot.artStatus.fontHref, 'vendor/masthead-font.css', 'fontHref points to repo-local vendor/masthead-font.css');
       t.equal(boot.fontLinks, 1, 'exactly 1 dynamic masthead font <link> injected');
-      t.expect(boot.displayFontVar.includes('Grenze Gotisch'), `--fd switches to Grenze Gotisch (${boot.displayFontVar})`);
+      t.expect(boot.mastheadFontVar.includes('Grenze Gotisch'), `--font-masthead switches to Grenze Gotisch (${boot.mastheadFontVar})`);
+      t.expect(boot.displayFontVar.includes('Old Standard TT'), `--fd uses Old Standard TT serif (${boot.displayFontVar})`);
       t.equal(boot.artStatus.coverLoaded, true, 'masthead-engraving.webp decoded');
-      t.equal(boot.coverImgW, 960, 'masthead-engraving naturalWidth === 960');
-      t.equal(boot.coverSvgHidden, true, 'inline SVG hidden once woodcut decoded');
+      t.equal(boot.coverImgW, 1120, 'masthead-engraving naturalWidth === 1120');
+      t.equal(boot.coverSvgHidden, true, 'inline SVG hidden once engraving decoded');
       t.equal(boot.assetUrls.some((u) => u.includes('clip-')), false, '0 lazy clip-*.webp requests on boot');
       t.equal(boot.assetUrls.some((u) => u.includes('/vendor/masthead-font.css')), true, 'vendor/masthead-font.css loaded cleanly on boot');
 
       if (t.viewport === 'desktop') {
-        t.equal(boot.artStatus.verandaLoaded, true, 'veranda-table.webp loaded on Daylight desktop >=768px');
-        t.equal(boot.artStatus.verandaActive, true, 'veranda-table active on Daylight desktop');
-        t.equal(boot.verandaW, 1024, 'veranda-table naturalWidth === 1024');
-        t.equal(boot.verandaHidden, false, 'veranda layer visible on Daylight desktop');
+        t.equal(boot.artStatus.coverHeroActive, true, 'cover-hero active on Front Cover desktop');
       } else {
         t.equal(boot.artStatus.verandaRequested, false, '0 B veranda requested on <768px mobile');
         t.equal(boot.assetUrls.some((u) => u.includes('veranda-table')), false, 'zero veranda-table resource entries on mobile');
@@ -49,7 +48,7 @@ export const tests = [
       await t.checkLayout();
       await t.shot(`w3s302-cover-day-${t.viewport}`);
 
-      // Switch to Night Lamp: veranda must hide & woodcut must get #hsg-night-woodcut filter
+      // Switch to Night Lamp on Cover: tinted panorama shifts into warm gilt cartouche, veranda hidden
       await t.page.evaluate(() => window.__game.act('setTheme', 'night_lamp'));
       await t.waitIdle();
       const night = await t.page.evaluate(() => {
@@ -57,16 +56,33 @@ export const tests = [
         const veranda = document.getElementById('veranda-table-layer');
         return {
           artStatus: window.__game.getState().artStatus,
+          woodcutInvert: document.documentElement.dataset.woodcutInvert,
           coverFilter: img ? getComputedStyle(img).filter : '',
           verandaHidden: veranda ? Boolean(veranda.hidden) : true,
         };
       });
       t.equal(night.artStatus.verandaActive, false, 'veranda inactive in Night Lamp');
       t.equal(night.verandaHidden, true, 'veranda layer hidden in Night Lamp');
-      t.expect(night.coverFilter.includes('hsg-night-woodcut'), `Night Lamp woodcut filter applied (got ${night.coverFilter})`);
+      t.equal(night.woodcutInvert, 'true', 'Night Lamp sets data-woodcut-invert=true');
+      t.expect(night.coverFilter.includes('sepia') || night.coverFilter.includes('hsg-night-woodcut'), `Night Lamp engraving filter applied (got ${night.coverFilter})`);
       await t.shot(`w3s302-cover-night-${t.viewport}`);
 
-      // Lazy Scrapbook open: unlock Clipping #1, click card, verify clip-geology.webp decodes with 0 focus theft
+      // Open Daylight Desk on Desktop: verify oiled walnut veranda-table.webp (1440px) mounts cleanly
+      if (t.viewport === 'desktop') {
+        await t.page.evaluate(() => { window.__game.act('setTheme', 'daylight'); window.__game.scene('desk'); });
+        await t.waitIdle();
+        await t.page.waitForFunction(() => document.getElementById('veranda-table-layer')?.naturalWidth === 1440, null, { timeout: 3000 });
+        const deskBg = await t.page.evaluate(() => ({
+          verandaActive: window.__game.getState().artStatus.verandaActive,
+          verandaW: document.getElementById('veranda-table-layer')?.naturalWidth || 0,
+          verandaHidden: Boolean(document.getElementById('veranda-table-layer')?.hidden),
+        }));
+        t.equal(deskBg.verandaActive, true, 'veranda-table active on Daylight desktop Desk');
+        t.equal(deskBg.verandaW, 1440, 'veranda-table naturalWidth === 1440');
+        t.equal(deskBg.verandaHidden, false, 'veranda layer visible on Daylight desktop Desk');
+      }
+
+      // Lazy Scrapbook open: unlock Clipping #1, click card, verify clip-geology.webp (768px) decodes with 0 focus theft
       await t.page.evaluate(() => {
         window.__game.act('setTheme', 'daylight');
         window.__game.act('triggerVictory');
@@ -75,7 +91,7 @@ export const tests = [
       await t.page.click('[data-clip-id="1"]');
       await t.page.waitForFunction(() => {
         const img = document.querySelector('#scrapbook-reader .clip-woodcut-img');
-        return Boolean(img && img.complete && img.naturalWidth === 480);
+        return Boolean(img && img.complete && img.naturalWidth === 768);
       }, { timeout: 3000 });
       const clipCheck = await t.page.evaluate(() => ({
         focusedClipId: document.activeElement?.dataset?.clipId || null,
@@ -155,7 +171,7 @@ export const tests = [
       t.equal(check.artStatus.verandaRequested, false, '0 B veranda requested on cold Night Lamp desktop boot');
       t.equal(check.webps.some((u) => u.includes('veranda-table')), false, 'zero veranda-table resource entries in Night Lamp');
       t.equal(check.artStatus.coverLoaded, true, 'masthead-engraving loaded on Night Lamp boot');
-      t.expect(check.coverFilter.includes('hsg-night-woodcut'), 'Night Lamp filter active on cover woodcut');
+      t.expect(check.coverFilter.includes('sepia') || check.coverFilter.includes('hsg-night-woodcut'), 'Night Lamp filter active on cover engraving');
     },
   },
 ];

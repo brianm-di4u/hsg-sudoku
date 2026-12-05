@@ -131,7 +131,7 @@ export const PALETTES = deepFreeze({
       disabled_border: '#857B69',
       slip_proofread_bg: '#F8EFE0',
       slip_proofread_fg: '#854B00',
-      slip_hint_bg: '#F4EEF6',
+      slip_hint_bg: '#F7F1E2',
       slip_hint_fg: '#5E347A',
       slip_vein_bg: '#EBF3E9',
       slip_vein_fg: '#216343',
@@ -147,8 +147,8 @@ export const PALETTES = deepFreeze({
       cell_bg: '#231F1B',
       cell_hint_spot: '#2B2620',
       cell_vein: '#1E2A23',
-      cell_peer: '#2D2722',
-      cell_vein_peer: '#27352D',
+      cell_peer: '#362E27',
+      cell_vein_peer: '#25362C',
       cell_match: '#203245',
       cell_vein_match: '#1E3538',
       cell_hint_dim: '#191613',
@@ -321,15 +321,15 @@ export const DPR_LOD_RULES = deepFreeze({
   },
 });
 
-// Byte, VRAM, latency, and WebAudio limiter ceilings (WF-3 Section 4B, WF-6 Section 4.2 & 5.3, OD-W3-01).
+// Byte, VRAM, latency, and WebAudio limiter ceilings (WF-3 Section 4B, WF-6 Section 4.2 & 5.3, OD-W5-01).
 export const BUDGETS = deepFreeze({
-  indexHtmlSoftBytes: 560 * 1024,
-  indexHtmlHardBytes: 600 * 1024,
-  indexHtmlGzipHardBytes: 175 * 1024,
-  webpTotalHardBytes: 220 * 1024,
+  indexHtmlSoftBytes: 650 * 1024,
+  indexHtmlHardBytes: 750 * 1024,
+  indexHtmlGzipHardBytes: 210 * 1024,
+  webpTotalHardBytes: 3584 * 1024,
   fontWoff2HardBytes: 35 * 1024,
-  fontCssHardBytes: 48 * 1024,
-  seedsPackedHardBytes: 27 * 1024,
+  fontCssHardBytes: 200 * 1024,
+  seedsPackedHardBytes: 32 * 1024,
   maxFullBoardBuffers: 2,
   maxActiveDrawCalls: 45,
   targetPeakDrawCalls: 35,

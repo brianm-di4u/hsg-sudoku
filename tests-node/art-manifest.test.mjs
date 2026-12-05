@@ -342,19 +342,38 @@ function createMockDom() {
   };
 }
 
-test('W3-S3-02: shipped art.json == assets/manifest.json == assets/*.webp parity, <=220 KB & opaquePaperInteriorPx===0', () => {
+test('W3-S3-02 / OD-W5-01: shipped art.json == assets/manifest.json == assets/*.webp parity, <=3584 KB & opaquePaperInteriorPx===0', () => {
   const artSpec = JSON.parse(fs.readFileSync(path.join(ROOT, 'art-src/art.json'), 'utf8'));
   const manifestBuf = fs.readFileSync(path.join(ROOT, 'assets/manifest.json'));
   assert.equal(manifestBuf.includes(0x0d), false, 'assets/manifest.json must use LF line endings');
   const manifest = JSON.parse(manifestBuf.toString('utf8'));
 
   const expected = {
-    'masthead-engraving': { w: 960, h: 180, maxBytes: 45 * 1024, woodcut: true },
-    'veranda-table': { w: 1024, h: 640, maxBytes: 75 * 1024, woodcut: false },
-    'clip-geology': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
-    'clip-landmarks': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
-    'clip-civic': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
-    'clip-legends': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
+    'action-key-ebony': { w: 224, h: 140, maxBytes: 25 * 1024, woodcut: false },
+    'action-key-gold': { w: 224, h: 140, maxBytes: 25 * 1024, woodcut: false },
+    'action-key-ivory': { w: 224, h: 140, maxBytes: 25 * 1024, woodcut: false },
+    'action-key-navy': { w: 224, h: 140, maxBytes: 25 * 1024, woodcut: false },
+    'broadsheet-clasp': { w: 360, h: 220, maxBytes: 40 * 1024, woodcut: false },
+    'clip-civic': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: true },
+    'clip-geology': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: true },
+    'clip-landmarks': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: true },
+    'clip-legends': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: true },
+    'cover-hero': { w: 1440, h: 810, maxBytes: 420 * 1024, woodcut: false },
+    'masthead-engraving': { w: 1120, h: 306, maxBytes: 180 * 1024, woodcut: true },
+    'masthead-engraving-night': { w: 1120, h: 306, maxBytes: 180 * 1024, woodcut: true },
+    'paper-newsprint': { w: 512, h: 512, maxBytes: 40 * 1024, woodcut: false },
+    'paper-newsprint-night': { w: 512, h: 512, maxBytes: 40 * 1024, woodcut: false },
+    'prop-bevel-eraser': { w: 320, h: 200, maxBytes: 40 * 1024, woodcut: false },
+    'prop-brass-loupe': { w: 320, h: 320, maxBytes: 60 * 1024, woodcut: false },
+    'prop-cedar-pencil': { w: 960, h: 180, maxBytes: 60 * 1024, woodcut: false },
+    'seal-wax-brass': { w: 256, h: 256, maxBytes: 40 * 1024, woodcut: false },
+    'table-walnut-night': { w: 1440, h: 810, maxBytes: 250 * 1024, woodcut: false },
+    'tray-frame-brass': { w: 512, h: 512, maxBytes: 60 * 1024, woodcut: false },
+    'typewriter-key-active': { w: 224, h: 224, maxBytes: 30 * 1024, woodcut: false },
+    'typewriter-key-ebony': { w: 224, h: 224, maxBytes: 30 * 1024, woodcut: false },
+    'typewriter-key-gold': { w: 224, h: 224, maxBytes: 30 * 1024, woodcut: false },
+    'typewriter-key-ivory': { w: 224, h: 224, maxBytes: 30 * 1024, woodcut: false },
+    'veranda-table': { w: 1440, h: 810, maxBytes: 250 * 1024, woodcut: false },
   };
 
   const specNames = artSpec.items.map((it) => it.name).sort();
@@ -372,7 +391,7 @@ test('W3-S3-02: shipped art.json == assets/manifest.json == assets/*.webp parity
     assert.equal(entry.w, rule.w);
     assert.equal(entry.h, rule.h);
     assert.equal(entry.bytes, diskBytes, `${name} manifest bytes must equal disk bytes`);
-    assert.ok(diskBytes > 1000 && diskBytes <= rule.maxBytes, `${name} (${diskBytes} B) must be <= ${rule.maxBytes} B`);
+    assert.ok(diskBytes > 400 && diskBytes <= rule.maxBytes, `${name} (${diskBytes} B) must be <= ${rule.maxBytes} B`);
     if (rule.woodcut) {
       assert.equal(entry.opaquePaperInteriorPx, 0, `${name} must report opaquePaperInteriorPx === 0`);
     }
@@ -505,7 +524,7 @@ test('W3-S3-02: art-loader.js enforces ?art=0 SVG fallback, 0 B veranda firewall
   loader1.mountBeatWoodcut(reader1, 1);
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(requested.includes('assets/clip-geology.webp'), true);
-  assert.equal(reader1.children[0].children[0].className, 'woodcut-img clip-woodcut-img');
+  assert.equal(reader1.children[0].children[0].className, 'editorial-plate-img clip-woodcut-img');
   loader1.destroy();
 
   // 3. Manifest-gated vendor/masthead-font.css + fraktur attribute + <=1500ms boot idle cap (lazy clip NEVER holds idle)
@@ -531,7 +550,8 @@ test('W3-S3-02: art-loader.js enforces ?art=0 SVG fallback, 0 B veranda firewall
   assert.equal(dom2.head.children.length, 1);
   assert.equal(dom2.head.children[0].href, 'vendor/masthead-font.css');
   dom2.head.children[0].onload();
-  assert.match(dom2.documentElement.style.props['--fd'], /Grenze Gotisch/);
+  assert.match(dom2.documentElement.style.props['--font-masthead'], /Grenze Gotisch/);
+  assert.match(dom2.documentElement.style.props['--fd'], /Old Standard TT/);
 
   // Stalled boot cover holds isIdle false initially, then caps at settleTimeoutMs
   loader2.loadCoverEngraving(dom2.slot);

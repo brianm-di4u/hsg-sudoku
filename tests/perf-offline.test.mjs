@@ -267,13 +267,12 @@ export const tests = [
       t.equal(boot.artStatus.fontLoaded, true, 'file:// dynamically injects vendor/masthead-font.css');
       t.equal(boot.fontLoadedInFaces, true, 'file:// loads Grenze Gotisch 700 in document.fonts');
       t.equal(boot.artStatus.coverLoaded, true, 'file:// decodes masthead-engraving.webp');
-      t.equal(boot.coverW, 960, 'file:// masthead-engraving naturalWidth === 960');
-      t.equal(boot.coverH, 180, 'file:// masthead-engraving naturalHeight === 180');
+      t.equal(boot.coverW, 1120, 'file:// masthead-engraving naturalWidth === 1120');
+      t.equal(boot.coverH, 306, 'file:// masthead-engraving naturalHeight === 306');
 
       if (t.viewport === 'desktop') {
-        t.equal(boot.artStatus.verandaLoaded, true, 'file:// desktop decodes veranda-table.webp');
-        t.equal(boot.verandaW, 1024, 'file:// veranda-table naturalWidth === 1024');
-        t.equal(boot.verandaHidden, false, 'file:// veranda-table visible on Daylight desktop');
+        const heroW = await t.page.evaluate(() => document.getElementById('cover-hero-layer')?.naturalWidth || 0);
+        t.equal(heroW, 1440, 'file:// desktop Cover decodes cover-hero.webp (1440px)');
       } else {
         t.equal(boot.artStatus.verandaRequested, false, 'file:// mobile keeps 0 B veranda firewall');
       }
@@ -281,6 +280,20 @@ export const tests = [
       // Open Thermal Vein board under file:// -> verify canvas is 100% untainted (toDataURL + getImageData)
       await t.game('newGame', { mode: 'vein', tier: 'easy', dateKey: FIXED_DATE });
       await t.waitIdle();
+      if (t.viewport === 'desktop') {
+        await t.page.waitForFunction(() => {
+          const v = document.getElementById('veranda-table-layer');
+          return Boolean(v && !v.hidden && v.complete && v.naturalWidth === 1440);
+        }, null, { timeout: 4000 });
+        const deskArt = await t.page.evaluate(() => ({
+          verandaLoaded: window.__game.getState().artStatus.verandaLoaded,
+          verandaW: document.getElementById('veranda-table-layer')?.naturalWidth || 0,
+          verandaHidden: Boolean(document.getElementById('veranda-table-layer')?.hidden),
+        }));
+        t.equal(deskArt.verandaLoaded, true, 'file:// desktop Desk decodes veranda-table.webp');
+        t.equal(deskArt.verandaW, 1440, 'file:// veranda-table naturalWidth === 1440');
+        t.equal(deskArt.verandaHidden, false, 'file:// veranda-table visible on Daylight desktop Desk');
+      }
       const canvasAudit = await t.page.evaluate(() => {
         const el = document.getElementById('broadsheet-canvas');
         const ctx = el.getContext('2d');
@@ -316,7 +329,7 @@ export const tests = [
           await t.page.click(`[data-clip-id="${clipId}"]`);
           await t.page.waitForFunction(() => {
             const img = document.querySelector('#scrapbook-reader .clip-woodcut-img');
-            return Boolean(img && img.complete && img.naturalWidth === 480);
+            return Boolean(img && img.complete && img.naturalWidth === 768);
           }, null, { timeout: 4000 });
         }
         const loadedIds = (await t.state()).artStatus.loadedIds;

@@ -7,7 +7,33 @@
 - **Provenance Policy (Decisions 4, 51, 136)**: Raw master files live strictly in gitignored `art-src/raw/` (never staged or committed). The in-game Colophon displays a single plain vendor-neutral credit line (*"Original woodcut and desk illustrations were created with AI image tools."*).
 - **Matte & Polarity Contract (`CD-WF6-05`)**: All 5 woodcut/engraving assets were generated on flat uniform pure `#FFFFFF` studio white (zero cream tint, zero paper texture, zero border box) and packed via `npm.cmd run pack:art` (`shared/test-harness/art-pack.mjs`) using global luminance keying `keyPaperLuma` (`chroma <= 36 && Y >= 230 -> alpha 0`, smooth ramp `Y in [205..230]`) + pre-halving RGB ink defringing before the 2:1 halving loop + Chromium post-pack pixel audit (`opaquePaperInteriorPx === 0` across all 5 woodcuts). Night Lamp inversion uses the single SVG `<filter id="hsg-night-woodcut">` `<feColorMatrix>` (`0 B` duplicate Night WebP pack).
 
-## Packed Asset Summary (`assets/manifest.json`)
+## Wave-5 Skeuomorphic Upgrade (`OD-W5-01`, 25 WebPs — `1,332.0 KB <= 3,584 KB`)
+
+Under Owner Directive `OD-W5-01`, the visual asset suite expanded from the initial 6 dry-matte proof WebPs to **25 museum-grade skeuomorphic WebPs** (`1,332.0 KB` / `1.30 MB` vs. `3,584 KB` ceiling; `opaquePaperInteriorPx === 0` across all keyed transparent engravings and plates), combining **11 painted 1920s Bathhouse Row & linen-postcard plates** with **14 physically raytraced Blender 5.2 Cycles 3D hardware renders** (`art-src/blender/press_hardware.py`):
+
+| Asset (`assets/`) | Dimensions | Source | Role & Visual Spec |
+|---|---:|---|---|
+| `cover-hero.webp` | `1440x810` | Painted plate | Full-bleed golden-hour Bathhouse Row & 1924 Third Arlington veranda panorama |
+| `veranda-table.webp` | `1440x810` | Painted plate | Warm oiled-walnut broadsheet desk planks (Daylight desktop `>= 768px`) |
+| `table-walnut-night.webp` | `1440x810` | Painted plate | Warm 2800 K banker's-lamp tungsten oiled-walnut study desk (Night desktop `>= 768px`) |
+| `paper-newsprint.webp` | `512x512` | Painted plate | Seamless warm cotton-rag newsprint tile (Daylight sheet background) |
+| `paper-newsprint-night.webp` | `512x512` | Painted plate | Seamless dark warm espresso rag paper tile (Night sheet background) |
+| `masthead-engraving.webp` | `1120x306` | Painted plate (`opaquePaperInteriorPx: 0`) | Full-detail Bathhouse Row architectural steel-plate engraving on pure `#FFFFFF` keyed alpha |
+| `masthead-engraving-night.webp` | `1120x306` | Gold-leaf intaglio (`opaquePaperInteriorPx: 0`) | Hot-foil antique gold-leaf steel-plate engraving on pure transparent alpha for Night Cover |
+| `clip-geology.webp` | `768x432` | Painted plate (`opaquePaperInteriorPx: 0`) | Full-color 1920s linen-postcard plate — Beat 1: Thermal Valley & Alpha Fault |
+| `clip-landmarks.webp` | `768x432` | Painted plate (`opaquePaperInteriorPx: 0`) | Full-color 1920s linen-postcard plate — Beat 2: Central Avenue & Landmarks |
+| `clip-civic.webp` | `768x432` | Painted plate (`opaquePaperInteriorPx: 0`) | Full-color 1920s linen-postcard plate — Beat 3: Spa City Sports, Arts & Civic Life |
+| `clip-legends.webp` | `768x432` | Painted plate (`opaquePaperInteriorPx: 0`) | Full-color 1920s linen-postcard plate — Beat 4: Legends & Oddities (non-violent folklore) |
+| `typewriter-key-{ivory,ebony,active,gold}.webp` | `224x224` (x4) | Blender 5.2 Cycles | 3D turned brass-ring & glass-enamel circular 1920s Royal/Underwood typewriter keys |
+| `action-key-{ivory,ebony,gold,navy}.webp` | `224x140` (x4) | Blender 5.2 Cycles | 3D rectangular brushed-brass typewriter shift/tab action bars (idle, Notes gold, Hint velvet-navy) |
+| `tray-frame-brass.webp` | `512x512` | Blender 5.2 Cycles | 9-slice (`slice: 112`) oiled-walnut & stepped Art Deco brass compositor's tray frame |
+| `broadsheet-clasp.webp` | `360x220` | Blender 5.2 Cycles | Burnished antique-brass spring folio clip with crimson-oxblood enamel crest & brass diamond |
+| `prop-cedar-pencil.webp` | `960x180` | Blender 5.2 Cycles | Hexagonal yellow `#2` cedar pencil with heritage-green crimped brass ferrule & coral eraser |
+| `prop-bevel-eraser.webp` | `320x200` | Blender 5.2 Cycles | Two-tone vulcanized coral/slate beveled eraser with embossed cream letterpress paper sleeve |
+| `prop-brass-loupe.webp` | `320x320` | Blender 5.2 Cycles | Knurled antique-brass editor's magnifying loupe with clear optical glass meniscus & ebony handle |
+| `seal-wax-brass.webp` | `256x256` | Blender 5.2 Cycles | Scalloped brass rosette & poured crimson wax press seal (Folded Sheet, Keepsake & Master Archivist) |
+
+### Legacy Wave-3 6-WebP Baseline Reference (`151.6 KB`)
 
 | Asset | Dimensions | Packed Bytes | Packed KB | Budget | `opaquePaperInteriorPx` | Load Policy |
 |---|---:|---:|---:|---:|---:|---|

@@ -128,7 +128,7 @@ export const tests = [
       t.equal(check.protocol, 'file:', `${t.browser}: loaded from file://`);
       t.equal(check.ready, true, `${t.browser}: file:// boots ready`);
       t.equal(check.screen, 'cover', `${t.browser}: file:// lands on Cover`);
-      t.equal(check.coverW, 960, `${t.browser}: file:// decodes masthead-engraving.webp (960px)`);
+      t.equal(check.coverW, 1120, `${t.browser}: file:// decodes masthead-engraving.webp (1120px)`);
 
       await t.game('newGame', { mode: 'vein', tier: 'easy', dateKey: FIXED_DATE });
       await t.waitIdle();

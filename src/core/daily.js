@@ -36,6 +36,30 @@ const MONTH_SHORT = Object.freeze([
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ]);
 
+const MONTH_LONG = Object.freeze([
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+]);
+
+const ROMAN_NUMERALS = Object.freeze([
+  [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
+  [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
+  [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+]);
+
+function toRomanNumeral(value) {
+  let n = Math.max(1, Math.trunc(value));
+  let out = '';
+  for (let i = 0; i < ROMAN_NUMERALS.length; i++) {
+    const [unit, sym] = ROMAN_NUMERALS[i];
+    while (n >= unit) {
+      out += sym;
+      n -= unit;
+    }
+  }
+  return out;
+}
+
 const TIER_SHORT = Object.freeze({
   easy: 'Easy',
   medium: 'Med',
@@ -140,6 +164,31 @@ export function formatDateShort(dateKey) {
   const parts = parseDateKey(dateKey);
   if (!parts) return String(dateKey || '');
   return `${MONTH_SHORT[parts.month - 1]} ${parts.day}`;
+}
+
+// Pure almanac masthead metadata for living daily masthead ears (W6-S1-02 / W6-S2-06).
+export function getAlmanacIssueMeta(dateKey) {
+  const safeKey = isValidDateKey(dateKey) ? dateKey : getLocalDateKey();
+  const parts = parseDateKey(safeKey);
+  const volumeNumber = Math.max(1, parts.year - APP_META.established);
+  const volume = `VOL. ${toRomanNumeral(volumeNumber)}`;
+  const jan1Day = dateKeyToUtcDay(`${parts.year}-01-01`);
+  const number = (dateKeyToUtcDay(safeKey) - jan1Day) + 1;
+  const shortDate = `${MONTH_SHORT[parts.month - 1]} ${parts.day}`;
+  const fullDate = `${MONTH_LONG[parts.month - 1]} ${parts.day}, ${parts.year}`;
+  const featuredTier = getFeaturedTierForDate(safeKey);
+  return {
+    dateKey: safeKey,
+    volume,
+    volumeNumber,
+    number,
+    issueLabel: `NO. ${number}`,
+    shortDate,
+    fullDate,
+    featuredTier,
+    editionTitle: EDITION_TITLES[featuredTier],
+    earLine: `Est. ${APP_META.established} · ${volume} · NO. ${number} · ${shortDate}`,
+  };
 }
 
 // 4-round balanced Feistel bijection over 2^(2*halfBits) domain with cycle-walking for arbitrary N >= 1.

@@ -32,9 +32,9 @@ export const NOTE_DURATIONS_MS = Object.freeze({
 // Decodes cleanly to exact [0..1] 8-float cubic segments (<= 8 cubics / variant, ~2.8 KB JS).
 const PACKED_PLAYER_CUBICS = {
   1: [
-    [[43,16,46,12,49,9,52,6,51,35,50,65,50,94]],
-    [[41,18,45,13,49,9,53,6,52,36,49,66,48,94]],
-    [[44,15,47,11,50,8,52,6,52,36,51,66,51,94]],
+    [[39,18,43,13,48,9,52,6,51,35,50,65,50,94]],
+    [[40,19,44,14,49,9,53,6,52,36,49,66,48,94]],
+    [[39,17,44,12,48,8,52,6,52,36,51,66,51,94]],
   ],
   2: [
     [[24,24,28,9,46,5,62,9,78,13,78,32,65,48,52,64,34,78,22,92,42,91,61,92,79,91]],
@@ -420,7 +420,7 @@ export function buildStrokeRibbonPolygon(rig, strokeIdx, arcProgress, cellX, cel
   const cy = cellY + cellCss * 0.5;
   const cosC = Math.cos(cantRad);
   const sinC = Math.sin(cantRad);
-  const baseW = Math.max(1.45, Math.min(2.25, cellCss * 0.042));
+  const baseW = Math.max(1.62, Math.min(2.60, cellCss * 0.048));
   const prog = Math.min(1, Math.max(0.01, arcProgress));
   let sc = 0;
 

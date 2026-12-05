@@ -5,9 +5,24 @@ export const BEAT_WOODCUT_KEYS = Object.freeze({
   1: 'clip-geology', 2: 'clip-landmarks', 3: 'clip-civic', 4: 'clip-legends',
 });
 
+export const DESK_PROP_BINDINGS = Object.freeze([
+  Object.freeze({ id: 'prop-cedar-pencil-img', key: 'prop-cedar-pencil', cls: 'desk-prop-img prop-cedar-pencil-img', fallbackId: 'desk-cedar-pencil-svg' }),
+  Object.freeze({ id: 'prop-bevel-eraser-img', key: 'prop-bevel-eraser', cls: 'desk-prop-img prop-bevel-eraser-img' }),
+  Object.freeze({ id: 'prop-brass-loupe-img', key: 'prop-brass-loupe', cls: 'desk-prop-img prop-brass-loupe-img' }),
+  Object.freeze({ id: 'cover-clasp-img', key: 'broadsheet-clasp', cls: 'desk-prop-img broadsheet-clasp-img' }),
+  Object.freeze({ id: 'desk-clasp-img', key: 'broadsheet-clasp', cls: 'desk-prop-img broadsheet-clasp-img' }),
+  Object.freeze({ id: 'cover-pencil-img', key: 'prop-cedar-pencil', cls: 'desk-prop-img cover-pencil-img' }),
+  Object.freeze({ id: 'archivist-seal-img', key: 'seal-wax-brass', cls: 'archivist-seal-img', fallbackSelector: '.archivist-seal-svg' }),
+  Object.freeze({ id: 'archivist-wax-seal-img', key: 'seal-wax-brass', cls: 'desk-prop-img archivist-wax-seal-img', fallbackSelector: '.archivist-seal-svg' }),
+]);
+
 const BEAT_FALLBACK_ICONS = Object.freeze({
   1: 'ic-vein-9dot', 2: 'ic-newsprint', 3: 'ic-paperclip', 4: 'ic-lamp',
 });
+
+const FONT_STACK_SERIF_DISPLAY = "'Old Standard TT','Georgia','Times New Roman',serif";
+const FONT_STACK_BODY = "'Libre Caslon Text','Georgia','Times New Roman',serif";
+const FONT_STACK_UI = "'Josefin Sans',system-ui,-apple-system,'Segoe UI',sans-serif";
 
 const SAFE_VENDOR_CSS = /^vendor\/[a-z0-9_-]+\.css$/i;
 const SAFE_ASSET_FILE = /^[a-z0-9_-]+\.(?:webp|png|jpg|jpeg|svg)$/i;
@@ -27,10 +42,21 @@ export function isArtDisabled(win = typeof window !== 'undefined' ? window : nul
 
 export const isSafeVendorCssPath = (href) => typeof href === 'string' && SAFE_VENDOR_CSS.test(href);
 
-export function shouldLoadVeranda({ theme, viewportWidth, forcedColors = false, artDisabled = false, manifest = null } = {}) {
+export function shouldLoadVeranda({ theme, viewportWidth, forcedColors = false, artDisabled = false, manifest = null, tabletopAttr = false } = {}) {
   return !artDisabled && !forcedColors && theme === 'daylight'
-    && Number(viewportWidth) >= LIGHTING_PRESETS.daylight.verandaMinWidthPx
+    && (Number(viewportWidth) >= LIGHTING_PRESETS.daylight.verandaMinWidthPx || Boolean(tabletopAttr))
     && typeof manifest?.['veranda-table']?.file === 'string';
+}
+
+export function shouldLoadNightTable({ theme, viewportWidth, forcedColors = false, artDisabled = false, manifest = null, tabletopAttr = false } = {}) {
+  return !artDisabled && !forcedColors && theme === 'night_lamp'
+    && (Number(viewportWidth) >= LIGHTING_PRESETS.daylight.verandaMinWidthPx || Boolean(tabletopAttr))
+    && typeof manifest?.['table-walnut-night']?.file === 'string';
+}
+
+export function shouldLoadCoverHero({ screen, forcedColors = false, artDisabled = false, manifest = null } = {}) {
+  return !artDisabled && !forcedColors && screen === 'cover'
+    && typeof manifest?.['cover-hero']?.file === 'string';
 }
 
 export const buildBeatFallbackSvg = (beatNum) =>
@@ -49,11 +75,16 @@ export function createArtLoader({
   const mastheadFontStyle = manifest.mastheadFontStyle === 'fraktur' ? 'fraktur' : 'hybrid';
   const capMs = Math.max(10, Math.min(BUDGETS.initialArtIdleCapMs, Number(settleTimeoutMs) || BUDGETS.initialArtIdleCapMs));
   const root = doc?.documentElement || null;
-  if (root?.dataset) root.dataset.mastheadFont = mastheadFontStyle;
+  if (root?.dataset) {
+    root.dataset.mastheadFont = mastheadFontStyle;
+    root.dataset.art = artDisabled ? '0' : '1';
+  }
 
   const cache = new Map(), pendingBoot = new Set();
-  let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, fontHref = null, verandaActive = false;
-  let lastTabletop = { theme: 'daylight', viewportWidth: 0, forcedColors: false };
+  let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, fontHref = null;
+  let verandaActive = false, nightTableActive = false, coverHeroActive = false, propsMountedCount = 0;
+  let explicitScreen = null, deskPropsRequested = false;
+  let lastTabletop = { theme: 'daylight', viewportWidth: 0, forcedColors: false, screen: null };
 
   const resolveSrc = (key) => {
     const file = manifest[key]?.file;
@@ -105,9 +136,15 @@ export function createArtLoader({
     fontRequested = true; fontHref = href;
     const onLoad = () => {
       fontLoaded = true;
-      const fam = (manifest.mastheadFontFamily || '').trim();
-      if (root?.style && SAFE_FONT_NAME.test(fam)) {
-        root.style.setProperty('--fd', `'${fam}','CentralPressMastheadFallback','Newsreader','Georgia','Times New Roman',serif`);
+      const fam = (manifest.mastheadFontFamily || 'Grenze Gotisch').trim();
+      if (root?.style) {
+        if (SAFE_FONT_NAME.test(fam)) {
+          root.style.setProperty('--font-masthead', `'${fam}','CentralPressMastheadFallback','Old Standard TT','Georgia',serif`);
+        }
+        root.style.setProperty('--fd', FONT_STACK_SERIF_DISPLAY);
+        root.style.setProperty('--font-serif-display', FONT_STACK_SERIF_DISPLAY);
+        root.style.setProperty('--fb', FONT_STACK_BODY);
+        root.style.setProperty('--fu', FONT_STACK_UI);
       }
     };
     const inject = () => {
@@ -123,6 +160,17 @@ export function createArtLoader({
     return { requested: true, style: mastheadFontStyle, href };
   }
 
+  function applyCoverEngravingSrc(img, theme) {
+    if (!img || artDisabled || lastTabletop.forcedColors) return;
+    const useNight = theme === 'night_lamp' && resolveSrc('masthead-engraving-night');
+    const targetKey = useNight ? 'masthead-engraving-night' : 'masthead-engraving';
+    decodeAsset(targetKey, false).then((src) => {
+      if (!src || artDisabled || lastTabletop.forcedColors) return;
+      const curNight = lastTabletop.theme === 'night_lamp';
+      if (useNight === curNight && img.src !== src) img.src = src;
+    });
+  }
+
   function loadCoverEngraving(slotEl) {
     if (!slotEl) return Promise.resolve(false);
     const svg = slotEl.querySelector?.('.cover-skyline-svg'), prev = slotEl.querySelector?.('#cover-engraving-img');
@@ -131,6 +179,7 @@ export function createArtLoader({
       if (!src || artDisabled || !doc) { svg?.removeAttribute?.('hidden'); return false; }
       const img = prev || slotEl.appendChild(makeImg('woodcut-img cover-engraving-img', src, 'cover-engraving-img'));
       img.src = src; img.hidden = false; svg?.setAttribute?.('hidden', '');
+      if (lastTabletop.theme === 'night_lamp') applyCoverEngravingSrc(img, 'night_lamp');
       return true;
     });
   }
@@ -145,11 +194,188 @@ export function createArtLoader({
     return true;
   }
 
-  function syncTabletop({ theme = 'daylight', viewportWidth = 0, forcedColors = false, isBoot = false } = {}) {
-    lastTabletop = { theme, viewportWidth: +viewportWidth || 0, forcedColors: !!forcedColors };
-    if (!shouldLoadVeranda({ ...lastTabletop, artDisabled, manifest })) return Promise.resolve(setVerandaVisible(false));
-    return decodeAsset('veranda-table', !!isBoot).then((src) =>
-      src && doc && shouldLoadVeranda({ ...lastTabletop, artDisabled, manifest }) ? setVerandaVisible(true, src) : setVerandaVisible(false));
+  function setNightTableVisible(show, src = '') {
+    let layer = doc?.getElementById?.('night-table-layer');
+    if (!show) { if (layer) layer.hidden = true; nightTableActive = false; return false; }
+    const shell = doc?.getElementById?.('app-shell') || doc?.body;
+    if (!layer && shell) layer = shell.insertBefore(makeImg('veranda-table-img night-table-img', src, 'night-table-layer'), shell.firstChild || null);
+    else if (layer) { layer.src = src; layer.hidden = false; }
+    nightTableActive = true;
+    return true;
+  }
+
+  function setCoverHeroVisible(show, src = '') {
+    let layer = doc?.getElementById?.('cover-hero-layer');
+    const scrim = doc?.getElementById?.('cover-hero-scrim');
+    if (!show) {
+      if (layer) layer.hidden = true;
+      if (scrim) scrim.hidden = true;
+      coverHeroActive = false;
+      return false;
+    }
+    if (layer) {
+      if (layer.tagName === 'IMG') {
+        layer.src = src;
+        layer.hidden = false;
+      } else {
+        let img = layer.querySelector?.('img');
+        if (!img && doc) img = layer.appendChild(makeImg('cover-hero-img', src));
+        if (img) { img.src = src; img.hidden = false; }
+        layer.hidden = false;
+      }
+    } else {
+      const shell = doc?.getElementById?.('app-shell') || doc?.body;
+      if (shell && doc) {
+        layer = shell.insertBefore(makeImg('veranda-table-img cover-hero-img', src, 'cover-hero-layer'), shell.firstChild || null);
+      }
+    }
+    coverHeroActive = Boolean(layer);
+    if (scrim) scrim.hidden = !coverHeroActive;
+    return coverHeroActive;
+  }
+
+  function setPropFallbackHidden(targetDoc, el, binding, hideFallback) {
+    if (!binding) return;
+    let fb = null;
+    if (binding.fallbackId) fb = targetDoc?.getElementById?.(binding.fallbackId) || null;
+    else if (binding.fallbackSelector) {
+      fb = el?.parentNode?.querySelector?.(binding.fallbackSelector) || targetDoc?.querySelector?.(binding.fallbackSelector) || null;
+    }
+    if (!fb) return;
+    if (hideFallback) fb.setAttribute?.('hidden', '');
+    else fb.removeAttribute?.('hidden');
+  }
+
+  function hideDeskPropsInDoc(targetDoc) {
+    if (!targetDoc) return;
+    for (let i = 0; i < DESK_PROP_BINDINGS.length; i++) {
+      const binding = DESK_PROP_BINDINGS[i];
+      const el = targetDoc.getElementById?.(binding.id);
+      if (el) el.hidden = true;
+      setPropFallbackHidden(targetDoc, el, binding, false);
+    }
+    propsMountedCount = 0;
+  }
+
+  function loadDeskProps(targetDoc = doc, { forcedColors = lastTabletop.forcedColors } = {}) {
+    const d = targetDoc || doc;
+    deskPropsRequested = true;
+    if (!d) return Promise.resolve({ loaded: 0, hidden: true });
+    const isForced = Boolean(forcedColors) || d.documentElement?.dataset?.forcedColors === 'true';
+    if (artDisabled || isForced) {
+      hideDeskPropsInDoc(d);
+      return Promise.resolve({ loaded: 0, hidden: true });
+    }
+    const jobs = [];
+    for (let i = 0; i < DESK_PROP_BINDINGS.length; i++) {
+      const binding = DESK_PROP_BINDINGS[i];
+      const { id, key, cls } = binding;
+      const el = d.getElementById?.(id);
+      if (!el) continue;
+      if (!resolveSrc(key)) {
+        el.hidden = true;
+        setPropFallbackHidden(d, el, binding, false);
+        continue;
+      }
+      jobs.push(decodeAsset(key, false).then((src) => {
+        const nowForced = lastTabletop.forcedColors || d.documentElement?.dataset?.forcedColors === 'true';
+        if (!src || artDisabled || nowForced) {
+          el.hidden = true;
+          setPropFallbackHidden(d, el, binding, false);
+          return false;
+        }
+        if (el.tagName === 'IMG') {
+          el.src = src;
+          el.decoding = 'async';
+          el.hidden = false;
+          el.setAttribute?.('aria-hidden', 'true');
+        } else {
+          let img = el.querySelector?.('img');
+          if (!img && d.createElement) img = el.appendChild(makeImg(cls, src));
+          if (img) { img.src = src; img.hidden = false; }
+          el.hidden = false;
+        }
+        setPropFallbackHidden(d, el, binding, true);
+        return true;
+      }));
+    }
+    return Promise.all(jobs).then((results) => {
+      propsMountedCount = results.filter(Boolean).length;
+      return { loaded: propsMountedCount, hidden: false };
+    });
+  }
+
+  function syncTabletop({ theme = 'daylight', viewportWidth = 0, forcedColors = false, isBoot = false, screen } = {}) {
+    if (screen !== undefined) explicitScreen = screen;
+    let resolvedScreen = explicitScreen;
+    if (resolvedScreen == null && doc?.getElementById) {
+      const fc = doc.getElementById('front-cover');
+      if (fc) resolvedScreen = fc.hidden ? 'desk' : 'cover';
+    }
+    lastTabletop = { theme, viewportWidth: +viewportWidth || 0, forcedColors: !!forcedColors, screen: resolvedScreen };
+    const tabletopAttr = root?.dataset?.tabletop === 'true';
+
+    if (artDisabled || lastTabletop.forcedColors) {
+      setCoverHeroVisible(false);
+      setVerandaVisible(false);
+      setNightTableVisible(false);
+      hideDeskPropsInDoc(doc);
+      return Promise.resolve(false);
+    }
+
+    if (deskPropsRequested && propsMountedCount === 0 && doc) {
+      loadDeskProps(doc, { forcedColors: false });
+    }
+    const coverEngImg = doc?.getElementById?.('cover-engraving-img');
+    if (coverEngImg && !coverEngImg.hidden) applyCoverEngravingSrc(coverEngImg, theme);
+
+    if (shouldLoadCoverHero({ screen: resolvedScreen, forcedColors: lastTabletop.forcedColors, artDisabled, manifest })) {
+      setVerandaVisible(false);
+      setNightTableVisible(false);
+      return decodeAsset('cover-hero', !!isBoot).then((src) =>
+        src && doc && shouldLoadCoverHero({ ...lastTabletop, artDisabled, manifest })
+          ? setCoverHeroVisible(true, src)
+          : setCoverHeroVisible(false));
+    }
+
+    setCoverHeroVisible(false);
+
+    if (shouldLoadVeranda({ ...lastTabletop, tabletopAttr, artDisabled, manifest })) {
+      setNightTableVisible(false);
+      return decodeAsset('veranda-table', !!isBoot).then((src) => {
+        const curTabletopAttr = root?.dataset?.tabletop === 'true';
+        const onCoverHero = shouldLoadCoverHero({ ...lastTabletop, artDisabled, manifest });
+        return src && doc && !onCoverHero && shouldLoadVeranda({ ...lastTabletop, tabletopAttr: curTabletopAttr, artDisabled, manifest })
+          ? setVerandaVisible(true, src)
+          : setVerandaVisible(false);
+      });
+    }
+
+    if (shouldLoadNightTable({ ...lastTabletop, tabletopAttr, artDisabled, manifest })) {
+      setVerandaVisible(false);
+      return decodeAsset('table-walnut-night', !!isBoot).then((src) => {
+        const curTabletopAttr = root?.dataset?.tabletop === 'true';
+        const onCoverHero = shouldLoadCoverHero({ ...lastTabletop, artDisabled, manifest });
+        return src && doc && !onCoverHero && shouldLoadNightTable({ ...lastTabletop, tabletopAttr: curTabletopAttr, artDisabled, manifest })
+          ? setNightTableVisible(true, src)
+          : setNightTableVisible(false);
+      });
+    }
+
+    setVerandaVisible(false);
+    setNightTableVisible(false);
+    return Promise.resolve(false);
+  }
+
+  function getAssetSrc(key) {
+    if (artDisabled) return null;
+    return resolveSrc(key);
+  }
+
+  function getPaperTexture(theme = 'daylight', { forcedColors = false } = {}) {
+    if (artDisabled || forcedColors) return null;
+    const key = theme === 'night_lamp' ? 'paper-newsprint-night' : 'paper-newsprint';
+    return resolveSrc(key);
   }
 
   const isLoaded = (key) => cache.get(key)?.status === 'loaded';
@@ -165,7 +391,7 @@ export function createArtLoader({
     wrap.setAttribute('aria-hidden', 'true');
     const showImg = (src) => {
       wrap.textContent = '';
-      const img = makeImg(`woodcut-img clip-woodcut-img${cropped ? ' is-cropped' : ''}`, src, '', label);
+      const img = makeImg(`editorial-plate-img clip-woodcut-img${cropped ? ' is-cropped' : ''}`, src, '', label);
       if (cropPos && img.style) img.style.setProperty('--crop-pos', cropPos);
       if (cropped && Number(cropScale) > 0 && img.style) img.style.setProperty('--crop-scale', String(cropScale));
       wrap.appendChild(img);
@@ -181,12 +407,19 @@ export function createArtLoader({
   const isInitialArtSettled = () => artDisabled || bootTimedOut || !pendingBoot.size;
   const getStatus = () => ({
     artDisabled, mastheadFontStyle, fontRequested, fontLoaded, fontHref, verandaActive,
+    nightTableActive, coverHeroActive, tabletopActive: verandaActive || nightTableActive || coverHeroActive,
+    propsMountedCount,
     coverRequested: cache.has('masthead-engraving'), coverLoaded: isLoaded('masthead-engraving'),
     verandaRequested: cache.has('veranda-table'), verandaLoaded: isLoaded('veranda-table'),
+    nightTableRequested: cache.has('table-walnut-night'), nightTableLoaded: isLoaded('table-walnut-night'),
+    coverHeroRequested: cache.has('cover-hero'), coverHeroLoaded: isLoaded('cover-hero'),
     loadedIds: [...cache.keys()].filter(isLoaded),
     initialArtSettled: isInitialArtSettled(),
   });
   const destroy = () => { if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } pendingBoot.clear(); };
 
-  return { loadMastheadFont, loadCoverEngraving, syncTabletop, mountBeatWoodcut, isInitialArtSettled, getStatus, destroy };
+  return {
+    loadMastheadFont, loadCoverEngraving, syncTabletop, loadDeskProps, mountBeatWoodcut,
+    getPaperTexture, getAssetSrc, isInitialArtSettled, getStatus, destroy,
+  };
 }

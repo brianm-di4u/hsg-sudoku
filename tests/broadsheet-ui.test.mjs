@@ -221,19 +221,19 @@ export const tests = [
       t.equal((await t.state()).activeDrawer, 'pressroom', 'Live Post-Solve Zone-R Menu opens Pressroom');
       await t.page.click('#btn-close-pressroom');
 
-      // Victory-skip >= 360 ms enforces 250 ms Keepsake CTA arm guard
+      // Victory-skip >= 360 ms enforces 250 ms real wall-clock Keepsake CTA arm guard at 0 Hz idle (CD-WF6-13, zero animAt teleport)
       await t.game('newGame', { mode: 'classic', tier: 'easy' });
       const skipBase = (await t.state()).animClockMs;
       await t.game('act', 'triggerVictory');
       await t.game('act', 'animAt', skipBase + 380);
+      await t.game('act', 'animAt', null);
       const skipRes = await t.game('act', 'skipVictory', { programmatic: false });
       t.equal(skipRes.ok, true, 'Victory skip succeeds at t=380ms (>=360ms)');
       await t.page.click('#keepsake-clipping-btn');
       t.equal((await t.state()).activeDrawer, null, '250ms ghost-click arm guard blocks premature Keepsake CTA click');
-      await t.game('act', 'animAt', skipBase + 380 + 260);
-      await t.game('act', 'animAt', null);
+      await t.page.waitForTimeout(290);
       await t.page.click('#keepsake-clipping-btn');
-      t.equal((await t.state()).activeDrawer, 'scrapbook', 'Keepsake CTA arms cleanly after 250ms');
+      t.equal((await t.state()).activeDrawer, 'scrapbook', 'Keepsake CTA arms cleanly after 250ms real wall-clock wait at 0 Hz idle');
       await t.page.click('#btn-close-pressroom');
 
       // Mobile Landscape 844x335 diagonal FLIP + 44px Post-Solve Right-Pane ribbon
@@ -951,6 +951,103 @@ export const tests = [
         await t.shot('odw304-pressroom-sliders-night');
         await t.game('act', 'setTheme', 'daylight');
         await t.page.click('#btn-close-pressroom');
+      }
+    },
+  },
+  {
+    name: 'W6-S1-12 / Wave-5E: Real-time idle guards, blur/pause timer fairness, 0px keypad jump, 390x844 Proofread & Stage-2 numerals',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.game('newGame', { mode: 'classic', tier: 'easy' });
+      await t.waitIdle();
+
+      // 1. Desktop 0px keypad shift when Hint / Proofread mounts & intact State-B header (W6-S1-10 / CD-WF6-16)
+      if (t.viewport === 'desktop') {
+        const beforeY = await t.page.evaluate(() => Math.round(document.getElementById('desk-controls').getBoundingClientRect().top));
+        await t.page.click('[data-ctrl="hint"]');
+        await t.page.waitForTimeout(120);
+        const afterHintY = await t.page.evaluate(() => Math.round(document.getElementById('desk-controls').getBoundingClientRect().top));
+        t.equal(afterHintY, beforeY, `Desktop keypad Y stays anchored 0px when Hint opens (${beforeY} -> ${afterHintY})`);
+
+        // Advance to Stage-2 (Explain Why) and verify Stage-3 350ms real wall-clock debounce at 0 Hz idle (W6-S5-04 / CD-WF6-13)
+        const explainBtn = t.page.locator('#consult-actions button', { hasText: /Explain|Show/i }).first();
+        if (await explainBtn.count()) await explainBtn.click();
+        await t.waitIdle();
+        const immediateApply = await t.page.evaluate(() => window.__game.act('applyHint', { fromUi: true }));
+        t.equal(immediateApply.debounced || immediateApply.ok === false, true, 'Stage-3 Hint Apply rejects immediate click (<350ms real time)');
+        await t.page.waitForTimeout(390);
+        // Click Let Me Try and confirm Desktop #active-header-bar stays visible (CD-WF6-16)
+        const letMeTryBtn = t.page.locator('#consult-actions button', { hasText: /Let Me Try/i }).first();
+        if (await letMeTryBtn.count()) {
+          await letMeTryBtn.click();
+          const hdrVisible = await t.page.evaluate(() => !document.getElementById('active-header-bar').hidden);
+          t.equal(hdrVisible, true, 'Desktop Hint State-B preserves #active-header-bar intact');
+        }
+        const closeBtn = t.page.locator('#consult-close-btn');
+        if (await closeBtn.isVisible()) await closeBtn.click();
+
+        // 2. Real-time blur auto-pause & Pause->Restart timer resume (W6-S3-01 / W6-P-N02 / CD-WF6-14)
+        await t.page.evaluate(() => {
+          const st = window.__game.getState();
+          const emptyIdx = st.givens.findIndex((g) => g === 0);
+          window.__game.act('selectCell', emptyIdx);
+          window.__game.act('placeDigit', { cell: emptyIdx, digit: 1 });
+          window.dispatchEvent(new Event('blur'));
+        });
+        const pausedAfterBlur = await t.page.evaluate(() => ({
+          paused: window.__game.getState().paused,
+          curtainHidden: document.getElementById('pause-curtain').hidden,
+        }));
+        t.equal(pausedAfterBlur.paused, true, 'Window blur auto-pauses active desk');
+        t.equal(pausedAfterBlur.curtainHidden, false, 'Window blur mounts #pause-curtain immediately');
+        await t.page.click('#pause-btn-restart');
+        await t.page.click('#pause-restart-go');
+        const afterRestart = await t.state();
+        t.equal(afterRestart.paused, false, 'Pause -> Restart Issue clears paused state (CD-WF6-14)');
+
+        // 3. Idle real-time 320ms Digit-First long-press lock without destructive digit placement (W6-P-N01 / CD-WF6-13)
+        await t.waitIdle();
+        const emptyCountBefore = await t.page.evaluate(() => window.__game.getState().grid.filter((v) => v === 0).length);
+        const key5 = t.page.locator('[data-ctrl="digit"][data-digit="5"]');
+        const box5 = await key5.boundingBox();
+        await t.page.mouse.move(box5.x + box5.width / 2, box5.y + box5.height / 2);
+        await t.page.mouse.down();
+        await t.page.waitForTimeout(370);
+        await t.page.mouse.up();
+        const afterHold = await t.page.evaluate(() => ({
+          locked: window.__game.getState().digitFirstLocked,
+          emptyCount: window.__game.getState().grid.filter((v) => v === 0).length,
+        }));
+        t.equal(afterHold.locked, 5, 'Idle >=320ms real-time hold locks Digit-First on 5');
+        t.equal(afterHold.emptyCount, emptyCountBefore, 'Long-press release does not destructively inscribe a digit');
+      }
+
+      // 4. Mobile Portrait 390x844 Proofread >=36px prose & 0px overlap with .desk-controls (W6-S5-01 / CD-WF6-16)
+      if (t.viewport === 'mobile') {
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.game('newGame', { mode: 'classic', tier: 'easy' });
+        await t.page.evaluate(() => {
+          const st = window.__game.getState();
+          let n = 0;
+          for (let i = 0; i < 81 && n < 3; i++) {
+            if (!st.givens[i]) { window.__game.act('selectCell', i); window.__game.act('placeDigit', { cell: i, digit: ((i % 9) + 1) }); n++; }
+          }
+        });
+        await t.page.click('[data-ctrl="proofread"]');
+        await t.page.waitForTimeout(200);
+        const dockGeo = await t.page.evaluate(() => {
+          const dock = document.getElementById('consult-dock').getBoundingClientRect();
+          const prose = document.querySelector('#consult-dock .consult-prose-scroll').getBoundingClientRect();
+          const ctrls = document.getElementById('desk-controls').getBoundingClientRect();
+          return {
+            dockHidden: document.getElementById('consult-dock').hidden,
+            proseH: Math.round(prose.height),
+            gapToControls: Math.round(ctrls.top - dock.bottom),
+          };
+        });
+        t.equal(dockGeo.dockHidden, false, 'Mobile 390x844 Proofread dock visible');
+        t.expect(dockGeo.proseH >= 36, `Mobile 390x844 Proofread prose height >=36px (got ${dockGeo.proseH}px)`);
+        t.expect(dockGeo.gapToControls >= 0, `Mobile 390x844 Proofread dock has 0px overlap with .desk-controls (gap=${dockGeo.gapToControls}px)`);
       }
     },
   },

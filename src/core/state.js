@@ -26,6 +26,7 @@ import {
   DIGIT_BIT,
   applyHintStep,
   derivedValidMask,
+  detectObservableContradictions,
   getSmartHint,
 } from './human-solver.js';
 import { solveMvr, transformSeed } from './transforms.js';
@@ -171,6 +172,14 @@ function computeVisibleConflicts(grid, mode) {
   const pairs = [];
   for (const entry of pairMap.values()) {
     entry.isVeinNonCollinear = vein && entry.houses.length === 1 && entry.houses[0] === VEIN_HOUSE_INDEX;
+    entry.houseLabel = entry.houses
+      .map((h) => {
+        const info = HOUSES[h];
+        if (info.kind === 'col') return `Column ${info.unitIndex + 1}`;
+        if (info.kind === 'vein') return 'Alpha Fault Thermal Vein';
+        return info.label;
+      })
+      .join(' & ');
     pairs.push(entry);
   }
   return { cells, pairs, count: pairs.length };
@@ -477,6 +486,21 @@ export function createGameState(options = {}) {
     return { events, completion, conflicts: postConflicts, emptyCells, digitPad: postPad };
   }
 
+  function clearActiveConsultOnMutation() {
+    ui.activeHint = null;
+    if (
+      ui.consultDock
+      && (
+        ui.consultDock.kind === 'HINT_A'
+        || ui.consultDock.kind === 'HINT_B'
+        || ui.consultDock.kind === 'PROOFREAD_CLEAN'
+        || ui.consultDock.kind === 'PROOFREAD_ERRORS'
+      )
+    ) {
+      ui.consultDock = { kind: 'IDLE' };
+    }
+  }
+
   function jumpToFirstClash() {
     const slot = getActiveSlot();
     if (!slot) return { ok: false, reason: 'inactive' };
@@ -485,8 +509,27 @@ export function createGameState(options = {}) {
       if (conflicts.cells[i] !== 0) {
         ui.selectedCell = i;
         ui.selectionSource = 'user';
-        return { ok: true, cell: i };
+        return { ok: true, cell: i, kind: 'duplicate' };
       }
+    }
+    if (
+      ui.activeHint
+      && ui.activeHint.hint
+      && ui.activeHint.hint.isContradiction
+      && Array.isArray(ui.activeHint.hint.cells)
+      && ui.activeHint.hint.cells.length > 0
+    ) {
+      const target = ui.activeHint.hint.cells[0];
+      ui.selectedCell = target;
+      ui.selectionSource = 'user';
+      return { ok: true, cell: target, kind: ui.activeHint.hint.stage0Kind || 'contradiction' };
+    }
+    const contra = detectObservableContradictions(slot.grid, slot.mode, slot.hintEliminatedMask);
+    if (contra && Array.isArray(contra.cells) && contra.cells.length > 0) {
+      const target = contra.cells[0];
+      ui.selectedCell = target;
+      ui.selectionSource = 'user';
+      return { ok: true, cell: target, kind: contra.stage0Kind || 'contradiction' };
     }
     return { ok: false, reason: 'no_clashes' };
   }
@@ -830,6 +873,8 @@ export function createGameState(options = {}) {
     stopTimerAndFlush();
     save.activeSlotIndex = slotIndex;
     ensureRuntimePuzzle(slotIndex);
+    ui.paused = false;
+    ui.drawerAutoPaused = false;
     ui.screen = save.slots[slotIndex].solved ? 'solved' : 'desk';
     ui.pendingConfirmation = null;
     ui.pendingActionPayload = null;
@@ -892,6 +937,8 @@ export function createGameState(options = {}) {
     slot.moveCount = 0;
     slot.updatedAt = nowFn();
 
+    ui.paused = false;
+    ui.drawerAutoPaused = false;
     ui.screen = 'desk';
     ui.pendingConfirmation = null;
     ui.pendingActionPayload = null;
@@ -901,6 +948,7 @@ export function createGameState(options = {}) {
     ui.lastCompletion = null;
     ui.lastEvents = [];
     houseSweepLastMs.fill(-Infinity);
+    startTimerIfEligible();
     persistNow();
     return { ok: true, slot, attemptFlag: { ...flag } };
   }
@@ -1078,6 +1126,7 @@ export function createGameState(options = {}) {
     pushUndo(slot, undoFrame);
 
     // Clear stale proofread mark on edited cell unless Auto-Check immediately re-evaluates it
+    clearActiveConsultOnMutation();
     ui.proofreadErrors[cell] = 0;
     if (save.prefs.autoCheck && !save.prefs.pureNewsprint) {
       const sol = readSolution(save.activeSlotIndex, 'auto_check');
@@ -1158,6 +1207,7 @@ export function createGameState(options = {}) {
     slot.manualNotes[cell] = next;
     slot.moveCount += 1;
     slot.updatedAt = nowFn();
+    clearActiveConsultOnMutation();
     pushUndo(slot, { k: 'n', c: cell, p: prev, n: next });
     refreshCleanSnapshotIfClean(slot);
     persistNow();
@@ -1179,6 +1229,7 @@ export function createGameState(options = {}) {
       const prevSmudge = slot.smudges[cell] | 0;
       slot.grid[cell] = 0;
       slot.smudges[cell] = 1;
+      clearActiveConsultOnMutation();
       ui.proofreadErrors[cell] = 0;
       // W6-S3-02: manually erasing a digit invalidates prior hint eliminations derived under it (undoable)
       const elimMaskChanges = clearHintEliminatedMaskUndoable(slot);
@@ -1206,6 +1257,7 @@ export function createGameState(options = {}) {
       slot.manualNotes[cell] = 0;
       slot.moveCount += 1;
       slot.updatedAt = nowFn();
+      clearActiveConsultOnMutation();
       pushUndo(slot, { k: 'n', c: cell, p: prevNote, n: 0 });
       refreshCleanSnapshotIfClean(slot);
       persistNow();
@@ -1231,7 +1283,12 @@ export function createGameState(options = {}) {
 
     if (hint.kind === 'stage0') {
       ui.activeHint = { stage: 0, hint, countedExplain: false };
-      ui.consultDock = { kind: 'HINT_A', stage: 0, hint };
+      ui.consultDock = {
+        kind: 'HINT_A',
+        stage: 0,
+        hint,
+        suggestProofread: hint.stage0Kind === 'no_logical_step',
+      };
       return { ok: true, stage: 0, cleanInkSafe: true, hint };
     }
 
@@ -1551,6 +1608,7 @@ export function createGameState(options = {}) {
     const pre = captureSensoryPre(slot);
     const frame = slot.undoStack.pop();
     applyUndoFrame(slot, frame, false);
+    clearActiveConsultOnMutation();
     slot.redoStack.push(frame);
     slot.updatedAt = nowFn();
     refreshCleanSnapshotIfClean(slot);
@@ -1566,6 +1624,7 @@ export function createGameState(options = {}) {
     const pre = captureSensoryPre(slot);
     const frame = slot.redoStack.pop();
     applyUndoFrame(slot, frame, true);
+    clearActiveConsultOnMutation();
     slot.undoStack.push(frame);
     slot.updatedAt = nowFn();
     refreshCleanSnapshotIfClean(slot);
@@ -1615,9 +1674,14 @@ export function createGameState(options = {}) {
     if ('relaxedDefault' in patch) {
       const nextRelax = Boolean(patch.relaxedDefault);
       save.prefs.relaxedDefault = nextRelax;
-      if (nextRelax && slot && !slot.solved) {
-        stopTimerAndFlush();
-        slot.relaxedTouched = true;
+      if (slot && !slot.solved) {
+        if (nextRelax) {
+          stopTimerAndFlush();
+          slot.relaxedTouched = true;
+        } else if (!slot.firstMoveArmed && slot.moveCount === 0) {
+          slot.relaxedTouched = false;
+          startTimerIfEligible();
+        }
       }
     }
     // OQ-WF1-03: Conflict-First remains independently toggleable inside Pure Newsprint (default ON)
@@ -1925,6 +1989,8 @@ export function createGameState(options = {}) {
     clearMarkedErrors,
     rewindToLastClean,
     jumpToFirstClash,
+    findNextClash: jumpToFirstClash,
+    jumpToClash: jumpToFirstClash,
     undo,
     redo,
     setPrefs,

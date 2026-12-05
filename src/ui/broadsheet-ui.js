@@ -4,8 +4,8 @@
 // Strictly imports Layers 0..5 only (downward-only acyclic DAG, inline.mjs safe).
 
 import { PALETTES } from '../core/config.js';
-import { BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
-import { DAILY_TIERS, EDITION_TITLES, formatDateShort, formatDatelineShort, getDayOfWeekUtc, getFeaturedTierForDate } from '../core/daily.js';
+import { BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_BRIDGES, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
+import { DAILY_TIERS, EDITION_TITLES, formatDateShort, formatDatelineShort, getAlmanacIssueMeta, getDayOfWeekUtc, getFeaturedTierForDate } from '../core/daily.js';
 import { CLIPPING_BEATS, PRESS_CLIPPINGS, getBeatMeta, getClippingById } from '../data/clippings.js';
 import { BREAKPOINTS } from '../render/layout-metrics.js';
 import { DESK_PHASES } from '../render/motion-fsm.js';
@@ -13,12 +13,107 @@ import { DESK_PHASES } from '../render/motion-fsm.js';
 const TIER_LABELS = Object.freeze({ easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' });
 const TIER_COMPACT = Object.freeze({ easy: 'Easy', medium: 'Med', hard: 'Hard', expert: 'Exp' });
 
-export const ALPHA_BRIDGES = Object.freeze({
-  r1: { label: 'R2 Bridge', cells: [10, 14], lineKind: 'row', lineIdx: 1, caption: 'Row 2 shares two Thermal Vein squares (R2C2 & R2C6). A digit confined to both clears Row 2 or the remaining 7 Vein squares.' },
-  r7: { label: 'R8 Bridge', cells: [66, 70], lineKind: 'row', lineIdx: 7, caption: 'Row 8 shares two Thermal Vein squares (R8C4 & R8C8). Candidates locked to this bridge clear Row 8 or the Thermal Vein.' },
-  c1: { label: 'C2 Bridge', cells: [10, 46], lineKind: 'col', lineIdx: 1, caption: 'Column 2 intersects the Alpha Fault at R2C2 & R6C2, forming a vertical Vein-to-Column pointing bridge.' },
-  c7: { label: 'C8 Bridge', cells: [34, 70], lineKind: 'col', lineIdx: 7, caption: 'Column 8 intersects the Alpha Fault at R4C8 & R8C8, mirroring Column 2 across the 180-degree symmetric fault line.' },
+const BRIDGE_CAPTIONS = Object.freeze({
+  r1: 'Row 2 shares two Thermal Vein squares (R2C2 & R2C6). A digit confined to both clears Row 2 or the remaining 7 Vein squares.',
+  r7: 'Row 8 shares two Thermal Vein squares (R8C4 & R8C8). Candidates locked to this bridge clear Row 8 or the Thermal Vein.',
+  c1: 'Column 2 intersects the Alpha Fault at R2C2 & R7C2, forming a vertical Vein-to-Column pointing bridge.',
+  c7: 'Column 8 intersects the Alpha Fault at R3C8 & R8C8, mirroring Column 2 across the 180-degree symmetric fault line.',
 });
+
+const alphaBridgesMap = {};
+for (const b of M_ALPHA_BRIDGES) {
+  alphaBridgesMap[b.id] = Object.freeze({
+    label: `${b.label} Bridge`,
+    cells: b.cells,
+    lineKind: b.kind,
+    lineIdx: b.unitIndex,
+    caption: BRIDGE_CAPTIONS[b.id] || '',
+  });
+}
+export const ALPHA_BRIDGES = Object.freeze(alphaBridgesMap);
+
+export function findUnfinishedDraftSlot(state) {
+  const slots = state?.slots;
+  if (!Array.isArray(slots)) return null;
+  const order = [];
+  const active = Number.isInteger(state.activeSlotIndex) ? state.activeSlotIndex : -1;
+  if (active >= 0 && active < slots.length) order.push(active);
+  for (let i = 0; i < slots.length; i++) if (i !== active) order.push(i);
+  for (const idx of order) {
+    const s = slots[idx];
+    if (s && !s.solved && (s.placedCount > 0 || s.notesCount > 0)) return { index: idx, slot: s };
+  }
+  return null;
+}
+
+export function getTodayCompletedTiers(state, mode = 'classic') {
+  const m = isVeinMode(mode) ? 'vein' : 'classic';
+  const entry = state?.dailyCompleted?.[state.todayDateKey]?.[m];
+  return Array.isArray(entry) ? entry.filter((t) => DAILY_TIERS.includes(t)) : [];
+}
+
+export function resolveNextUnsolvedDailyTier(state, mode = 'classic') {
+  const featured = getFeaturedTierForDate(state.todayDateKey);
+  const done = new Set(getTodayCompletedTiers(state, mode));
+  if (!done.has(featured)) return { tier: featured, allSolvedToday: false };
+  for (const tier of DAILY_TIERS) {
+    if (!done.has(tier)) return { tier, allSolvedToday: false };
+  }
+  return { tier: featured, allSolvedToday: true };
+}
+
+export function resolveCoverPrimaryAction(state) {
+  const draft = findUnfinishedDraftSlot(state);
+  if (draft) {
+    return {
+      kind: 'continue_slot',
+      slotIndex: draft.index,
+      mode: draft.slot.mode,
+      tier: draft.slot.tier,
+      label: `Continue · ${draft.slot.label} (${draft.slot.filledCount}/81)`,
+    };
+  }
+  const totalSolves = (state.ledgers?.classic?.totalSolves || 0) + (state.ledgers?.vein?.totalSolves || 0);
+  const veinSolves = state.ledgers?.vein?.veinSolves || state.ledgers?.vein?.totalSolves || 0;
+  if (totalSolves === 0) {
+    return { kind: 'daily', mode: 'classic', tier: 'easy', label: "Start Here · Today's Easy Classic" };
+  }
+  const dow = getDayOfWeekUtc(state.todayDateKey);
+  const isVeinDay = dow === 0 || dow >= 4;
+  if (isVeinDay && veinSolves === 0) {
+    return { kind: 'intro', mode: 'vein', tier: 'easy', label: 'Start Alpha Fault Primer (Intro Vein)' };
+  }
+  const primaryMode = isVeinDay ? 'vein' : 'classic';
+  const primaryPick = resolveNextUnsolvedDailyTier(state, primaryMode);
+  if (!primaryPick.allSolvedToday) {
+    return {
+      kind: 'daily',
+      mode: primaryMode,
+      tier: primaryPick.tier,
+      label: `Today's ${TIER_LABELS[primaryPick.tier]} ${primaryMode === 'vein' ? 'Thermal Vein' : 'Classic'}`,
+    };
+  }
+  const altMode = primaryMode === 'vein' ? 'classic' : 'vein';
+  if (altMode === 'vein' && veinSolves === 0) {
+    return { kind: 'intro', mode: 'vein', tier: 'easy', label: 'Start Alpha Fault Primer (Intro Vein)' };
+  }
+  const altPick = resolveNextUnsolvedDailyTier(state, altMode);
+  if (!altPick.allSolvedToday) {
+    return {
+      kind: 'daily',
+      mode: altMode,
+      tier: altPick.tier,
+      label: `Today's ${TIER_LABELS[altPick.tier]} ${altMode === 'vein' ? 'Thermal Vein' : 'Classic'}`,
+    };
+  }
+  const featured = getFeaturedTierForDate(state.todayDateKey);
+  return {
+    kind: 'free',
+    mode: primaryMode,
+    tier: featured,
+    label: `Fresh Free ${TIER_LABELS[featured]} ${primaryMode === 'vein' ? 'Thermal Vein' : 'Classic'}`,
+  };
+}
 
 export const CONTROLS_ORDER = Object.freeze({
   desktop_landscape: Object.freeze(['digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'undo', 'redo', 'erase', 'pencil', 'hint', 'proofread']),
@@ -29,7 +124,7 @@ export const CONTROLS_ORDER = Object.freeze({
 const ACTION_BUTTON_DEFS = Object.freeze([
   ['undo', 'ic-undo', 'Undo', '', 'Z', 'Undo', ''],
   ['redo', 'ic-redo', 'Redo', '', 'Y', 'Redo', ''],
-  ['erase', 'ic-erase', 'Erase', '', 'Del', 'Erase', 'keycap-erase'],
+  ['erase', 'ic-erase', 'Erase', '', '⌫', 'Erase', 'keycap-erase'],
   ['pencil', 'ic-pencil', 'Notes', '', 'N', 'Pencil notes', ''],
   ['hint', 'ic-hint', 'Hint', '', 'H', 'Smart Hint', ''],
   ['proofread', 'ic-proofread', 'Proofread', 'Check', 'C', 'Editorial Proofread', ''],
@@ -378,7 +473,13 @@ export function createBroadsheetUi(deps = {}) {
   const root = doc.documentElement;
   const themeMeta = doc.querySelector('meta[name="theme-color"]');
   const idCache = new Map();
-  const byId = (id) => (idCache.has(id) ? idCache.get(id) : (idCache.set(id, doc.getElementById(id)), idCache.get(id)));
+  const byId = (id) => {
+    const cached = idCache.get(id);
+    if (cached) return cached;
+    const el = doc.getElementById(id);
+    if (el) idCache.set(id, el);
+    return el;
+  };
   const setText = (id, text) => { const n = byId(id); if (n) n.textContent = text; };
   const setHidden = (id, hidden) => { const n = byId(id); if (n) n.hidden = Boolean(hidden); };
   const setPressed = (node, on) => { if (node) node.setAttribute('aria-pressed', on ? 'true' : 'false'); };
@@ -394,7 +495,81 @@ export function createBroadsheetUi(deps = {}) {
   let currentMetrics = null, currentOrderKey = '', activeEditionMode = 'classic';
   let activePressroomTab = 'settings', activeScrapbookBeat = 'all', selectedClippingId = null;
   let activeBridge = 'r1', drawerOpenerEl = null, pauseOpenerEl = null, wasExplicitPaused = false, coverWireDismissed = false, pendingPureTarget = null;
-  let toastTimer = null, onboardingWhisper = null, rung2PulseActive = false, lastScreenRendered = 'cover', rovingCell = 0, lastWireAnnounced = '', currentZoomTier = 'standard', fcProbeRoot = null;
+  let toastTimer = null, holdRafId = null, activeCtrlRect = null, onboardingWhisper = null, rung2PulseActive = false, lastScreenRendered = 'cover', rovingCell = 0, lastWireAnnounced = '', currentZoomTier = 'standard', fcProbeRoot = null;
+
+  const getManifest = () => {
+    try {
+      // eslint-disable-next-line no-undef
+      if (typeof ART_MANIFEST === 'object' && ART_MANIFEST) return ART_MANIFEST;
+    } catch {}
+    return typeof win?.ART_MANIFEST === 'object' && win.ART_MANIFEST ? win.ART_MANIFEST : {};
+  };
+  const resolveDecorAsset = (key) => {
+    const file = getManifest()?.[key]?.file;
+    return typeof file === 'string' && /^[a-z0-9_-]+\.(?:webp|png|jpg|jpeg|svg)$/i.test(file) ? `assets/${file}` : null;
+  };
+  const setDecorImg = (id, key, show) => {
+    const img = byId(id); if (!img) return false;
+    if (!show) { img.hidden = true; return false; }
+    const src = resolveDecorAsset(key);
+    if (!src) { img.hidden = true; return false; }
+    if (!img.getAttribute('src')) img.src = src;
+    img.hidden = false;
+    return true;
+  };
+  function syncDecorativeArt(screen, state) {
+    const artDisabled = Boolean(artLoader?.getStatus?.().artDisabled);
+    const forced = root.dataset.forcedColors === 'true';
+    const artOk = !artDisabled && !forced;
+    root.dataset.art = artDisabled ? '0' : '1';
+    const isCover = screen === 'cover';
+    const vw = currentMetrics?.viewportWidth || win?.innerWidth || 0;
+    const isNight = state?.prefs?.theme === 'night_lamp';
+    const showHero = setDecorImg('cover-hero-layer', 'cover-hero', artOk && isCover);
+    setHidden('cover-hero-scrim', !showHero);
+    const covEng = byId('cover-engraving-img');
+    if (covEng && artOk && isCover) {
+      const engSrc = resolveDecorAsset(isNight ? 'masthead-engraving-night' : 'masthead-engraving') || resolveDecorAsset('masthead-engraving');
+      if (engSrc && covEng.getAttribute('src') !== engSrc) covEng.src = engSrc;
+    }
+    setDecorImg('night-table-layer', 'table-walnut-night', artOk && !isCover && isNight && vw >= 768);
+    setDecorImg('cover-clasp-img', 'broadsheet-clasp', artOk && isCover && vw >= 768);
+    const isSpaciousTablet = currentMetrics?.breakpoint === BREAKPOINTS.TABLET_PORTRAIT && (currentMetrics?.usableH || 0) >= 860;
+    setDecorImg('desk-clasp-img', 'broadsheet-clasp', artOk && !isCover && (Boolean(currentMetrics?.showLeftGhostCol) || isSpaciousTablet));
+    const showProps = artOk && !isCover && Boolean(currentMetrics?.showPassivePencil);
+    const hasCedar = setDecorImg('prop-cedar-pencil-img', 'prop-cedar-pencil', showProps);
+    setDecorImg('prop-bevel-eraser-img', 'prop-bevel-eraser', showProps);
+    setDecorImg('prop-brass-loupe-img', 'prop-brass-loupe', showProps);
+    setHidden('desk-cedar-pencil-svg', hasCedar || !currentMetrics?.showPassivePencil);
+  }
+
+  function stopHoldChargeLoop() {
+    if (holdRafId !== null && typeof win?.cancelAnimationFrame === 'function') {
+      win.cancelAnimationFrame(holdRafId);
+    }
+    holdRafId = null;
+  }
+
+  function syncHoldChargeBars() {
+    const lp = fsm.getLongPressState();
+    for (let d = 1; d <= 9; d++) {
+      const ch = ctrlButtons.get(`digit:${d}`)?.querySelector('.digit-charge');
+      if (ch) ch.style.transform = `scaleX(${((lp.active && lp.digit === d && lp.activeBar) ? lp.charge : 0).toFixed(3)})`;
+    }
+    return lp;
+  }
+
+  function startHoldChargeLoop() {
+    if (typeof win?.requestAnimationFrame !== 'function') return;
+    stopHoldChargeLoop();
+    const tick = () => {
+      holdRafId = null;
+      const lp = syncHoldChargeBars();
+      if (lp.active && !lp.locked) holdRafId = win.requestAnimationFrame(tick);
+      else if (lp.locked) render();
+    };
+    holdRafId = win.requestAnimationFrame(tick);
+  }
 
   // 1. Mount 9 WAI-ARIA rows x 9 flush Voronoi gridcells (1 Tab stop total)
   const cellButtons = new Array(CELL_COUNT);
@@ -447,6 +622,7 @@ export function createBroadsheetUi(deps = {}) {
     settingsPanel.innerHTML = [
       '<section class="scotch-section" data-section="edition-solving"><h3 class="section-heading">Edition &amp; Solving</h3>',
       rowHtml('set-relaxed', 'Relaxed (Untimed)', 'Hides clock and urgency. Mid-solve marks Relaxed Edition.', 'togglePref', 'relaxedDefault'),
+      '<p id="set-relaxed-active-note" class="setting-active-note" hidden>Active issue marked Relaxed (Untimed); default for new issues is OFF.</p>',
       rowHtml('set-pure', 'Pure Newsprint', 'No peer highlights, digit counts, or auto-note cleanup.', 'requestPure'),
       slipHtml('preview-pure-slip', 'slip-proofread', '', 'Cancel', 'cancelPure', '', 'Confirm', 'confirmPure'),
       rowHtml('set-conflict', 'Conflict-First Marks', 'Circles visible duplicates without checking the solution.', 'togglePref', 'conflictFirst'),
@@ -476,6 +652,7 @@ export function createBroadsheetUi(deps = {}) {
   uim?.bindElements?.({
     cover: byId('front-cover'), pauseCurtain: byId('pause-curtain'), flipStamp: byId('victory-flip-stamp'),
     ribbonStamp: byId('solved-ribbon-stamp'), solvedRibbon: byId('solved-ribbon'),
+    activeHeader: byId('active-header-bar'), deskControls: byId('desk-controls'),
     keepsakeTray: byId('keepsake-tray'), beat2Card: byId('keepsake-clipping-btn'), beat3Row: byId('keepsake-beat3-row'),
     lampIcons: Array.from(doc.querySelectorAll('.lamp-icon')),
   });
@@ -601,7 +778,12 @@ export function createBroadsheetUi(deps = {}) {
 
   function bindActiveRibbonTarget() {
     const isLand = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
-    uim?.bindElements?.({ ribbonStamp: byId(isLand ? 'land-solved-stamp' : 'solved-ribbon-stamp'), solvedRibbon: byId(isLand ? 'landscape-solved-ribbon' : 'solved-ribbon') });
+    uim?.bindElements?.({
+      ribbonStamp: byId(isLand ? 'land-solved-stamp' : 'solved-ribbon-stamp'),
+      solvedRibbon: byId(isLand ? 'landscape-solved-ribbon' : 'solved-ribbon'),
+      activeHeader: byId(isLand ? 'landscape-active-bar' : 'active-header-bar'),
+      deskControls: byId('desk-controls'),
+    });
   }
 
   function isCompactLandscapeStrip(metrics, prefs) {
@@ -618,6 +800,8 @@ export function createBroadsheetUi(deps = {}) {
     const prefs = gs?.getState?.().prefs;
     Object.assign(root.dataset, {
       bp, wide: String(isWide), tabletop: String(Boolean(metrics.showTabletop)),
+      hintDock: metrics.hintDockMode || 'right_rail',
+      passivePencil: String(Boolean(metrics.showPassivePencil)),
       narrowHeader: String(Boolean(metrics.emergencyNarrowHeader)), emergencyCompact: String(Boolean(metrics.emergencyCompact)),
       compactDesktop: String(isWide && metrics.usableH < 620), midDesktop: String(isWide && metrics.usableH >= 620 && metrics.usableH < 760),
       compactVeranda: String(bp === BREAKPOINTS.TABLET_PORTRAIT && metrics.usableH <= 620),
@@ -630,6 +814,7 @@ export function createBroadsheetUi(deps = {}) {
     root.style.setProperty('--canvas-top-offset', `${-metrics.topBleedPx}px`);
     root.style.setProperty('--right-pane-w', `${metrics.rightPaneWidthPx || 242}px`);
     root.style.setProperty('--header-h', `${metrics.headerHeightPx}px`);
+    root.style.setProperty('--spare-h', `${Math.max(0, metrics.spareH || 0)}px`);
     const well = byId('board-well');
     if (well) { well.style.width = `${metrics.boardPx}px`; well.style.height = `${metrics.boardPx}px`; }
     for (let i = 0; i < CELL_COUNT; i++) {
@@ -653,14 +838,18 @@ export function createBroadsheetUi(deps = {}) {
   const totalSolvesOf = (st) => (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   const veinSolvesOf = (st) => st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
   const isProofreadPending = (st) => st.pendingConfirmation?.kind === 'proofread_pure_newsprint';
+  const isRewindPending = (st) => st.pendingConfirmation?.kind === 'rewind_clean';
+  const isOverwritePending = (st) => st.pendingConfirmation?.kind === 'overwrite_slot';
 
   function renderCover(state) {
-    const totalSolves = totalSolvesOf(state), slot = state.slots?.[state.activeSlotIndex];
-    const hasDraft = Boolean(slot && !slot.solved && (slot.placedCount > 0 || slot.notesCount > 0));
-    const featured = getFeaturedTierForDate(state.todayDateKey), dow = getDayOfWeekUtc(state.todayDateKey);
-    const isVeinDay = dow === 0 || dow >= 4;
-    setText('cover-cta-label', hasDraft ? `Continue · ${slot.label} (${slot.filledCount}/81)`
-      : (totalSolves === 0 ? "Start Here · Today's Easy Classic" : `Today's ${TIER_LABELS[featured]} ${isVeinDay ? 'Thermal Vein' : 'Classic'}`));
+    const totalSolves = totalSolvesOf(state);
+    const primary = resolveCoverPrimaryAction(state);
+    const featured = getFeaturedTierForDate(state.todayDateKey);
+    const almanac = getAlmanacIssueMeta(state.todayDateKey);
+    const narrow = Boolean(currentMetrics?.emergencyNarrowHeader) || (currentMetrics?.viewportWidth || 1280) < 356;
+    setText('cover-vol-line', narrow ? `${almanac.volume} · ${almanac.issueLabel} · ${almanac.shortDate}` : `${almanac.volume} · ${almanac.issueLabel} · ${almanac.shortDate} · HOT SPRINGS, ARK.`);
+    setText('cover-spring-ear', narrow ? '143°F · 47 VENTS' : '143°F · 47 VENTS · TWO CENTS');
+    setText('cover-cta-label', primary.label);
     setText('cover-bypass-featured', `${EDITION_TITLES[featured]} (${TIER_LABELS[featured]})`);
     setText('cover-bypass-vein-label', veinSolvesOf(state) === 0 ? 'Alpha Fault Primer' : 'Thermal Vein');
     setPressed(byId('chip-relaxed'), Boolean(state.prefs.relaxedDefault));
@@ -670,6 +859,13 @@ export function createBroadsheetUi(deps = {}) {
     setHidden('chip-pure', !showPure);
     setHidden('cover-pure-caption', !(showPure && state.prefs.pureNewsprint));
     setText('cover-clippings-label', `Press Clippings ${state.activeClipCount}/28`);
+    const pendingCover = isOverwritePending(state) && byId('drawer-editions')?.hidden !== false ? state.pendingConfirmation : null;
+    setHidden('cover-confirm-slip', !pendingCover);
+    if (pendingCover) {
+      setText('cover-confirm-text', pendingCover.message);
+      setText('cover-confirm-keep', pendingCover.keepLabel || 'Keep Draft');
+      setText('cover-confirm-go', pendingCover.confirmLabel || 'Replace Draft');
+    }
     const wireMsg = state.saveStatus?.bannerMessage || null, showWire = Boolean(wireMsg && !coverWireDismissed);
     setHidden('cover-wire-banner', !showWire); setHidden('cover-engraving-slot', showWire);
     if (showWire) {
@@ -680,10 +876,15 @@ export function createBroadsheetUi(deps = {}) {
 
   function renderHeaders(state, snap, screen) {
     const isVein = isVeinMode(state.mode), isSolved = screen === 'solved' || Boolean(state.solved);
+    const isBeat1 = Boolean(isSolved && uim?.getState?.().victoryPose?.beat1Active);
+    const showSolvedChrome = isSolved && !isBeat1;
     const isLand = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
     const isNarrow = Boolean(currentMetrics?.emergencyNarrowHeader);
     const isCompactLand = isCompactLandscapeStrip(currentMetrics, state.prefs);
     root.dataset.compactLandStrip = String(isCompactLand);
+    const almanac = getAlmanacIssueMeta(state.dateKey || state.todayDateKey);
+    setText('desk-vol-ear', almanac.earLine);
+    setText('desk-spring-ear', '143°F · 47 Vents · Two Cents');
     const modeBadge = isVein ? 'VEIN ▾' : 'CLASSIC ▾', dateline = formatDatelineShort(state.dateKey, state.tier, isNarrow);
     const filled = state.grid.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
     const timer = state.relaxedTouched ? 'Relaxed' : formatTimerClock(state.elapsedMs);
@@ -699,6 +900,8 @@ export function createBroadsheetUi(deps = {}) {
       setText(`${p}-vein-count`, `${state.veinProgress}/9`); setText(`${p}-timer`, timer);
     }
     setText('hdr-edition-l1', modeBadge); setText('hdr-edition-l2', state.isIntroSeed ? 'Alpha Primer' : dateline);
+    const hdrIcon = byId('hdr-mode-icon');
+    if (hdrIcon) { hdrIcon.querySelector('use')?.setAttribute('href', isVein ? '#ic-vein-9dot' : '#ic-classic-grid'); hdrIcon.classList.toggle('icon-vein', isVein); }
     setHidden('hdr-pure-badge', !state.prefs.pureNewsprint || isNarrow);
     setHidden('landscape-strip', !isLand);
     const landIcon = byId('land-mode-icon');
@@ -707,14 +910,19 @@ export function createBroadsheetUi(deps = {}) {
     setText('land-ed-l2', state.isIntroSeed ? 'Primer' : dateline);
     setHidden('land-ed-l2', isCompactLand); setHidden('land-vein-count', isCompactLand);
 
+    // W6-S1-10 / CD-WF6-16: Strictly gate header-swap ribbon to two_state layouts
+    const isTwoState = currentMetrics?.hintDockMode === 'two_state';
     const isHintB = snap.deskPhase === DESK_PHASES.HINT_INSPECT_B && state.consultDock?.kind === 'HINT_A';
-    const useSwapForWhisper = currentMetrics?.hintDockMode === 'two_state';
-    const isWhisperSwap = !isSolved && !isHintB && Boolean(onboardingWhisper) && state.consultDock?.kind === 'IDLE' && useSwapForWhisper;
-    const showSwap = !isSolved && (isHintB || isWhisperSwap), swapKind = isHintB ? 'hint' : 'whisper';
-    const swapText = isHintB ? (state.consultDock.hint?.stage1?.nudgeText || state.consultDock.hint?.summary || 'Smart Hint active — tap to reopen') : (onboardingWhisper?.text || '');
+    const isHintBSwap = isHintB && isTwoState;
+    const isWhisperSwap = !isSolved && !isHintB && Boolean(onboardingWhisper) && state.consultDock?.kind === 'IDLE' && isTwoState;
+    const showSwap = !isSolved && (isHintBSwap || isWhisperSwap), swapKind = isHintBSwap ? 'hint' : 'whisper';
+    const baseHintText = state.consultDock.hint?.stage1?.nudgeText || state.consultDock.hint?.summary || 'Smart Hint active';
+    const swapText = isHintBSwap
+      ? (baseHintText.toLowerCase().includes('reopen') ? baseHintText : `${baseHintText} · Tap to reopen`)
+      : (onboardingWhisper?.text || '');
 
-    setHidden('active-header-bar', isSolved || showSwap); setHidden('header-swap-ribbon', !showSwap); setHidden('solved-ribbon', !isSolved);
-    setHidden('landscape-active-bar', !isLand || isSolved || showSwap); setHidden('landscape-swap-ribbon', !isLand || !showSwap); setHidden('landscape-solved-ribbon', !isLand || !isSolved);
+    setHidden('active-header-bar', showSolvedChrome || showSwap); setHidden('header-swap-ribbon', !showSwap); setHidden('solved-ribbon', !showSolvedChrome);
+    setHidden('landscape-active-bar', !isLand || showSolvedChrome || showSwap); setHidden('landscape-swap-ribbon', !isLand || !showSwap); setHidden('landscape-solved-ribbon', !isLand || !showSolvedChrome);
     if (byId('header-swap-ribbon')) byId('header-swap-ribbon').dataset.swapKind = swapKind;
     if (byId('landscape-swap-ribbon')) byId('landscape-swap-ribbon').dataset.swapKind = swapKind;
     if (showSwap) { setText('header-swap-text', swapText); setText('land-swap-text', swapText); }
@@ -743,9 +951,7 @@ export function createBroadsheetUi(deps = {}) {
     const dockEl = byId('consult-dock'), actsEl = byId('consult-actions');
     if (!dockEl || !actsEl) return;
     const isSolved = screen === 'solved' || Boolean(state.solved), dk = state.consultDock || { kind: 'IDLE' };
-    const isCompact = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
     if (isSolved || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN) { dockEl.hidden = true; dockEl.dataset.dockState = 'IDLE'; return; }
-    if (dk.kind === 'HINT_A' && snap.deskPhase === DESK_PHASES.HINT_INSPECT_B) { dockEl.hidden = true; dockEl.dataset.dockState = 'HINT_B'; return; }
 
     const mountDock = (dockState, kicker, body, sub, buttons) => {
       dockEl.hidden = false; dockEl.dataset.dockState = dockState;
@@ -757,11 +963,32 @@ export function createBroadsheetUi(deps = {}) {
       }
     };
 
+    if (dk.kind === 'HINT_A' && snap.deskPhase === DESK_PHASES.HINT_INSPECT_B) {
+      if (currentMetrics?.hintDockMode === 'two_state') {
+        dockEl.hidden = true; dockEl.dataset.dockState = 'HINT_B'; return;
+      }
+      const h = dk.hint;
+      mountDock('HINT_B', 'SMART HINT · TRY ON BOARD', h?.stage1?.nudgeText || h?.summary || 'Try placing your deduction on the board.', '', [
+        ['Return to Hint', 'btn-primary-sm', () => actions.reopenHintFromSwap?.()],
+        ['Dismiss', '', () => actions.dismissConsult?.()],
+      ]);
+      return;
+    }
+
     if (isProofreadPending(state)) {
       const conf = state.pendingConfirmation;
       mountDock('PROOFREAD_ERRORS', 'EDITORIAL PROOFREAD', conf.message, '', [
         [conf.confirmLabel || 'Check Board Now', 'btn-primary-sm', () => actions.confirmProofread?.()],
         [conf.cancelLabel || 'Keep Solving', '', () => actions.cancelProofread?.()],
+      ]);
+      return;
+    }
+
+    if (isRewindPending(state)) {
+      const conf = state.pendingConfirmation;
+      mountDock('PROOFREAD_ERRORS', 'CONFIRM REWIND', conf.message || 'Rewind to the last clean snapshot? Newer entries can still be restored with Undo.', '', [
+        [conf.confirmLabel || 'Rewind to Last Clean', 'keycap-danger', () => actions.confirmRewind?.()],
+        [conf.cancelLabel || 'Keep Solving', '', () => actions.cancelRewind?.()],
       ]);
       return;
     }
@@ -776,10 +1003,12 @@ export function createBroadsheetUi(deps = {}) {
       const h = dk.hint;
       if (h.kind === 'stage0') {
         const btns = h.stage0Kind === 'stale_notes'
-          ? [[h.applyLabel || 'Repair Notes', 'btn-primary-sm', () => actions.applyHint?.()], ['Dismiss', '', () => actions.dismissConsult?.()]]
+          ? [[h.applyLabel || 'Repair Notes', 'btn-primary-sm', () => actions.applyHint?.({ stage0Repair: true })], ['Dismiss', '', () => actions.dismissConsult?.()]]
           : (h.isContradiction
             ? [['Jump to Clash', 'btn-primary-sm', () => actions.jumpToFirstClash?.()], ['Proofread Board', '', () => actions.proofread?.()]]
-            : [['Continue', '', () => actions.dismissConsult?.()]]);
+            : (h.stage0Kind === 'no_logical_step'
+              ? [['Proofread Board', 'btn-primary-sm', () => actions.proofread?.()], ['Continue', '', () => actions.dismissConsult?.()]]
+              : [['Continue', '', () => actions.dismissConsult?.()]]));
         mountDock('HINT_A', 'COPY-EDITOR DIAGNOSTIC', h.summary || '', h.detail || '', btns);
         return;
       }
@@ -787,11 +1016,11 @@ export function createBroadsheetUi(deps = {}) {
       mountDock('HINT_A', `SMART HINT · ${h.techniqueLabel || 'DEDUCTION'}`,
         s2 ? (h.stage2?.explainText || h.stage1?.nudgeText || '') : (h.stage1?.nudgeText || ''),
         s2 ? 'Applying this step inscribes the deduction on your sheet.' : '',
-        [s2 ? [h.stage3?.applyLabel || 'Apply Step', 'btn-primary-sm', () => actions.applyHint?.()] : ['Explain Why', 'btn-primary-sm', () => actions.advanceHint?.()], ['Let Me Try', '', () => actions.collapseHintToPad?.()]]);
+        [s2 ? [h.stage3?.applyLabel || 'Apply Step', 'btn-primary-sm', () => actions.applyHint?.({ fromUi: true })] : ['Explain Why', 'btn-primary-sm', () => actions.advanceHint?.()], ['Let Me Try', '', () => actions.collapseHintToPad?.()]]);
     } else if (dk.kind === 'PROOFREAD_ERRORS') {
       const n = dk.wrongCells?.length || 0;
       mountDock('PROOFREAD_ERRORS', 'EDITORIAL PROOFREAD', `${n} ${n === 1 ? 'square does' : 'squares do'} not match the press proof. Marked with copper proofread carets.`, '',
-        [['Clear Marked Errors', 'btn-primary-sm', () => actions.clearMarkedErrors?.()], ['Rewind to Last Clean', '', () => actions.rewindToLastClean?.()], ['Keep Working', '', () => actions.dismissConsult?.()]]);
+        [['Clear Marked Errors', 'btn-primary-sm', () => actions.clearMarkedErrors?.()], ['Rewind to Last Clean', '', () => actions.rewindToLastClean?.({ confirmed: false })], ['Keep Working', '', () => actions.dismissConsult?.()]]);
     } else if (dk.kind === 'PROOFREAD_CLEAN') {
       mountDock('PROOFREAD_CLEAN', 'EDITORIAL PROOFREAD', 'Proofread Clean — every entered digit matches the edition key so far.', '', [['Continue', '', () => actions.dismissConsult?.()]]);
     } else if (dk.kind === 'BOARD_FULL_CONFLICT') {
@@ -802,17 +1031,40 @@ export function createBroadsheetUi(deps = {}) {
 
   function renderControlsAndTray(state, snap, screen) {
     const isSolved = screen === 'solved' || Boolean(state.solved), bp = currentMetrics?.breakpoint;
+    const isBeat1 = Boolean(isSolved && uim?.getState?.().victoryPose?.beat1Active);
+    const showSolvedTray = isSolved && !isBeat1;
+    const penOn = Boolean(snap.pencilMode);
+    root.dataset.pencilMode = String(penOn);
+    if (deskControls) deskControls.dataset.pencilMode = String(penOn);
     const allowStrip = !isSolved && (bp === BREAKPOINTS.DESKTOP_WIDE || bp === BREAKPOINTS.DESKTOP_TWO_COL || ((currentMetrics?.spareH ?? 0) >= 24 && bp !== BREAKPOINTS.MOBILE_LANDSCAPE));
-    const whisper = !allowStrip ? '' : (snap.digitFirstLocked > 0 ? `Digit ${snap.digitFirstLocked} Locked · Tap cells to inscribe (Esc to release)` : (snap.pencilMode ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (state.prefs.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
+    const whisper = !allowStrip ? '' : (snap.digitFirstLocked > 0
+      ? (penOn ? `Notes · Digit ${snap.digitFirstLocked} Locked · Tap squares to toggle note (Esc to release)` : `Digit ${snap.digitFirstLocked} Locked · Tap squares to inscribe (Esc to release)`)
+      : (penOn ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (state.prefs.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
     setHidden('whisper-strip', !whisper); if (whisper) setText('whisper-strip-text', whisper);
 
+    const dkKind = state.consultDock?.kind || 'IDLE';
+    const dockOpen = !byId('consult-dock')?.hidden;
+    const showGuide = !isSolved && !dockOpen && bp === BREAKPOINTS.DESKTOP_WIDE;
+    setHidden('desk-colophon-note', !showGuide);
+    if (showGuide) {
+      const sdl = byId('desk-status-dl');
+      if (sdl) {
+        const sealTxt = state.relaxedTouched ? 'Relaxed' : (state.pureNewsprintEligible ? 'Pure Newsprint' : (state.cleanInkEligible ? 'Intact' : 'Assisted'));
+        const rulesTxt = state.prefs.pureNewsprint ? 'Pure Manual' : (state.prefs.conflictFirst ? 'Conflict-First' : 'Quiet');
+        sdl.textContent = '';
+        for (const [k, v] of [['Clean Ink', sealTxt], ['Checks', rulesTxt], ['Press Morgue', `${state.activeClipCount}/28`]]) {
+          sdl.append(makeEl('dt', '', k), makeEl('dd', 'tabular', v));
+        }
+      }
+    }
+
     if (deskControls) {
-      const dkKind = state.consultDock?.kind || 'IDLE';
       const activeConsultCard = (dkKind === 'HINT_A' && snap.deskPhase === DESK_PHASES.HINT_INSPECT_A)
         || dkKind === 'PROOFREAD_ERRORS' || dkKind === 'PROOFREAD_CLEAN' || dkKind === 'BOARD_FULL_CONFLICT'
-        || isProofreadPending(state);
-      deskControls.hidden = isSolved || (activeConsultCard && currentMetrics?.hintDockMode === 'two_state');
+        || isProofreadPending(state) || isRewindPending(state);
+      deskControls.hidden = showSolvedTray || (!isSolved && activeConsultCard && currentMetrics?.hintDockMode === 'two_state');
       const lp = fsm.getLongPressState(), dep = snap.depressedControl;
+      const selDigit = (snap.selectedCell >= 0 && snap.selectedCell < CELL_COUNT) ? (state.grid?.[snap.selectedCell] | 0) : 0;
       for (let d = 1; d <= 9; d++) {
         const btn = ctrlButtons.get(`digit:${d}`); if (!btn) continue;
         const info = state.digitPad?.[d - 1] || { remaining: 9, overCount: 0, overCountBadge: '', conflictUnderline: false, retired: false, showCount: true };
@@ -822,7 +1074,9 @@ export function createBroadsheetUi(deps = {}) {
         btn.classList.toggle('keycap--over', info.overCount > 0);
         btn.classList.toggle('keycap--conflict', Boolean(info.conflictUnderline));
         btn.classList.toggle('is-depressed', Boolean(dep && dep.controlId === 'digit' && dep.digit === d));
-        btn.dataset.retired = String(Boolean(info.retired)); btn.dataset.locked = String(locked); setPressed(btn, locked);
+        btn.dataset.retired = String(Boolean(info.retired)); btn.dataset.locked = String(locked);
+        btn.dataset.activeMatch = String(!locked && !isSolved && !state.prefs.pureNewsprint && selDigit === d);
+        setPressed(btn, locked);
         const rem = btn.querySelector('.digit-rem');
         if (rem) rem.textContent = !info.showCount ? '' : (info.overCountBadge || (info.retired ? '✓' : String(info.remaining)));
         const ch = btn.querySelector('.digit-charge');
@@ -833,23 +1087,50 @@ export function createBroadsheetUi(deps = {}) {
         const b = ctrlButtons.get(k); if (b) { b.disabled = dis; b.classList.toggle('is-disabled', dis); }
       }
       const pen = ctrlButtons.get('pencil');
-      if (pen) { setPressed(pen, Boolean(snap.pencilMode)); pen.dataset.rung2Pulse = String(rung2PulseActive && !snap.pencilMode); }
+      if (pen) { setPressed(pen, penOn); pen.dataset.rung2Pulse = String(rung2PulseActive && !penOn); }
       setPressed(ctrlButtons.get('hint'), snap.hintStage >= 1);
     }
 
-    setHidden('keepsake-tray', !isSolved);
-    if (!isSolved) setHidden('keepsake-share-slip', true);
+    setHidden('keepsake-tray', !showSolvedTray);
+    if (!showSolvedTray) { setHidden('keepsake-share-slip', true); setHidden('keepsake-confirm-slip', true); }
     else {
+      const isLand = bp === BREAKPOINTS.MOBILE_LANDSCAPE;
+      const isWideKeepsake = bp === BREAKPOINTS.DESKTOP_WIDE || bp === BREAKPOINTS.DESKTOP_TWO_COL;
+      const artOkKs = !artLoader?.getStatus?.().artDisabled && root.dataset.forcedColors !== 'true';
+      setHidden('keepsake-certificate', !isWideKeepsake);
+      if (isWideKeepsake) {
+        setDecorImg('keepsake-seal-img', 'seal-wax-brass', artOkKs);
+        const dl = byId('keepsake-ledger-dl');
+        if (dl) {
+          const ledgerKs = isVeinMode(state.mode) ? state.ledgers?.vein : state.ledgers?.classic;
+          const timeVal = state.relaxedTouched ? 'Relaxed' : formatTimerClock(state.elapsedMs);
+          const edVal = `${isVeinMode(state.mode) ? 'Vein' : 'Classic'} · ${TIER_LABELS[state.tier] || 'Easy'}`;
+          const streakVal = ledgerKs?.currentStreak > 0 ? `${ledgerKs.currentStreak}-Day Streak` : `${ledgerKs?.totalSolves || 1} Solved`;
+          const rows = [['Time', timeVal], ['Seal', getSealSummaryLabel(state)], ['Edition', edVal]];
+          if (isVeinMode(state.mode)) rows.push(['Alpha Fault', '9/9 Complete']);
+          rows.push(['Record', streakVal]);
+          dl.textContent = '';
+          for (const [k, v] of rows) {
+            dl.append(makeEl('dt', '', k), makeEl('dd', 'tabular', v));
+          }
+        }
+      }
       const seals = byId('keepsake-seals-row');
       if (seals) {
-        seals.textContent = ''; seals.appendChild(makeEl('span', 'seal-pill', getSealSummaryLabel(state)));
-        if (isVeinMode(state.mode)) seals.appendChild(makeEl('span', 'seal-pill is-vein', 'Alpha Fault 9/9'));
+        seals.textContent = '';
+        // W6-S1-03: Avoid duplicating primary seal pill already displayed in #solved-ribbon-seal or Proof Certificate
+        if (isLand) seals.appendChild(makeEl('span', 'seal-pill', getSealSummaryLabel(state)));
+        if (isVeinMode(state.mode) && !isWideKeepsake) seals.appendChild(makeEl('span', 'seal-pill is-vein', 'Alpha Fault 9/9'));
         if (state.activeClipCount >= PRESS_CLIPPINGS.length) seals.appendChild(makeEl('span', 'seal-pill', 'Complete Press Morgue · 28/28'));
         const ledger = isVeinMode(state.mode) ? state.ledgers?.vein : state.ledgers?.classic;
-        if (ledger?.currentStreak > 0) seals.appendChild(makeEl('span', 'seal-pill', `${ledger.currentStreak}-Day Streak`));
+        if (ledger?.currentStreak > 0 && !isWideKeepsake) seals.appendChild(makeEl('span', 'seal-pill', `${ledger.currentStreak}-Day Streak`));
+        seals.hidden = !seals.childNodes.length;
       }
       const clip = state.lastCompletion?.newlyUnlockedClipping ?? null;
       const clipRec = clip !== null ? getClippingById(clip) : null;
+      const beatKeyMap = { 1: 'clip-geology', 2: 'clip-landmarks', 3: 'clip-civic', 4: 'clip-legends' };
+      const showThumb = isWideKeepsake && artOkKs && Boolean(clipRec) && !state.lastCompletion?.practiceReplay;
+      setDecorImg('keepsake-clip-thumb', clipRec ? (beatKeyMap[clipRec.beat] || 'clip-geology') : 'clip-geology', showThumb);
       const isPracticeReplay = Boolean(state.lastCompletion?.practiceReplay);
       if (isPracticeReplay) {
         setText('keepsake-clip-kicker', 'PRACTICE REPLAY · RECORD PRESERVED');
@@ -865,18 +1146,34 @@ export function createBroadsheetUi(deps = {}) {
         setText('keepsake-clip-title', 'Open Press Clippings Morgue & Edition Ledger');
       }
       const nextIsVein = !isVeinMode(state.mode);
-      setText('keepsake-next-label', nextIsVein ? (veinSolvesOf(state) === 0 ? 'Try Alpha Primer' : 'Try Thermal Vein') : "Today's Classic");
+      const nextMode = nextIsVein ? 'vein' : 'classic';
+      const nextPick = resolveNextUnsolvedDailyTier(state, nextMode);
+      setText('keepsake-next-label', nextIsVein
+        ? (veinSolvesOf(state) === 0 ? 'Try Alpha Primer' : (nextPick.allSolvedToday ? 'Fresh Free Vein' : `Today's ${TIER_LABELS[nextPick.tier]} Vein`))
+        : (nextPick.allSolvedToday ? 'Fresh Free Classic' : `Today's ${TIER_LABELS[nextPick.tier]} Classic`));
       const nextIcon = byId('keepsake-next-btn')?.querySelector('svg');
       if (nextIcon) {
         nextIcon.querySelector('use')?.setAttribute('href', nextIsVein ? '#ic-vein-9dot' : '#ic-classic-grid');
         nextIcon.classList.toggle('icon-vein', nextIsVein);
       }
+      const pendingKs = isOverwritePending(state) && byId('drawer-editions')?.hidden !== false ? state.pendingConfirmation : null;
+      setHidden('keepsake-confirm-slip', !pendingKs);
+      if (pendingKs) {
+        setText('keepsake-confirm-text', pendingKs.message);
+        setText('keepsake-confirm-keep', pendingKs.keepLabel || 'Keep Draft');
+        setText('keepsake-confirm-go', pendingKs.confirmLabel || 'Replace Draft');
+      }
       if (!byId('keepsake-share-slip')?.hidden && byId('keepsake-share-text')) byId('keepsake-share-text').value = buildOfflineShareCard(state);
     }
 
     const isPaused = screen === 'paused' || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN;
+    const isDrawerFold = Boolean(snap.drawerAutoPaused && !snap.explicitPaused);
+    const curtainEl = byId('pause-curtain');
+    if (curtainEl) curtainEl.dataset.foldReason = isDrawerFold ? 'drawer' : 'pause';
     setHidden('pause-curtain', !isPaused || screen === 'cover');
-    setText('pause-subtitle', snap.drawerAutoPaused ? 'Desk folded while drawer is open' : 'Clock paused · board concealed');
+    const artOkPause = !artLoader?.getStatus?.().artDisabled && root.dataset.forcedColors !== 'true';
+    setDecorImg('pause-seal-img', 'seal-wax-brass', isPaused && isDrawerFold && artOkPause);
+    setText('pause-subtitle', isDrawerFold ? 'Close panel to return to your sheet' : 'Clock paused · board concealed');
     setPressed(byId('pause-sfx-toggle'), Boolean(state.prefs.sfxEnabled));
     setPressed(byId('pause-music-toggle'), Boolean(state.prefs.musicEnabled));
     setPressed(byId('pause-lamp-toggle'), state.prefs.theme === 'night_lamp');
@@ -886,27 +1183,39 @@ export function createBroadsheetUi(deps = {}) {
     if (byId('drawer-editions')?.hidden) return;
     setPressed(byId('ed-mode-classic'), activeEditionMode === 'classic');
     setPressed(byId('ed-mode-vein'), activeEditionMode === 'vein');
-    const pending = isProofreadPending(state) ? null : state.pendingConfirmation;
+    setText('ed-vein-summary', activeEditionMode === 'vein'
+      ? '9 shaded squares form one extra 1–9 group'
+      : 'Pure 9×9 logic — every row, column, and 3×3 box holds 1–9');
+    const pending = isOverwritePending(state) ? state.pendingConfirmation : null;
     setHidden('editions-confirm-slip', !pending);
     if (pending) { setText('editions-confirm-text', pending.message); setText('editions-confirm-keep', pending.keepLabel || 'Keep Draft'); setText('editions-confirm-go', pending.confirmLabel || 'Replace Draft'); }
     const slotsEl = byId('editions-slots');
     if (slotsEl) {
       slotsEl.textContent = '';
-      ['Slot 1 · Classic Daily', 'Slot 2 · Thermal Vein Daily', 'Slot 3 · Free / Primer'].forEach((fallback, i) => {
+      ['Desk Edition 1 · Classic', 'Desk Edition 2 · Thermal Vein', 'Desk Edition 3 · Free / Primer'].forEach((fallback, i) => {
         const s = state.slots?.[i], btn = makeEl('button', 'keycap slot-btn'), meta = makeEl('span', 'slot-meta');
         btn.type = 'button'; btn.disabled = !s; setPressed(btn, state.activeSlotIndex === i);
-        meta.append(makeEl('span', 'slot-title', s ? s.label : fallback), makeEl('span', 'slot-sub tabular', s ? (s.solved ? 'Solved · 81/81' : `${s.filledCount}/81${s.isStaleDate ? ' · Prior day' : ''}`) : 'Empty slot'));
+        meta.append(makeEl('span', 'slot-title', s ? s.label : fallback), makeEl('span', 'slot-sub tabular', s ? (s.solved ? 'Solved · 81/81' : `${s.filledCount}/81${s.isStaleDate ? ' · Prior day' : ''}`) : 'Available'));
         btn.appendChild(meta); btn.addEventListener('click', () => { if (s) actions.switchSlot?.(i); }); slotsEl.appendChild(btn);
       });
     }
-    setText('ed-daily-heading', `Today's ${formatDateShort(state.todayDateKey)} ${activeEditionMode === 'vein' ? 'Thermal Vein' : 'Classic'} Daily`);
+    const doneToday = new Set(getTodayCompletedTiers(state, activeEditionMode));
+    setText('ed-daily-heading', `${formatDateShort(state.todayDateKey)} ${activeEditionMode === 'vein' ? 'Thermal Vein' : 'Classic'} · ${doneToday.size}/4 Sweep`);
     const featured = getFeaturedTierForDate(state.todayDateKey);
     const fillTiers = (id, isDaily) => {
       const box = byId(id); if (!box) return;
       box.textContent = '';
       for (const tier of DAILY_TIERS) {
-        const b = makeEl('button', 'keycap', isDaily ? `${TIER_LABELS[tier]}${tier === featured ? ' ★' : ''}` : `Free ${TIER_LABELS[tier]}`);
+        const solvedTier = isDaily && doneToday.has(tier);
+        const b = makeEl('button', 'keycap');
         b.type = 'button';
+        b.appendChild(doc.createTextNode(isDaily ? `${TIER_LABELS[tier]}${tier === featured ? ' ★' : ''}` : `Free ${TIER_LABELS[tier]}`));
+        if (solvedTier) {
+          b.dataset.solved = 'true';
+          const chk = makeEl('span', 'tier-solved-badge', '✓');
+          chk.setAttribute('aria-label', 'Solved');
+          b.appendChild(chk);
+        }
         if (isDaily) setPressed(b, state.dateKey === state.todayDateKey && state.mode === activeEditionMode && state.tier === tier);
         b.addEventListener('click', () => (isDaily ? actions.openDailyEdition : actions.openFreeEdition)?.(activeEditionMode, tier));
         box.appendChild(b);
@@ -972,14 +1281,16 @@ export function createBroadsheetUi(deps = {}) {
     const p = state.prefs;
     for (const [id, val] of [
       ['qs-sfx-toggle', p.sfxEnabled], ['qs-music-toggle', p.musicEnabled], ['qs-lamp-toggle', p.theme === 'night_lamp'],
-      ['set-relaxed', state.relaxedTouched || p.relaxedDefault], ['set-pure', p.pureNewsprint],
+      ['set-relaxed', p.relaxedDefault], ['set-pure', p.pureNewsprint],
       ['set-conflict', p.conflictFirst], ['set-autocheck', p.autoCheck], ['set-direct-desk', p.openDirectToDesk],
       ['set-hc', p.highContrast], ['set-largeprint', p.largePrint], ['set-singlekey', p.singleKeyShortcuts],
     ]) setSwitch(byId(id), Boolean(val));
+    setHidden('set-relaxed-active-note', !(state.relaxedTouched && !p.relaxedDefault && !state.solved && state.puzzleInstanceId));
 
-    for (const [slId, valId, raw] of [['qs-sfx-slider', 'qs-sfx-val', p.sfxVolume ?? 0.75], ['qs-music-slider', 'qs-music-val', p.musicVolume ?? 0.4]]) {
+    for (const [slId, valId, raw, enabled] of [['qs-sfx-slider', 'qs-sfx-val', p.sfxVolume ?? 0.75, p.sfxEnabled], ['qs-music-slider', 'qs-music-val', p.musicVolume ?? 0.4, p.musicEnabled]]) {
       const pct = Math.round(raw * 100), sl = byId(slId);
       if (sl && doc.activeElement !== sl) sl.value = String(pct);
+      if (sl?.parentElement) sl.parentElement.dataset.muted = String(!enabled);
       setText(valId, `${pct}%`);
     }
 
@@ -997,6 +1308,8 @@ export function createBroadsheetUi(deps = {}) {
       }
     }
 
+    const prDrawer = byId('drawer-pressroom');
+    if (prDrawer) prDrawer.dataset.activeTab = activePressroomTab;
     for (const id of ['settings', 'scrapbook', 'colophon']) {
       byId(`tab-${id}`)?.setAttribute('aria-selected', String(activePressroomTab === id));
       setHidden(`panel-${id}`, activePressroomTab !== id);
@@ -1062,10 +1375,12 @@ export function createBroadsheetUi(deps = {}) {
         }
       }
       renderScrapbookReader(state);
-      for (const [dlId, ledger] of [['ledger-classic-stats', state.ledgers?.classic], ['ledger-vein-stats', state.ledgers?.vein]]) {
+      for (const [dlId, ledger, modeKey] of [['ledger-classic-stats', state.ledgers?.classic, 'classic'], ['ledger-vein-stats', state.ledgers?.vein, 'vein']]) {
         const dl = byId(dlId); if (!dl || !ledger) continue;
         dl.textContent = '';
+        const sweepCount = getTodayCompletedTiers(state, modeKey).length;
         for (const [k, v] of [
+          ["Today's Sweep", `${sweepCount}/4`],
           ['Editions Solved', String(ledger.totalSolves || 0)], ['Current Streak', `${ledger.currentStreak || 0} d`],
           ['Best Streak', `${ledger.bestStreak || 0} d`], ['Clean Ink Seals', String(ledger.cleanInkSolves || 0)],
           ['Pure Newsprint', String(ledger.pureNewsprintSolves || 0)],
@@ -1074,13 +1389,19 @@ export function createBroadsheetUi(deps = {}) {
       }
     } else if (activePressroomTab === 'colophon') {
       renderFieldNote();
-      setHidden('colophon-archivist-seal', state.activeClipCount < PRESS_CLIPPINGS.length);
+      const hasMaster = state.activeClipCount >= PRESS_CLIPPINGS.length;
+      setHidden('colophon-archivist-seal', !hasMaster);
+      const artOk = !artLoader?.getStatus?.().artDisabled && root.dataset.forcedColors !== 'true';
+      const showSealImg = setDecorImg('archivist-seal-img', 'seal-wax-brass', hasMaster && artOk);
+      const sealSvg = byId('colophon-archivist-seal')?.querySelector('.archivist-seal-svg');
+      if (sealSvg) sealSvg.hidden = showSealImg;
     }
   }
 
   function openDrawerUi(name, opener = null) {
     drawerOpenerEl = opener || (doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null);
     const isEd = name === 'editions';
+    if (isEd) activeEditionMode = isVeinMode(gs.getState().mode) ? 'vein' : 'classic';
     if (name === 'scrapbook' || name === 'ledgers') activePressroomTab = 'scrapbook';
     else if (name === 'colophon') activePressroomTab = 'colophon';
     else if (name === 'settings' || name === 'pressroom') activePressroomTab = 'settings';
@@ -1113,6 +1434,7 @@ export function createBroadsheetUi(deps = {}) {
       forcedColors: root.dataset.forcedColors === 'true',
       woodcutInvert: root.dataset.forcedColors === 'true' ? (root.dataset.woodcutInvert === 'true') : (state.prefs.theme === 'night_lamp'),
     });
+    syncDecorativeArt(screen, state);
     if (isCover) renderCover(state);
     else { renderHeaders(state, snap, screen); renderGridAccessibility(state, snap); renderConsultDock(state, snap, screen); renderControlsAndTray(state, snap, screen); }
     if (!snap.activeDrawer) { if (!byId('drawer-backdrop')?.hidden) closeDrawerUi(); }
@@ -1234,7 +1556,7 @@ export function createBroadsheetUi(deps = {}) {
     if (res?.ok) { try { gridOverlay.setPointerCapture(ev.pointerId); } catch {} actions.onBoardInteraction?.(res); }
   });
   on(gridOverlay, 'pointermove', (ev) => { const res = fsm.boardPointerMove({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.gliding) actions.onBoardInteraction?.(res); });
-  on(gridOverlay, 'pointerup', (ev) => { const res = fsm.boardPointerUp({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.ok) actions.onBoardInteraction?.(res); });
+  on(gridOverlay, 'pointerup', (ev) => { const res = fsm.boardPointerUp({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.ok || res?.reason === 'peer_blocked') actions.onBoardInteraction?.(res); });
   on(gridOverlay, 'pointercancel', (ev) => fsm.boardPointerCancel({ pointerId: ev.pointerId }));
   function activateGridCellKeyboard(cell) {
     const snap = fsm.getSnapshot(), state = gs.getState();
@@ -1265,15 +1587,31 @@ export function createBroadsheetUi(deps = {}) {
     const btn = ev.target.closest?.('[data-ctrl]'); if (!btn || btn.disabled) return;
     const controlId = btn.dataset.ctrl, digit = controlId === 'digit' ? Number(btn.dataset.digit) : 0;
     const res = fsm.controlsPointerDown({ pointerId: ev.pointerId, controlId, digit, x: ev.clientX, y: ev.clientY, pointerType: ev.pointerType || 'touch' });
-    if (res?.ok) { try { btn.setPointerCapture(ev.pointerId); } catch {} render(); }
+    if (res?.ok) {
+      activeCtrlRect = btn.getBoundingClientRect();
+      try { btn.setPointerCapture(ev.pointerId); } catch {}
+      if (controlId === 'digit') startHoldChargeLoop();
+      render();
+    }
   });
-  on(deskControls, 'pointermove', (ev) => fsm.controlsPointerMove({ pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY }));
+  on(deskControls, 'pointermove', (ev) => {
+    const insideButton = Boolean(
+      activeCtrlRect
+      && ev.clientX >= activeCtrlRect.left - 8 && ev.clientX <= activeCtrlRect.right + 8
+      && ev.clientY >= activeCtrlRect.top - 8 && ev.clientY <= activeCtrlRect.bottom + 8,
+    );
+    const res = fsm.controlsPointerMove({ pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, insideButton });
+    if (res?.cancelledBySlop) { activeCtrlRect = null; stopHoldChargeLoop(); render(); }
+  });
   on(deskControls, 'pointerup', (ev) => {
+    activeCtrlRect = null;
+    stopHoldChargeLoop();
     const res = fsm.controlsPointerUp({ pointerId: ev.pointerId });
-    if (!res?.ok || res.cancelledBySlop) { render(); return; }
+    if ((!res?.ok && res?.reason !== 'peer_blocked') || res.cancelledBySlop) { render(); return; }
     if (res.action === 'control_tap') actions.dispatchControl?.(res.controlId); else actions.onBoardInteraction?.(res);
   });
-  on(deskControls, 'pointercancel', (ev) => { fsm.controlsPointerCancel({ pointerId: ev.pointerId }); render(); });
+  on(deskControls, 'pointercancel', (ev) => { activeCtrlRect = null; stopHoldChargeLoop(); fsm.controlsPointerCancel({ pointerId: ev.pointerId }); render(); });
+  on(win, 'blur', () => { activeCtrlRect = null; stopHoldChargeLoop(); });
   on(deskControls, 'click', (ev) => {
     if (ev.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
     const btn = ev.target.closest?.('[data-ctrl]'); if (!btn || btn.disabled) return;
@@ -1318,10 +1656,12 @@ export function createBroadsheetUi(deps = {}) {
         }
       }
       if (snap.activeDrawer) { actions.closeDrawer?.(); return; }
+      if (!byId('cover-confirm-slip')?.hidden || !byId('keepsake-confirm-slip')?.hidden) { actions.cancelPendingEdition?.(); return; }
       if (snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN && snap.explicitPaused) { actions.resume?.(); return; }
       if (!byId('keepsake-share-slip')?.hidden) { setHidden('keepsake-share-slip', true); tryFocus(byId('keepsake-share-btn')); return; }
       if (onboardingWhisper && state.consultDock?.kind === 'IDLE') { onboardingWhisper = null; render(); focusActiveCell(); return; }
       if (isProofreadPending(state)) { actions.cancelProofread?.(); focusActiveCell(); return; }
+      if (isRewindPending(state)) { actions.cancelRewind?.(); focusActiveCell(); return; }
       if (state.consultDock?.kind === 'PROOFREAD_ERRORS' || state.consultDock?.kind === 'PROOFREAD_CLEAN' || state.consultDock?.kind === 'BOARD_FULL_CONFLICT') {
         actions.dismissConsult?.(); focusActiveCell(); return;
       }
@@ -1348,7 +1688,7 @@ export function createBroadsheetUi(deps = {}) {
     if (cmd.type === 'erase' || cmd.type === 'undo' || cmd.type === 'redo' || cmd.type === 'pencil' || cmd.type === 'hint' || cmd.type === 'proofread') {
       actions.dispatchControl?.(cmd.type); return;
     }
-    if (cmd.type === 'lock_digit') { fsm.toggleDigitLock(); render(); return; }
+    if (cmd.type === 'lock_digit') { fsm.toggleDigitLock(); actions.onBoardInteraction?.({}); return; }
     if (cmd.type === 'pause') { actions.pause?.(); return; }
     if (cmd.type === 'mute') { actions.toggleMute?.(); return; }
     if (cmd.type === 'help') { actions.openDrawer?.('colophon', doc.activeElement); return; }
@@ -1365,6 +1705,6 @@ export function createBroadsheetUi(deps = {}) {
     setRung2Pulse(active) { rung2PulseActive = Boolean(active); render(); },
     getCellButtons: () => cellButtons,
     getControlButtonsOrder: () => (deskControls ? Array.from(deskControls.querySelectorAll('[data-ctrl]')).map((b) => (b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl)) : []),
-    dispose() { liveAnnouncer.dispose(); fcProbeRoot?.remove?.(); fcProbeRoot = null; if (toastTimer) clearTimeout(toastTimer); for (const fn of cleanups) fn(); cleanups.length = 0; },
+    dispose() { stopHoldChargeLoop(); liveAnnouncer.dispose(); fcProbeRoot?.remove?.(); fcProbeRoot = null; if (toastTimer) clearTimeout(toastTimer); for (const fn of cleanups) fn(); cleanups.length = 0; },
   };
 }

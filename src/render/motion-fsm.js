@@ -18,7 +18,7 @@ export const CANCEL_PRIORITY = enumIdx('L0_SYSTEM_BARRIER L1_BULK_STATE_MUTATION
 export const SELECTION_SOURCES = Object.freeze({ AUTO: 'auto', USER: 'user' });
 export const INPUT_STYLES = Object.freeze({ SMART: 'smart', DIGIT_FIRST: 'digit_first', CELL_FIRST: 'cell_first' });
 export const INPUT_TIMING = Object.freeze({
-  touchSlopPx: 12, mouseSlopPx: 6, longPressDeadZoneMs: 120, longPressLockMs: 320,
+  touchSlopPx: 12, mouseSlopPx: 14, longPressDeadZoneMs: 120, longPressLockMs: 320,
   doubleTapWindowMs: 280, keycapDepressMs: 40, touchClickDedupMs: 450,
   arrowRepeatInitialMs: 220, arrowRepeatFloorMs: 65, undoRepeatInitialMs: 320, undoRepeatFloorMs: 90,
 });
@@ -80,20 +80,20 @@ export function computeRepeatIntervalMs(kind, repeatCount = 0) {
 
 export function evalVictoryTimeline(elapsedMs, reducedMotion = false) {
   const t = Math.max(0, Number(elapsedMs) || 0);
-  const mk = (phase, stampVisible, stampContact, scaleX, scaleY, ribbonSettled, canSkip, done) =>
-    ({ phase, stampVisible, stampContact, scaleX, scaleY, boardShiftPx: 0, ribbonSettled, canSkip, done });
-  if (reducedMotion) return mk(P.SOLVED_SUMMARY, true, true, 1, 1, true, false, true);
-  if (t < T.victoryDropStartMs) return mk(P.VICTORY_ANTICIPATE, false, false, 1.28, 1.28, false, false, false);
+  const mk = (phase, stampVisible, stampContact, scaleX, scaleY, ribbonSettled, canSkip, done, flipStarted) =>
+    ({ phase, stampVisible, stampContact, scaleX, scaleY, boardShiftPx: 0, ribbonSettled, canSkip, done, flipStarted, beat2RailReady: flipStarted });
+  if (reducedMotion) return mk(P.SOLVED_SUMMARY, true, true, 1, 1, true, false, true, true);
+  if (t < T.victoryDropStartMs) return mk(P.VICTORY_ANTICIPATE, false, false, 1.28, 1.28, false, false, false, false);
   if (t < T.victoryReleaseEndMs) {
     let sx = 1, sy = 1;
     if (t < T.victoryPlatenContactMs) { const p = (t - T.victoryDropStartMs) / 55; sx = sy = 1.28 - 0.32 * p * p * p; }
     else if (t < T.victoryPlatenDwellEndMs) { sx = 1.02; sy = 0.94; }
     else { const p = (t - T.victoryPlatenDwellEndMs) / 55; sx = 1.02 - 0.02 * p; sy = 0.94 + 0.06 * p; }
-    return mk(P.VICTORY_STAMP_IMPACT, true, t >= T.victoryPlatenContactMs, sx, sy, false, false, false);
+    return mk(P.VICTORY_STAMP_IMPACT, true, t >= T.victoryPlatenContactMs, sx, sy, false, false, false, false);
   }
   return t < T.victoryTotalMs
-    ? mk(P.VICTORY_RIBBON_SETTLE, t < T.victoryFlipEndMs, true, 1, 1, t >= T.victoryFlipEndMs, true, false)
-    : mk(P.SOLVED_SUMMARY, false, true, 1, 1, true, false, true);
+    ? mk(P.VICTORY_RIBBON_SETTLE, t < T.victoryFlipEndMs, true, 1, 1, t >= T.victoryFlipEndMs, true, false, t >= T.victoryFlipStartMs)
+    : mk(P.SOLVED_SUMMARY, false, true, 1, 1, true, false, true, true);
 }
 
 const makePool = (n, fn) => Array.from({ length: n }, fn);
@@ -105,15 +105,24 @@ export function createMotionFsm(o = {}) {
   const onAnnounce = typeof o.onAnnounce === 'function' ? o.onAnnounce : null;
   const onPhaseChange = typeof o.onPhaseChange === 'function' ? o.onPhaseChange : null;
   const onRmChange = typeof o.onReducedMotionChange === 'function' ? o.onReducedMotionChange : null;
+  const hasCustomWallNow = typeof o.wallNowFn === 'function';
+  const readWallNow = hasCustomWallNow
+    ? o.wallNowFn
+    : () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+  const setTimer = typeof o.setTimeout === 'function' ? o.setTimeout : setTimeout;
+  const clearTimer = typeof o.clearTimeout === 'function' ? o.clearTimeout : clearTimeout;
 
   let phase = o.initialPhase || P.COVER_IDLE, prePause = P.DESK_READY_MOVE0;
   let expPaused = false, drwPaused = false, drawer = null, pauseEnd = 0, foldStart = -1, foldEnd = 0;
-  let hStage = 0, h3Arm = 0, solved = false, vStart = -1, vStamp = false, vShear = false, vClip = null, ksGuard = 0;
+  let hStage = 0, h3Arm = 0, solved = false, vStart = -1, vStamp = false, vFlip = false, vShear = false, vClip = null, ksGuard = 0;
   let sel = Number.isInteger(o.selectedCell) ? o.selectedCell : -1, selSrc = o.selectionSource === S.AUTO ? S.AUTO : S.USER;
   let inStyle = STYLE_SET.has(o.inputStyle) ? o.inputStyle : I.SMART, dfLock = 0, pencil = Boolean(o.pencilMode);
-  let bMode = o.mode || 'classic', depCtrl = null, lastTouchMs = -Infinity;
+  let bMode = o.mode || 'classic', depCtrl = null, lastTouchMs = -Infinity, lpTimer = null;
+  let passivePencil = Boolean(o.showPassivePencil);
   let seq = 0, lastStrokeMs = -Infinity, streak = 0, lastNavMs = -Infinity, lastUndoMs = -Infinity;
   let muteLive = false, govIgnored = false, osRm = Boolean(o.osPrefersReduced), unsubMedia = null;
+  let scrubActive = false, lastWallMs = Number(readWallNow()) || 0, lastRigClockMs = rig.animClockMs;
+  let inputClockMs = hasCustomWallNow ? lastWallMs : rig.animClockMs;
 
   const coverBuf = [], aLog = [];
   const bGrid = new Uint8Array(CELL_COUNT), bGiv = new Uint8Array(CELL_COUNT);
@@ -129,6 +138,22 @@ export function createMotionFsm(o = {}) {
   const tel = { strokeEvictions: 0, noteEvictions: 0, sameCellSnaps: 0, bulkFolds: 0, systemBarriers: 0, bakeCalls: 0, audioChokes: 0, peakActiveStrokes: 0, peakActiveNotes: 0 };
 
   const now = () => rig.animClockMs;
+  // Dual-clock human interaction time (CD-WF6-13): advances via wall clock at 0 Hz idle,
+  // and deterministically tracks animClockMs deltas strictly during animAt() scrubs.
+  const inputNowMs = () => {
+    const w = Number(readWallNow()) || 0;
+    const r = rig.animClockMs;
+    const dw = Math.max(0, w - lastWallMs);
+    const dr = r - lastRigClockMs;
+    lastWallMs = w;
+    lastRigClockMs = r;
+    if (scrubActive) inputClockMs += dr;
+    else if (hasCustomWallNow) inputClockMs += dw;
+    else inputClockMs += Math.max(dw, dr > 0 ? dr : 0);
+    return inputClockMs;
+  };
+  const clearLpTimer = () => { if (lpTimer !== null) { clearTimer(lpTimer); lpTimer = null; } };
+  const clearHintOnMutation = () => { if (hStage > 0 || inHint()) { hStage = h3Arm = 0; if (inHint()) setPhase(P.DESK_ACTIVE); } };
   const activeCount = (pool) => { let n = 0; for (let i = 0; i < pool.length; i++) if (pool[i].active) n++; return n; };
   const slopFor = (type) => (type === 'mouse' ? K.mouseSlopPx : K.touchSlopPx);
   const inVic = () => phase === P.VICTORY_ANTICIPATE || phase === P.VICTORY_STAMP_IMPACT || phase === P.VICTORY_RIBBON_SETTLE;
@@ -171,7 +196,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function clearBPtr() { bPtr.active = bPtr.glide = bPtr.cancel = bPtr.hitA = false; bPtr.id = null; bPtr.sCell = bPtr.lCell = -1; }
-  function clearCPtr() { cPtr.active = cPtr.cancel = cPtr.lpFired = false; cPtr.id = cPtr.cid = null; cPtr.d = 0; depCtrl = null; }
+  function clearCPtr() { clearLpTimer(); cPtr.active = cPtr.cancel = cPtr.lpFired = false; cPtr.id = cPtr.cid = null; cPtr.d = 0; depCtrl = null; }
   function resetPointers() { clearBPtr(); clearCPtr(); }
   function resetLastTap() { setTap(0, -Infinity, -1, false, false); }
 
@@ -241,9 +266,10 @@ export function createMotionFsm(o = {}) {
 
   function abortAllPools(reason = 'reset') {
     clearPool(sPool); clearPool(nPool);
-    resetOv(); resetLastTap();
-    coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = streak = 0;
-    solved = vStamp = vShear = expPaused = drwPaused = false;
+    resetOv(); resetLastTap(); clearLpTimer();
+    coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = streak = dfLock = 0;
+    pencil = false;
+    solved = vStamp = vFlip = vShear = expPaused = drwPaused = false;
     vStart = -1; vClip = drawer = null; lastStrokeMs = -Infinity;
     cst.fill(C.IDLE_EMPTY); cUntil.fill(0);
     cv?.abortAllPools?.(); uim?.flushUiMotion?.(reason);
@@ -331,7 +357,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function openHintInspect({ stage = 1, compactSheet = true } = {}) {
-    hStage = stage; h3Arm = stage >= 2 ? now() + T.hintStage3DebounceMs : 0; ov.rung4Active = false;
+    hStage = stage; h3Arm = stage >= 2 ? inputNowMs() + T.hintStage3DebounceMs : 0; ov.rung4Active = false;
     setPhase(compactSheet ? P.HINT_INSPECT_A : P.HINT_INSPECT_B);
     emit(stage >= 2 ? 'sfx_hint_explain' : 'sfx_hint_nudge', { stage });
     return ok({ phase, stage: hStage, stage3ArmAtMs: h3Arm });
@@ -351,13 +377,15 @@ export function createMotionFsm(o = {}) {
 
   function requestApplyHintStage3() {
     if (hStage < 2) return fail('not_stage2');
-    if (now() < h3Arm) return { ok: false, debounced: true, remainingMs: h3Arm - now() };
+    const it = inputNowMs();
+    if (h3Arm > 0 && it < h3Arm) return { ok: false, debounced: true, remainingMs: Math.max(0, h3Arm - it) };
     hStage = h3Arm = 0; setPhase(P.DESK_ACTIVE);
     return ok({ applied: true });
   }
 
   function commitDigitStroke({ cell, digit, replacing = false, isFinal81st = false, puzzleInstanceId = 'issue', onComplete = null }) {
     if (badCell(cell) || badDigit(digit)) return fail('invalid_arg');
+    clearHintOnMutation();
     ov.rung4Active = false; markFirstMoveArmed();
     const t = now();
     const interInputMs = Number.isFinite(lastStrokeMs) ? Math.max(0, t - lastStrokeMs) : 999;
@@ -395,6 +423,7 @@ export function createMotionFsm(o = {}) {
 
   function commitNoteToggle({ cell, digit, removing = false, onComplete = null }) {
     if (badCell(cell) || badDigit(digit)) return fail('invalid_arg');
+    clearHintOnMutation();
     ov.rung4Active = false; markFirstMoveArmed();
     const t = now();
     const durationMs = removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95);
@@ -432,8 +461,20 @@ export function createMotionFsm(o = {}) {
     return ok({ priority: CP.L1_BULK_STATE_MUTATION, folded: true, cellCount: cells.length, settleMs, broadRubMs: playBroadRub ? T.bulkRubAudioMs : 0 });
   }
 
+  function commitNoteClear(cell) {
+    if (badCell(cell)) return fail('invalid_arg');
+    clearHintOnMutation();
+    ov.rung4Active = false;
+    clearPool(nPool, (n) => n.cell === cell);
+    cst[cell] = C.IDLE_EMPTY; cUntil[cell] = 0;
+    cv?.repaintCell?.(cell);
+    emit('sfx_pencil_note_remove', { cell, col: CELL_COL[cell], durationMs: rig.reducedMotion ? 45 : 65, shortAdsr: rig.reducedMotion });
+    return ok({ cell, cleared: 'notes', crumbs: 0 });
+  }
+
   function commitErase(cells, opts = {}) {
     if (!cells?.length) return fail('empty_cells');
+    clearHintOnMutation();
     ov.rung4Active = false;
     if (cells.length > T.bulkFoldThreshold || opts.forceBulkFold) return commitBulkMutation(cells, { kind: opts.kind || 'erase_bulk', playBroadRub: true });
     const t = now();
@@ -450,6 +491,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function commitUndoRedo({ cells = [], burstDepth = 1, isRedo = false } = {}) {
+    clearHintOnMutation();
     const t = now(), allow = (t - lastUndoMs) >= T.undoAudioMinIntervalMs;
     if (cells.length > T.bulkFoldThreshold || burstDepth > T.undoBurstFoldCount) {
       const res = commitBulkMutation(cells, { kind: isRedo ? 'redo_burst' : 'undo_burst', playBroadRub: allow });
@@ -527,8 +569,10 @@ export function createMotionFsm(o = {}) {
       return ok({ fired: 1, hasVein: true });
     }
     for (let i = 0; i < houseEvents.length; i++) {
-      ov.sweepUntilMs = Math.max(ov.sweepUntilMs, t + T.houseSweepMs);
-      cv?.triggerSweep?.('house', houseEvents[i].houseIndex, t, { alphaScale: i === 0 ? 1 : 0.65, noStartLoop: muteLive });
+      const staggerMs = rig.reducedMotion ? 0 : i * 45;
+      const alphaScale = i === 0 ? 1 : (i === 1 ? 0.72 : 0.58);
+      ov.sweepUntilMs = Math.max(ov.sweepUntilMs, t + staggerMs + T.houseSweepMs);
+      cv?.triggerSweep?.('house', houseEvents[i].houseIndex, t + staggerMs, { alphaScale, staggerIndex: i, staggerMs, noStartLoop: muteLive });
     }
     emit('sfx_house_complete', { coalescedCount: houseEvents.length });
     return ok({ fired: houseEvents.length, hasVein: false });
@@ -550,18 +594,18 @@ export function createMotionFsm(o = {}) {
 
   function triggerVictory({ cell = -1, digit = 0, newlyUnlockedClipping = null, puzzleInstanceId = 'issue', label = 'EXTRA! SOLVED' } = {}) {
     const t = now();
-    solved = true; vStart = t; vStamp = vShear = false; vClip = newlyUnlockedClipping ?? null;
+    solved = true; vStart = t; vStamp = vFlip = vShear = false; vClip = newlyUnlockedClipping ?? null;
     ov.sweepUntilMs = 0; ov.rung4Active = false;
     if (cell >= 0 && !badDigit(digit)) commitDigitStroke({ cell, digit, isFinal81st: true, puzzleInstanceId });
     cv?.triggerVictoryStamp?.(t, label, ns());
     if (rig.reducedMotion) {
-      vStamp = true; emit('sfx_stamp_victory', { offsetMs: 0, immediate: true });
+      vStamp = vFlip = true; emit('sfx_stamp_victory', { offsetMs: 0, immediate: true });
       if (vClip !== null) { vShear = true; emit('sfx_clipping_shear', { clippingId: vClip, immediate: true }); }
       setPhase(P.SOLVED_SUMMARY);
       return ok({ phase, immediate: true, contactAtMs: t });
     }
     setPhase(P.VICTORY_ANTICIPATE);
-    return ok({ phase, victoryStartMs: t, contactAtMs: t + T.victoryPlatenContactMs, shearAtMs: vClip !== null ? t + T.victoryShearStartMs : null, totalMs: T.victoryTotalMs });
+    return ok({ phase, victoryStartMs: t, contactAtMs: t + T.victoryPlatenContactMs, flipAtMs: t + T.victoryFlipStartMs, shearAtMs: vClip !== null ? t + T.victoryShearStartMs : null, totalMs: T.victoryTotalMs });
   }
 
   function skipVictory({ programmatic = false } = {}) {
@@ -569,14 +613,15 @@ export function createMotionFsm(o = {}) {
     const elapsed = now() - vStart;
     if (elapsed < T.victoryReleaseEndMs) return fail('too_early', { elapsedMs: elapsed, minSkipMs: T.victoryReleaseEndMs });
     if (!vStamp) { vStamp = true; emit('sfx_stamp_victory', { skipped: true }); }
+    vFlip = true;
     if (vClip !== null && !vShear) { vShear = true; emit('sfx_clipping_shear', { clippingId: vClip, skipped: true }); }
     flushToSettled('victory_skip'); setPhase(P.SOLVED_SUMMARY);
-    ksGuard = now() + (programmatic ? 0 : T.victorySkipArmGuardMs);
+    ksGuard = programmatic ? 0 : inputNowMs() + T.victorySkipArmGuardMs;
     return ok({ phase, keepsakeGuardUntilMs: ksGuard });
   }
 
-  function evalClock() {
-    const t = now();
+  function evalClock(opts = {}) {
+    const t = now(), it = inputNowMs();
     if (phase === P.FOLD_OPENING && t >= foldEnd) {
       foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0);
       for (const fn of coverBuf.splice(0)) fn();
@@ -593,36 +638,39 @@ export function createMotionFsm(o = {}) {
     if (hand.mode !== H.HAND_HIDDEN && t >= hand.flickEndMs) { hand.mode = H.HAND_HIDDEN; hand.cell = -1; }
     if (ov.rung4Active && t >= ov.rung4UntilMs) ov.rung4Active = false;
     if (ov.bulkSettleUntilMs > 0 && t >= ov.bulkSettleUntilMs) ov.bulkSettleUntilMs = 0;
-    if (depCtrl && !cPtr.active && t >= depCtrl.untilMs) depCtrl = null;
-    checkCtrlLongPress(t);
+    if (depCtrl && !cPtr.active && it >= depCtrl.untilMs) depCtrl = null;
+    checkCtrlLongPress(it);
     if (solved && vStart >= 0 && phase !== P.SOLVED_SUMMARY) {
       const el = Math.max(0, t - vStart);
       const vp = evalVictoryTimeline(el, rig.reducedMotion);
       if (!vStamp && el >= T.victoryPlatenContactMs) { vStamp = true; emit('sfx_stamp_victory', { offsetMs: T.victoryPlatenContactMs, boardShiftPx: 0 }); }
+      if (!vFlip && el >= T.victoryFlipStartMs) { vFlip = true; onAction?.onVictoryBeat2?.(el); }
       if (!vShear && vClip !== null && el >= T.victoryShearStartMs) { vShear = true; emit('sfx_clipping_shear', { clippingId: vClip, offsetMs: T.victoryShearStartMs, durationMs: T.victoryShearDurationMs }); }
       setPhase(vp.phase);
     }
-    cv?.renderAt?.(t); uim?.scrubAt?.(t);
+    if (!opts.skipCanvasRender) cv?.renderAt?.(t);
+    uim?.scrubAt?.(t);
   }
 
-  function stepLive(rawDtMs) {
+  function stepLive(rawDtMs, opts = {}) {
     const raw = Number(rawDtMs) || 0;
     govIgnored = raw > T.governorSpikeIgnoreMs;
     const dt = Math.min(Math.max(0, raw), T.liveDtClampMs);
-    advanceAnimClock(dt, rig); evalClock();
+    advanceAnimClock(dt, rig); evalClock(opts);
     return { clockMs: now(), dtAppliedMs: dt, ignoredByGovernor: govIgnored, phase, idle: isIdle() };
   }
 
   function animAt(targetMs) {
     const target = Math.max(0, Number(targetMs) || 0);
-    const prev = muteLive; muteLive = true;
+    const prev = muteLive, prevScrub = scrubActive;
+    muteLive = true; scrubActive = true;
     try {
       const start = now();
       if (target <= start) { setAnimClock(target, rig); evalClock(); }
       else for (let cur = start; cur < target;) { cur = Math.min(target, cur + T.animSubstepMs); setAnimClock(cur, rig); evalClock(); }
       const victoryPose = (solved && vStart >= 0) ? evalVictoryTimeline(Math.max(0, target - vStart), rig.reducedMotion) : null;
       return { clockMs: now(), phase, handMode: hand.mode, activeStrokes: activeCount(sPool), activeNotes: activeCount(nPool), victoryPose, idle: isIdle() };
-    } finally { muteLive = prev; }
+    } finally { muteLive = prev; scrubActive = prevScrub; }
   }
 
   function isIdle() {
@@ -700,10 +748,13 @@ export function createMotionFsm(o = {}) {
       return ok({ selectedCell: -1, selectionSource: selSrc, deselected: true });
     }
     const info = readBoard();
-    if (cell === sel && toggleDeselect && dfLock === 0) {
+    if (cell === sel && dfLock === 0) {
       if (selSrc === S.AUTO) { selSrc = S.USER; onAction?.onSelectChange?.(cell, selSrc); return selRes(true, false); }
-      sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc);
-      return selRes(false, true);
+      if (toggleDeselect) {
+        sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc);
+        return selRes(false, true);
+      }
+      return selRes(false, false);
     }
     const prevCell = sel; sel = cell; selSrc = source === S.AUTO ? S.AUTO : S.USER;
     triggerFocusSelect(cell, { isGiven: (info.givens?.[cell] | 0) !== 0, mode: info.mode, prevCell });
@@ -770,12 +821,12 @@ export function createMotionFsm(o = {}) {
   function tapDigitPad(digit, { viaShift = false } = {}) {
     const d = digit | 0;
     if (badDigit(d)) return fail('invalid_digit');
-    const t = now(), dt = t - lastTap.t;
+    const t = inputNowMs(), dt = t - lastTap.t;
 
     if (inStyle === I.DIGIT_FIRST) { setDigitFirstLock(d, 'always_digit_first'); setTap(d, t, -1, false, true); return lockRes(d, 'always_digit_first'); }
     if (dfLock > 0) {
       if (dfLock === d) {
-        if (lastTap.unsel && !lastTap.boardAct && dt > 0 && dt <= K.doubleTapWindowMs) { lastTap.unsel = false; return lockRes(d, 'double_tap_unselected'); }
+        if (lastTap.unsel && !lastTap.boardAct && dt >= 0 && dt <= K.doubleTapWindowMs) { lastTap.unsel = false; return lockRes(d, 'double_tap_unselected'); }
         setDigitFirstLock(0, 'tap_unlock'); return ok({ action: 'unlock_digit', digit: d, digitFirstLocked: 0 });
       }
       setDigitFirstLock(d, 'switch_lock'); setTap(d, t, -1, false, sel < 0); return lockRes(d, 'switch_lock');
@@ -786,7 +837,7 @@ export function createMotionFsm(o = {}) {
     }
 
     const pre = readBoard().grid?.[sel] | 0, effPen = pencil || Boolean(viaShift) || mods.shift;
-    const sameTap = lastTap.c === sel && lastTap.d === d && dt > 0 && dt <= K.doubleTapWindowMs;
+    const sameTap = lastTap.c === sel && lastTap.d === d && dt >= 0 && dt <= K.doubleTapWindowMs;
     if (inStyle === I.SMART && !effPen && pre === d && sameTap && lastTap.match) {
       setDigitFirstLock(d, 'double_tap_matching'); resetLastTap();
       return lockRes(d, 'double_tap_matching', { mutatesBoard: false, armsClock: false });
@@ -796,9 +847,10 @@ export function createMotionFsm(o = {}) {
     return { ...res, digitFirstLocked: dfLock };
   }
 
-  function checkCtrlLongPress(t = now()) {
+  function checkCtrlLongPress(t = inputNowMs()) {
     if (!cPtr.active || cPtr.cancel || cPtr.lpFired || cPtr.cid !== 'digit' || badDigit(cPtr.d)) return false;
     if (inStyle !== I.SMART || sel < 0 || dfLock > 0 || (t - cPtr.t0) < K.longPressLockMs) return false;
+    clearLpTimer();
     cPtr.lpFired = true; setDigitFirstLock(cPtr.d, 'long_press');
     return true;
   }
@@ -807,7 +859,7 @@ export function createMotionFsm(o = {}) {
     if (!cPtr.active || cPtr.cancel || cPtr.cid !== 'digit' || inStyle !== I.SMART || sel < 0 || (dfLock > 0 && !cPtr.lpFired)) {
       return { active: false, digit: 0, heldMs: 0, charge: 0, activeBar: false, locked: false };
     }
-    const heldMs = Math.max(0, now() - cPtr.t0), ch = computeLongPressCharge(heldMs);
+    const heldMs = Math.max(0, inputNowMs() - cPtr.t0), ch = computeLongPressCharge(heldMs);
     return { active: true, digit: cPtr.d, heldMs, ...ch, locked: cPtr.lpFired || ch.locked };
   }
 
@@ -827,7 +879,7 @@ export function createMotionFsm(o = {}) {
     ov.rung4Active = false;
     const collapsedHintA = phase === P.HINT_INSPECT_A ? (collapseHintToLivePad(), true) : false;
     Object.assign(bPtr, { active: true, id: pointerId, type: pointerType, sx: x, sy: y, sCell: hit, lCell: hit, glide: false, cancel: false, hitA: collapsedHintA });
-    const selectRes = (pointerType === 'mouse' && dfLock === 0) ? selectCell(hit, { source: S.USER, toggleDeselect: true }) : null;
+    const selectRes = (pointerType === 'mouse' && dfLock === 0) ? selectCell(hit, { source: S.USER, toggleDeselect: false }) : null;
     return ok({ boardPointerId: pointerId, cell: hit, collapsedHintA, selectRes, controlsPointerId: cPtr.id });
   }
 
@@ -846,14 +898,20 @@ export function createMotionFsm(o = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
     const { type, glide, cancel, sCell, lCell, hitA } = bPtr;
     clearBPtr();
-    if (type === 'touch') lastTouchMs = now();
+    if (type === 'touch') lastTouchMs = inputNowMs();
     if (cancel) return ok({ cancelledBySlop: true, inscribed: false, collapsedHintA: hitA });
     const hit = hitCell(cell, x, y, metrics), fin = hit >= 0 ? hit : (glide ? lCell : sCell);
     if (glide) {
       if (fin >= 0) selectCell(fin, { source: S.USER, toggleDeselect: false });
       return ok({ glidedToCell: fin, inscribed: false, collapsedHintA: hitA, selectedCell: sel, selectionSource: selSrc });
     }
-    if (dfLock > 0) { lastTap.boardAct = true; return { ...executeDigitOnCell(fin, dfLock), collapsedHintA: hitA, cell: fin, digitFirstLocked: dfLock }; }
+    if (dfLock > 0) {
+      lastTap.boardAct = true;
+      if (!badCell(fin) && (readBoard().givens?.[fin] | 0) === 0) {
+        sel = fin; selSrc = S.USER; ov.focusCell = fin;
+      }
+      return { ...executeDigitOnCell(fin, dfLock), collapsedHintA: hitA, cell: fin, selectedCell: sel, selectionSource: selSrc, digitFirstLocked: dfLock };
+    }
     return type === 'mouse'
       ? ok({ collapsedHintA: hitA, selectedCell: sel, selectionSource: selSrc, committedOnDown: true })
       : { ...selectCell(fin, { source: S.USER, toggleDeselect: true }), collapsedHintA: hitA };
@@ -861,28 +919,46 @@ export function createMotionFsm(o = {}) {
 
   const boardPointerCancel = ({ pointerId } = {}) => cancelPtr(bPtr, clearBPtr, { controlsPointerId: cPtr.id }, pointerId);
 
+  function scheduleLongPressWatch(delayMs) {
+    clearLpTimer();
+    if (scrubActive || hasCustomWallNow || !cPtr.active || cPtr.cancel || cPtr.lpFired || cPtr.cid !== 'digit' || badDigit(cPtr.d)) return;
+    if (inStyle !== I.SMART || sel < 0 || dfLock > 0) return;
+    lpTimer = setTimer(() => {
+      lpTimer = null;
+      if (!cPtr.active || cPtr.cancel || cPtr.lpFired) return;
+      const it = inputNowMs();
+      const rem = K.longPressLockMs - (it - cPtr.t0);
+      if (rem <= 0) checkCtrlLongPress(it);
+      else scheduleLongPressWatch(Math.max(4, Math.ceil(rem)));
+    }, Math.max(4, Math.ceil(delayMs)));
+    lpTimer?.unref?.();
+  }
+
   function controlsPointerDown({ pointerId, controlId, digit = 0, x = 0, y = 0, pointerType = 'touch' } = {}) {
     if (cPtr.active) return { ok: false, ignored: 'controls_busy', controlsPointerId: cPtr.id };
-    const t = now(), d = digit | 0;
+    const t = inputNowMs(), d = digit | 0;
     Object.assign(cPtr, { active: true, id: pointerId, type: pointerType, cid: controlId, d, sx: x, sy: y, t0: t, cancel: false, lpFired: false });
     depCtrl = { controlId, digit: d, untilMs: t + K.keycapDepressMs };
+    scheduleLongPressWatch(K.longPressLockMs);
     emit('sfx_ui_keycap', { controlId, digit: d });
     return ok({ controlsPointerId: pointerId, controlId, digit: d, depressed: true, boardPointerId: bPtr.id });
   }
 
-  function controlsPointerMove({ pointerId, x = 0, y = 0 } = {}) {
+  function controlsPointerMove({ pointerId, x = 0, y = 0, insideButton } = {}) {
     if (badPtr(cPtr, pointerId)) return ign;
     const dist = Math.hypot(x - cPtr.sx, y - cPtr.sy);
-    if (dist > slopFor(cPtr.type)) { cPtr.cancel = true; depCtrl = null; return ok({ cancelledBySlop: true, dist }); }
-    return ok({ withinSlop: true, longPressLocked: checkCtrlLongPress(now()) });
+    const keepMouseInside = cPtr.type === 'mouse' && insideButton === true;
+    if (!keepMouseInside && dist > slopFor(cPtr.type)) { clearLpTimer(); cPtr.cancel = true; depCtrl = null; return ok({ cancelledBySlop: true, dist }); }
+    return ok({ withinSlop: true, longPressLocked: checkCtrlLongPress(inputNowMs()) });
   }
 
   function controlsPointerUp({ pointerId } = {}) {
     if (badPtr(cPtr, pointerId)) return ign;
-    const firedNow = checkCtrlLongPress(now());
+    const it = inputNowMs();
+    const firedNow = checkCtrlLongPress(it);
     const { type, cid, d, cancel, lpFired } = cPtr;
     clearCPtr();
-    if (type === 'touch') lastTouchMs = now();
+    if (type === 'touch') lastTouchMs = it;
     if (cancel) return ok({ cancelledBySlop: true, controlId: cid });
     if (lpFired || firedNow) return lockRes(d, 'long_press', { mutatesBoard: false, armsClock: false });
     return cid === 'digit' ? tapDigitPad(d) : ok({ action: 'control_tap', controlId: cid });
@@ -904,25 +980,28 @@ export function createMotionFsm(o = {}) {
     openDesk, bufferOrExecuteCoverInput, markFirstMoveArmed, pause, resume, openDrawer, closeDrawer,
     openHintInspect, collapseHintToLivePad, dismissHint, requestApplyHintStage3,
     syncBoardActors, runSystemBarrier, flushToSettled, abortAllPools,
-    commitDigitStroke, commitNoteToggle, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,
+    commitDigitStroke, commitNoteToggle, commitNoteClear, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,
     triggerGivenRefusal, triggerFocusSelect, triggerDiagnostic, triggerHouseSweeps, triggerDigitRetire, triggerRung4Pulse,
-    triggerVictory, skipVictory, isKeepsakeCtaArmed: () => now() >= ksGuard,
+    triggerVictory, skipVictory, isKeepsakeCtaArmed: () => (ksGuard <= 0 || inputNowMs() >= ksGuard),
     setPassiveAmbientActive: (a) => { ov.passiveAmbientActive = Boolean(a); },
-    setModifier, clearModifiers, stepLive, animAt, isIdle,
+    setShowPassivePencil: (v) => { passivePencil = Boolean(v); return passivePencil; },
+    getShowPassivePencil: () => passivePencil,
+    getInputClockMs: () => inputNowMs(),
+    setModifier, clearModifiers, stepLive, animAt, scrubAt: animAt, isIdle,
     setMotionPref, syncReducedMotion, attachMediaListeners, detachMediaListeners,
     setAutoFocus, selectCell, setInputStyle, setDigitFirstLock, toggleDigitLock, togglePencilMode,
     executeDigitOnCell, tapDigitPad, getLongPressState, handleEscape,
-    shouldIgnoreSyntheticClick: () => (now() - lastTouchMs) <= K.touchClickDedupMs,
+    shouldIgnoreSyntheticClick: () => (inputNowMs() - lastTouchMs) <= K.touchClickDedupMs,
     boardPointerDown, boardPointerMove, boardPointerUp, boardPointerCancel,
     controlsPointerDown, controlsPointerMove, controlsPointerUp, controlsPointerCancel,
     getSnapshot: () => ({
       deskPhase: phase, explicitPaused: expPaused, drawerAutoPaused: drwPaused, activeDrawer: drawer,
-      hintStage: hStage, hintStage3ArmAtMs: h3Arm, solvedCommitted: solved, victoryStartMs: vStart, keepsakeGuardUntilMs: ksGuard,
+      hintStage: hStage, hintStage3ArmAtMs: h3Arm, solvedCommitted: solved, victoryStartMs: vStart, victoryBeat2Ready: vFlip, keepsakeGuardUntilMs: ksGuard,
       handMode: hand.mode, handCell: hand.cell, activeStrokes: activeCount(sPool), activeNotes: activeCount(nPool),
       selectedCell: sel, selectionSource: selSrc, inputStyle: inStyle, digitFirstLocked: dfLock, pencilMode: pencil,
       boardPointerId: bPtr.id, controlsPointerId: cPtr.id, depressedControl: depCtrl ? { ...depCtrl } : null,
-      modifiers: { ...mods }, overlays: { ...ov }, reducedMotion: rig.reducedMotion, motionPref: rig.motionPref,
-      osPrefersReduced: osRm, pureNewsprint: rig.pureNewsprint, clockMs: now(), idle: isIdle(),
+      modifiers: { ...mods }, overlays: { ...ov }, showPassivePencil: passivePencil, reducedMotion: rig.reducedMotion, motionPref: rig.motionPref,
+      osPrefersReduced: osRm, pureNewsprint: rig.pureNewsprint, clockMs: now(), inputClockMs: inputNowMs(), idle: isIdle(),
       lastStepIgnoredByGovernor: govIgnored, telemetry: { ...tel },
     }),
     getCellState: (cell) => (badCell(cell) ? C.IDLE_EMPTY : cst[cell]),

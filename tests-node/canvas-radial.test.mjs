@@ -56,14 +56,14 @@ import { runPipelineChecks } from '../tools/check-pipeline.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // ============================================================================
-// OD-W3-01: Final Amended Bundle Ceilings (<= 560 KB soft / <= 600 KB hard raw,
-//           <= 175 KB gz, verbatim inline.mjs, zero manual identifier golfing)
+// OD-W5-01: Ratified Skeuomorphic Bundle Ceilings (<= 650 KB soft / <= 750 KB hard raw,
+//           <= 210 KB gz, verbatim inline.mjs, zero manual identifier golfing)
 // ============================================================================
 
-test('OD-W3-01: BUDGETS and check-pipeline enforce <= 560/600 KB raw & <= 175 KB gz with exact-inline telemetry', () => {
-  assert.equal(BUDGETS.indexHtmlSoftBytes, 560 * 1024);
-  assert.equal(BUDGETS.indexHtmlHardBytes, 600 * 1024);
-  assert.equal(BUDGETS.indexHtmlGzipHardBytes, 175 * 1024);
+test('OD-W5-01: BUDGETS and check-pipeline enforce <= 650/750 KB raw & <= 210 KB gz with exact-inline telemetry', () => {
+  assert.equal(BUDGETS.indexHtmlSoftBytes, 650 * 1024);
+  assert.equal(BUDGETS.indexHtmlHardBytes, 750 * 1024);
+  assert.equal(BUDGETS.indexHtmlGzipHardBytes, 210 * 1024);
 
   const res = runPipelineChecks(ROOT);
   assert.equal(res.ok, true, `check-pipeline failed: ${res.failures.join('; ')}`);
@@ -76,11 +76,11 @@ test('OD-W3-01: BUDGETS and check-pipeline enforce <= 560/600 KB raw & <= 175 KB
   assert.ok(res.telemetry.projectedBundle.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
 
   const cliOut = execFileSync(process.execPath, [path.join(ROOT, 'tools/check-pipeline.mjs')], { encoding: 'utf8' });
-  assert.match(cliOut, /<=560\/600 KB, <=175 KB gz/);
+  assert.match(cliOut, /<=650\/750 KB, <=210 KB gz/);
   assert.match(cliOut, /proj=\d+\.\d+ KB raw \/ \d+\.\d+ KB gz/);
 
   // Negative & boundary guards on a minimal isolated fixture repo
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-sudoku-odw301-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-sudoku-odw501-'));
   try {
     fs.mkdirSync(path.join(tmpDir, 'src/core'), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, 'assets'), { recursive: true });
@@ -89,39 +89,39 @@ test('OD-W3-01: BUDGETS and check-pipeline enforce <= 560/600 KB raw & <= 175 KB
     fs.writeFileSync(path.join(tmpDir, 'src/index.html'), '<html lang="en"><head><meta name="description" content="x"></head><body></body></html>\n');
     fs.writeFileSync(path.join(tmpDir, 'src/main.js'), 'export const ok = 1;\n');
 
-    // 480 KB compressible HTML (passes cleanly under OD-W3-01 560 KB soft cap with zero warning)
-    const html480 = `<!doctype html><html><body><!-- ${'a'.repeat(480 * 1024)} --></body></html>\n`;
-    fs.writeFileSync(path.join(tmpDir, 'index.html'), html480);
-    const r480 = runPipelineChecks(tmpDir);
-    assert.equal(r480.ok, true, `480 KB HTML must pass OD-W3-01: ${r480.failures.join('; ')}`);
-    assert.equal(r480.warnings.some((w) => w.includes('soft target')), false);
+    // 580 KB compressible HTML (passes cleanly under OD-W5-01 650 KB soft cap with zero warning)
+    const html580 = `<!doctype html><html><body><!-- ${'a'.repeat(580 * 1024)} --></body></html>\n`;
+    fs.writeFileSync(path.join(tmpDir, 'index.html'), html580);
+    const r580 = runPipelineChecks(tmpDir);
+    assert.equal(r580.ok, true, `580 KB HTML must pass OD-W5-01: ${r580.failures.join('; ')}`);
+    assert.equal(r580.warnings.some((w) => w.includes('soft target')), false);
 
-    // 570 KB compressible HTML (between 560 KB soft and 600 KB hard -> passes with soft warning)
-    const html570 = `<!doctype html><html><body><!-- ${'b'.repeat(570 * 1024)} --></body></html>\n`;
-    fs.writeFileSync(path.join(tmpDir, 'index.html'), html570);
-    const r570 = runPipelineChecks(tmpDir);
-    assert.equal(r570.ok, true, `570 KB HTML must pass hard cap with warning: ${r570.failures.join('; ')}`);
-    assert.ok(r570.warnings.some((w) => w.includes('560 KB soft target')), '570 KB HTML must warn above 560 KB soft');
+    // 670 KB compressible HTML (between 650 KB soft and 750 KB hard -> passes with soft warning)
+    const html670 = `<!doctype html><html><body><!-- ${'b'.repeat(670 * 1024)} --></body></html>\n`;
+    fs.writeFileSync(path.join(tmpDir, 'index.html'), html670);
+    const r670 = runPipelineChecks(tmpDir);
+    assert.equal(r670.ok, true, `670 KB HTML must pass hard cap with warning: ${r670.failures.join('; ')}`);
+    assert.ok(r670.warnings.some((w) => w.includes('650 KB soft target')), '670 KB HTML must warn above 650 KB soft');
 
-    // 610 KB HTML -> MUST FAIL > 600 KB hard raw cap
-    const html610 = `<!doctype html><html><body><!-- ${'c'.repeat(610 * 1024)} --></body></html>\n`;
-    fs.writeFileSync(path.join(tmpDir, 'index.html'), html610);
-    const r610 = runPipelineChecks(tmpDir);
-    assert.equal(r610.ok, false, '610 KB HTML must fail > 600 KB hard raw budget');
-    assert.ok(r610.failures.some((f) => f.includes('600 KB hard budget')));
+    // 760 KB HTML -> MUST FAIL > 750 KB hard raw cap
+    const html760 = `<!doctype html><html><body><!-- ${'c'.repeat(760 * 1024)} --></body></html>\n`;
+    fs.writeFileSync(path.join(tmpDir, 'index.html'), html760);
+    const r760 = runPipelineChecks(tmpDir);
+    assert.equal(r760.ok, false, '760 KB HTML must fail > 750 KB hard raw budget');
+    assert.ok(r760.failures.some((f) => f.includes('750 KB hard budget')));
 
-    // High-entropy > 175 KB gzipped (under 600 KB raw) -> MUST FAIL > 175 KB gzip budget
+    // High-entropy > 210 KB gzipped (under 750 KB raw) -> MUST FAIL > 210 KB gzip budget
     let seed = 0x12345678;
     const chunks = [];
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
-    for (let i = 0; i < 255 * 1024; i++) {
+    for (let i = 0; i < 305 * 1024; i++) {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       chunks.push(alphabet[(seed >>> 26) & 63]);
     }
     fs.writeFileSync(path.join(tmpDir, 'index.html'), `<!doctype html><html><body><!-- ${chunks.join('')} --></body></html>\n`);
     const rGz = runPipelineChecks(tmpDir);
-    assert.equal(rGz.ok, false, '> 175 KB gzipped HTML must fail gzip hard budget');
-    assert.ok(rGz.failures.some((f) => f.includes('175 KB hard budget')));
+    assert.equal(rGz.ok, false, '> 210 KB gzipped HTML must fail gzip hard budget');
+    assert.ok(rGz.failures.some((f) => f.includes('210 KB hard budget')));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

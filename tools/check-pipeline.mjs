@@ -779,8 +779,12 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
   };
   const sameAsBuiltHtml = projectedSource === 'exact-inline'
     && telemetry.indexHtml
-    && projectedRawBytes === telemetry.indexHtml.rawBytes
-    && projectedGzipBytes === telemetry.indexHtml.gzipBytes;
+    && htmlBuf
+    && exactInMemBuf
+    && exactInMemBuf.equals(htmlBuf);
+  if (projectedSource === 'exact-inline' && htmlBuf && exactInMemBuf && !exactInMemBuf.equals(htmlBuf)) {
+    failures.push('Stale index.html: built index.html differs from src/ or assets/manifest.json (run npm run build)');
+  }
   if (!sameAsBuiltHtml) {
     if (projectedRawBytes > budgets.indexHtmlHardBytes) {
       warnings.push(
@@ -875,7 +879,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       }
 
       if (webpTotalBytes > budgets.webpTotalHardBytes) {
-        failures.push(`assets/*.webp total ${(webpTotalBytes / 1024).toFixed(2)} KB exceeds 220 KB hard budget`);
+        failures.push(`assets/*.webp total ${(webpTotalBytes / 1024).toFixed(2)} KB exceeds ${(budgets.webpTotalHardBytes / 1024).toFixed(0)} KB hard budget`);
       }
 
       if (artSpec) {
@@ -901,7 +905,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       fontBundled = true;
       fontCssBytes = fs.statSync(fontCssPath).size;
       if (fontCssBytes > budgets.fontCssHardBytes) {
-        failures.push(`vendor/masthead-font.css ${(fontCssBytes / 1024).toFixed(2)} KB exceeds 48 KB budget`);
+        failures.push(`vendor/masthead-font.css ${(fontCssBytes / 1024).toFixed(2)} KB exceeds ${(budgets.fontCssHardBytes / 1024).toFixed(0)} KB budget`);
       }
       const fontCssText = fs.readFileSync(fontCssPath, 'utf8');
       if (/https?:\/\//i.test(fontCssText)) {
@@ -1292,7 +1296,7 @@ if (isMain) {
     `OK check-pipeline (${elapsedMs} ms): ` +
     `dag=${moduleCount} mods (acyclic L0..L7) | ` +
     `index.html=${rawKb} KB raw / ${gzKb} KB gz | proj=${projRawKb} KB raw / ${projGzKb} KB gz (<=${softLim}/${hardLim} KB, <=${gzLim} KB gz) [${subParts}] | ` +
-    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=220 KB, woodcuts=${assets.woodcutCount} opaquePaper=${assets.woodcutOpaquePaperMax}) | ` +
+    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=${(BUDGETS.webpTotalHardBytes / 1024).toFixed(0)} KB, woodcuts=${assets.woodcutCount} opaquePaper=${assets.woodcutOpaquePaperMax}) | ` +
     `cvd=${cvd.totalPairs}/544 (Day>=${cvd.dayMinGrain}:1 Night>=${cvd.nightMinGrain}:1 HC-hair=${cvd.hcDayHairMin}/${cvd.hcNightHairMin}:1 RM-Night=${cvd.nightRmDeltaCr}x/${cvd.nightRmTextMin}:1) | ` +
     `radial[33..62]=0px-overlap (wall>=+${radialWorst.caretWallClear}px chamf>=+${radialWorst.caretChamferClear}px oval>=+${radialWorst.conflictVeinClear}px hint>=+${radialWorst.hintSideNoteClear}px)`,
   );

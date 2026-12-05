@@ -47,21 +47,21 @@ export function evalVictoryUiPose(elapsedMs, reducedMotion = false, hasNewClippi
   const t = Math.max(0, Number(elapsedMs) || 0);
   const T = UI_MOTION_TIMING;
   if (reducedMotion || t >= T.victoryTotalMs) {
-    return { activeStampOwner: 'dom_ribbon', flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: 1, beat3Alpha: 1, done: true };
+    return { activeStampOwner: 'dom_ribbon', beat1Active: false, flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: 1, beat3Alpha: 1, done: true };
   }
   if (t < T.victoryFlipStartMs) {
-    return { activeStampOwner: t >= T.victoryDropStartMs ? 'canvas' : 'none', flipActive: false, ribbonSettled: false, flipProgress: 0, keepsakeAlpha: 0, beat2ClipProgress: 0, beat3Alpha: 0, done: false };
+    return { activeStampOwner: t >= T.victoryDropStartMs ? 'canvas' : 'none', beat1Active: true, flipActive: false, ribbonSettled: false, flipProgress: 0, keepsakeAlpha: 0, beat2ClipProgress: 0, beat3Alpha: 0, done: false };
   }
   if (t < T.victoryFlipEndMs) {
     const p = evalCubicBezier(UI_EASINGS.ribbonGlide, (t - T.victoryFlipStartMs) / T.victoryFlipDurationMs);
-    return { activeStampOwner: 'dom_flip', flipActive: true, ribbonSettled: false, flipProgress: p, keepsakeAlpha: p, beat2ClipProgress: 0, beat3Alpha: 0, done: false };
+    return { activeStampOwner: 'dom_flip', beat1Active: false, flipActive: true, ribbonSettled: false, flipProgress: p, keepsakeAlpha: p, beat2ClipProgress: 0, beat3Alpha: 0, done: false };
   }
   if (t < T.victoryShearEndMs) {
     const shear = hasNewClipping ? evalCubicBezier(UI_EASINGS.scissorBite, (t - T.victoryShearStartMs) / T.victoryShearDurationMs) : 1;
-    return { activeStampOwner: 'dom_ribbon', flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: shear, beat3Alpha: 0, done: false };
+    return { activeStampOwner: 'dom_ribbon', beat1Active: false, flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: shear, beat3Alpha: 0, done: false };
   }
   const b3 = evalCubicBezier(UI_EASINGS.pressOut, (t - T.victoryShearEndMs) / (T.victoryTotalMs - T.victoryShearEndMs));
-  return { activeStampOwner: 'dom_ribbon', flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: 1, beat3Alpha: b3, done: false };
+  return { activeStampOwner: 'dom_ribbon', beat1Active: false, flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: 1, beat3Alpha: b3, done: false };
 }
 
 // GPU translate3d + scale + rotate FLIP (handles vertical Portrait/Desktop & diagonal Mobile Landscape).
@@ -110,7 +110,7 @@ export function createUiMotion(options = {}) {
   const setTimer = options.setTimeout || setTimeout;
   const clearTimer = options.clearTimeout || clearTimeout;
 
-  const els = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
+  const els = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
   const coverState = { active: false, startMs: -1 };
   const pauseState = { active: false, startMs: -1, instant: false };
   const pullChainState = { active: false, startMs: -1 };
@@ -210,6 +210,13 @@ export function createUiMotion(options = {}) {
   }
 
   function applyVictoryDom(pose, flip) {
+    const beat1 = Boolean(pose.beat1Active);
+    if (els.activeHeader) els.activeHeader.hidden = !beat1;
+    if (els.deskControls) {
+      els.deskControls.hidden = !beat1;
+      els.deskControls.style.pointerEvents = beat1 ? 'none' : '';
+      els.deskControls.style.opacity = beat1 ? '0.72' : '';
+    }
     if (els.flipStamp) {
       if (pose.flipActive && victoryState.sourceRect && flip) {
         const sr = victoryState.sourceRect;
@@ -220,12 +227,16 @@ export function createUiMotion(options = {}) {
         els.flipStamp.hidden = true; els.flipStamp.style.display = 'none'; els.flipStamp.style.transform = '';
       }
     }
-    if (els.solvedRibbon) els.solvedRibbon.dataset.ribbonSettled = pose.ribbonSettled ? 'true' : 'false';
+    if (els.solvedRibbon) {
+      els.solvedRibbon.hidden = beat1;
+      els.solvedRibbon.dataset.ribbonSettled = pose.ribbonSettled ? 'true' : 'false';
+    }
     if (els.ribbonStamp) {
       els.ribbonStamp.style.opacity = pose.ribbonSettled ? '1' : '0';
       els.ribbonStamp.dataset.stampVisible = pose.ribbonSettled ? 'true' : 'false';
     }
     if (els.keepsakeTray) {
+      els.keepsakeTray.hidden = beat1;
       els.keepsakeTray.style.opacity = String(pose.keepsakeAlpha);
       els.keepsakeTray.style.transform = pose.keepsakeAlpha < 1 ? `translate3d(0,${((1 - pose.keepsakeAlpha) * 10).toFixed(2)}px,0)` : '';
     }
@@ -282,6 +293,7 @@ export function createUiMotion(options = {}) {
       cancelVictoryWaapi();
       Object.assign(victoryState, { active: false, settled: false, startMs: -1, lastPose: null, lastFlip: null });
       if (els.flipStamp) { els.flipStamp.hidden = true; els.flipStamp.style.display = 'none'; els.flipStamp.style.transform = ''; }
+      if (els.deskControls) { els.deskControls.style.pointerEvents = ''; els.deskControls.style.opacity = ''; }
     } else if (victoryState.active || victoryState.startMs >= 0) {
       cancelVictoryWaapi(); victoryState.active = false; victoryState.settled = true;
       victoryState.lastPose = evalVictoryUiPose(UI_MOTION_TIMING.victoryTotalMs, true, victoryState.hasNewClipping);

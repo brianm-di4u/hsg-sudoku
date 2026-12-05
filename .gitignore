@@ -7,8 +7,13 @@ shared/test-harness/smoke/screenshots/
 .DS_Store
 Thumbs.db
 art-src/**/*.png
+art-src/**/*.jpg
+art-src/**/*.jpeg
 art-src/sheet.png
 art-src/fonts/preview/
 art-src/raw/
+art-src/painted/
+art-src/blender/out/
+art-src/blender/renders/
 /Sample Images/
 /benchmarks/

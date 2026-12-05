@@ -44,6 +44,7 @@ import {
   selectGlyphHandStyle,
 } from './glyph-rigs.js';
 import {
+  GIVEN_SERIF_STACK,
   NIB_GRIP_ANGLE_RAD,
   createOffscreenCaches,
   estimateCanvasBytes,
@@ -71,6 +72,7 @@ export const VEIN_RIPPLE_DURATION_MS = 360;
 export const CLEAN_PROOFREAD_DURATION_MS = 240;
 export const VEIN_ARC_DURATION_MS = 350;
 export const CRUMB_TTL_MS = 260;
+export const PEER_PULSE_DURATION_MS = 220;
 
 const CELL_DIGIT_BIT = new Uint16Array(10);
 for (let d = 1; d <= 9; d++) CELL_DIGIT_BIT[d] = 1 << (d - 1);
@@ -349,6 +351,19 @@ function appendChamferSubpath(target, ox, oy, c, inset, bevel) {
   target.closePath();
 }
 
+function isCanvasHiddenInDom(canvas) {
+  if (!canvas) return false;
+  if (canvas.hidden) return true;
+  if (typeof canvas.closest === 'function') {
+    try { return Boolean(canvas.closest('[hidden]')); } catch { return false; }
+  }
+  return false;
+}
+
+function isBoardSolved(st) {
+  return Boolean(st && (st.solved || st.deskPhase === 'SOLVED_SUMMARY' || st.phase === 'SOLVED_SUMMARY'));
+}
+
 function createZeroGcPool(size, factory) {
   const items = new Array(size);
   for (let i = 0; i < size; i++) items[i] = factory(i);
@@ -366,7 +381,7 @@ export function createBroadsheetCanvas(options = {}) {
     ? options.nowFn
     : () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
-  // Strict 2 full-board buffers max (CD-WF3-07):
+  // Strict 2 full-board buffers max (CD-WF3-07) with W6-S6-07 lazy Desk allocation:
   //   Buffer 1: boardCanvas (visible display surface, pointer-events: none)
   //   Buffer 2: settledBoardCache (unified offscreen settled board cache)
   const boardCanvas = options.canvas || createCanvas(1, 1);
@@ -376,11 +391,18 @@ export function createBroadsheetCanvas(options = {}) {
   if (boardCanvas && typeof boardCanvas.setAttribute === 'function') {
     boardCanvas.setAttribute('aria-hidden', 'true');
   }
+  // W6-S6-07: Zero default 300x150 HTML canvas VRAM while sitting idle on Cold Cover
+  if ((options.canvas && isCanvasHiddenInDom(boardCanvas)) || options.lazyBuffers) {
+    boardCanvas.width = 0;
+    boardCanvas.height = 0;
+  }
   const boardCtx = boardCanvas.getContext('2d');
 
   let settledCanvas = null;
   let settledCtx = null;
   let settledDpr = 1;
+  let disposed = false;
+  let fontWatcherAttached = false;
 
   // Victory-only transient stamp canvas (<= 384x180, <= 280 KB VRAM; freed via w=h=0 on reset/newGame/dispose).
   let stampCanvas = null;
@@ -483,6 +505,15 @@ export function createBroadsheetCanvas(options = {}) {
     label: 'EXTRA! SOLVED',
   };
 
+  // CD-WF6-15: 220ms blocking-peer pulse state (0 heap allocs/frame, suppressed in Pure Newsprint)
+  const peerPulseState = {
+    active: false,
+    cells: new Int8Array(8),
+    count: 0,
+    startMs: 0,
+    durationMs: PEER_PULSE_DURATION_MS,
+  };
+
   // Board & render snapshot state
   let metrics = null;
   let boardState = null;
@@ -491,9 +522,27 @@ export function createBroadsheetCanvas(options = {}) {
   let lastSettledKey = '';
   let seqCounter = 0;
   const prevGrid = new Uint8Array(CELL_COUNT);
-  function syncPrevGrid(grid) {
-    if (!grid) { prevGrid.fill(0); return; }
-    for (let i = 0; i < CELL_COUNT; i++) prevGrid[i] = grid[i] | 0;
+  const prevManualNotes = new Uint16Array(CELL_COUNT);
+  const prevSmudges = new Uint8Array(CELL_COUNT);
+  const prevSurfaceKeys = new Array(CELL_COUNT).fill('');
+  const dirtyScratch = [];
+  function syncPrevSnapshots(state) {
+    if (!state) {
+      prevGrid.fill(0);
+      prevManualNotes.fill(0);
+      prevSmudges.fill(0);
+      prevSurfaceKeys.fill('');
+      return;
+    }
+    const g = state.grid;
+    const mn = state.manualNotes;
+    const sm = state.smudges;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      prevGrid[i] = g ? (g[i] | 0) : 0;
+      prevManualNotes[i] = mn ? (mn[i] & 0x1ff) : 0;
+      prevSmudges[i] = sm ? (sm[i] | 0) : 0;
+      prevSurfaceKeys[i] = resolveCellSurfaceKey(i);
+    }
   }
 
   // Render-on-Demand rAF loop state (0 Hz idle sleep!)
@@ -580,6 +629,8 @@ export function createBroadsheetCanvas(options = {}) {
     handState.flickStartMs = -1;
     refusalState.active = false;
     refusalState.cell = -1;
+    peerPulseState.active = false;
+    peerPulseState.count = 0;
   }
 
   function drawNibSprite(ctx, nib, wx, wy, targetSize, alpha) {
@@ -596,10 +647,43 @@ export function createBroadsheetCanvas(options = {}) {
     const settledBytes = estimateCanvasBytes(settledCanvas);
     const stampBytes = estimateCanvasBytes(stampCanvas);
     const mat = offscreenCaches.getMetrics();
-    stats.fullBoardBuffers = settledCanvas ? 2 : 1;
+    stats.fullBoardBuffers = (boardBytes > 0 ? 1 : 0) + (settledBytes > 0 ? 1 : 0);
     stats.canvasBackingBytes = boardBytes + settledBytes + stampBytes;
     stats.microAtlasBytes = mat.microAtlasBytes;
     stats.totalVramBytes = stats.canvasBackingBytes + mat.totalMaterialBytes;
+  }
+
+  function attachOldStandardFontWatch() {
+    if (fontWatcherAttached || typeof document === 'undefined' || !document.fonts) return;
+    if (typeof document.fonts.check === 'function') {
+      try {
+        if (document.fonts.check('700 24px "Old Standard TT"')) {
+          fontWatcherAttached = true;
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+    if (typeof document.fonts.ready?.then !== 'function') return;
+    fontWatcherAttached = true;
+    document.fonts.ready.then(() => {
+      if (disposed || !metrics || !boardState || !settledCanvas) return;
+      let loaded = false;
+      try { loaded = Boolean(document.fonts.check?.('700 24px "Old Standard TT"')); } catch {}
+      if (!loaded) return;
+      offscreenCaches.invalidateOpticalGiven();
+      const colors = resolveColors();
+      offscreenCaches.sync({
+        metrics,
+        theme: rig.theme,
+        highContrast: rig.highContrast,
+        noteColor: colors.notesColor,
+        extraNoteStrokePx: 0,
+      });
+      rebuildSettledCache();
+      renderAt(lastClockMs);
+    }).catch(() => {});
   }
 
   function ensureBuffers(nextMetrics) {
@@ -616,7 +700,7 @@ export function createBroadsheetCanvas(options = {}) {
     const dispPxH = metrics.canvasPixelHeight;
     const bufKey = `${dispPxW}x${dispPxH}|${boardPxW}x${boardPxH}|${dpr}`;
 
-    if (bufKey !== lastBufferKey || !settledCanvas) {
+    if (bufKey !== lastBufferKey || !settledCanvas || boardCanvas.width !== dispPxW || boardCanvas.height !== dispPxH) {
       if (settledCanvas) {
         evictCanvas(settledCanvas);
         stats.bufferEvictions++;
@@ -632,6 +716,7 @@ export function createBroadsheetCanvas(options = {}) {
       lastBufferKey = bufKey;
       lastSettledKey = '';
       veinFocusPathKey = '';
+      offscreenCaches.markAllDirty();
     }
 
     const colors = resolveColors();
@@ -642,6 +727,7 @@ export function createBroadsheetCanvas(options = {}) {
       noteColor: colors.notesColor,
       extraNoteStrokePx: 0,
     });
+    attachOldStandardFontWatch();
     updateVramStats();
   }
 
@@ -683,15 +769,17 @@ export function createBroadsheetCanvas(options = {}) {
       return 'cell_hint_spot';
     }
 
-    if (rig.pureNewsprint) {
+    // W6-S1-08: Clear transient peer & match washes when puzzle is solved or in Pure Newsprint
+    if (rig.pureNewsprint || isBoardSolved(boardState)) {
       return isVein ? 'cell_vein' : 'cell_bg';
     }
 
     const sel = boardState.selectedCell ?? -1;
     const selDigit = sel >= 0 && sel < CELL_COUNT ? (boardState.grid[sel] | 0) : 0;
+    const matchDigit = (boardState.digitFirstLocked | 0) > 0 ? (boardState.digitFirstLocked | 0) : selDigit;
     const cellDigit = boardState.grid[cellIdx] | 0;
 
-    if (selDigit > 0 && cellDigit === selDigit) {
+    if (matchDigit > 0 && cellDigit === matchDigit) {
       return isVein ? 'cell_vein_match' : 'cell_match';
     }
     if (sel >= 0 && sel < CELL_COUNT && sel !== cellIdx) {
@@ -705,8 +793,11 @@ export function createBroadsheetCanvas(options = {}) {
 
   function isCellInHintSpotlight(cellIdx, hint) {
     if (!hint) return false;
-    if (hint.proofCells && hint.proofCells.includes(cellIdx)) return true;
-    if (hint.targetCells && hint.targetCells.includes(cellIdx)) return true;
+    // CD-WF6-17: Stage-1 highlights ONLY the target house(s) so it never spoils the answer cell
+    if (hint.stage >= 2) {
+      if (hint.proofCells && hint.proofCells.includes(cellIdx)) return true;
+      if (hint.targetCells && hint.targetCells.includes(cellIdx)) return true;
+    }
     if (hint.houses && hint.houses.length > 0) {
       for (let i = 0; i < hint.houses.length; i++) {
         const h = HOUSES[hint.houses[i]];
@@ -715,7 +806,10 @@ export function createBroadsheetCanvas(options = {}) {
           if (h.cells[k] === cellIdx) return true;
         }
       }
+      return false;
     }
+    if (hint.proofCells && hint.proofCells.includes(cellIdx)) return true;
+    if (hint.targetCells && hint.targetCells.includes(cellIdx)) return true;
     return false;
   }
 
@@ -731,6 +825,8 @@ export function createBroadsheetCanvas(options = {}) {
     const c = metrics.cellCss;
     const dpr = metrics.effectiveDpr || 1;
     const style = computeMAlphaRimStyle(c, dpr, rig.highContrast);
+    const isNight = rig.theme === 'night_lamp';
+    const brassSurvey = isNight ? '#C9A86A' : '#8A6D3B';
 
     ctx.save();
     ctx.strokeStyle = strokeColor;
@@ -738,7 +834,7 @@ export function createBroadsheetCanvas(options = {}) {
     ctx.lineJoin = 'miter';
     ctx.lineCap = 'butt';
 
-    // Intact 4-wall chamfered-octagon rim (CD-WF6-04 / W6-S4-03).
+    // Intact 4-wall chamfered-octagon rim (CD-WF6-04 / W6-S4-03 / OD-W5-01 geological survey inlay).
     if (style.mode === 'hc_solid') {
       // Solid chamfered-octagon band: strictly inside [haloEnd .. mOut] on c < 42,
       // with +0.35px stroke boost gated strictly to c >= 42.
@@ -753,21 +849,43 @@ export function createBroadsheetCanvas(options = {}) {
       appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + (g.mOut - g.haloEnd) * 0.5, g.bevel);
       ctx.stroke();
     } else {
-      // Engraved double hairline strictly inside [haloEnd .. mOut] at DPR >= 2
-      ctx.lineWidth = style.outerW;
+      // Engraved double-faceted Mineral-Sage & antique-brass survey inlay strictly inside [haloEnd .. mOut] at DPR >= 2
+      ctx.lineWidth = Math.max(style.outerW, 0.62);
       ctx.beginPath();
-      appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + 0.275, g.bevel);
+      appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + 0.30, g.bevel);
       ctx.stroke();
-      ctx.lineWidth = style.innerW;
+
+      ctx.strokeStyle = rig.forcedColors ? strokeColor : brassSurvey;
+      ctx.lineWidth = Math.max(style.innerW, 0.42);
       ctx.beginPath();
-      appendChamferSubpath(ctx, ox, oy, c, g.mOut - 0.175, Math.max(1.8, g.bevel - 0.35));
+      appendChamferSubpath(ctx, ox, oy, c, g.mOut - 0.21, Math.max(1.8, g.bevel - 0.35));
       ctx.stroke();
+
+      // Miniature hand-engraved antique-brass survey ticks on the 4 beveled corners (strictly outward of inner bevel)
+      if (!rig.forcedColors) {
+        const outerIn = g.haloEnd + 0.2;
+        const bMid = g.bevel * 0.5;
+        const tickOut = 1.05;
+        ctx.strokeStyle = brassSurvey;
+        ctx.lineWidth = 0.65;
+        ctx.beginPath();
+        for (let corner = 0; corner < 4; corner++) {
+          const sx = (corner & 1) ? -1 : 1;
+          const sy = (corner & 2) ? -1 : 1;
+          const mx = ox + (sx > 0 ? outerIn + bMid : c - outerIn - bMid);
+          const my = oy + (sy > 0 ? outerIn + bMid : c - outerIn - bMid);
+          ctx.moveTo(mx, my);
+          ctx.lineTo(mx - sx * tickOut, my - sy * tickOut);
+        }
+        ctx.stroke();
+      }
     }
 
     if (isCenterHub) {
       // Four 45-deg outer corner-pocket miter accents strictly outside chamfer hypotenuse (CD-WF3-02).
       const p0 = g.haloEnd + 0.15;
       const pLen = Math.max(1.2, g.bevel - 0.75);
+      ctx.fillStyle = strokeColor;
       ctx.beginPath();
       for (let corner = 0; corner < 4; corner++) {
         const sx = (corner & 1) ? -1 : 1;
@@ -780,6 +898,22 @@ export function createBroadsheetCanvas(options = {}) {
         ctx.closePath();
       }
       ctx.fill();
+
+      // Subtle antique-brass surveyor's benchmark inlay along center-hub pocket hypotenuses
+      if (!rig.highContrast && !rig.forcedColors) {
+        ctx.strokeStyle = brassSurvey;
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        for (let corner = 0; corner < 4; corner++) {
+          const sx = (corner & 1) ? -1 : 1;
+          const sy = (corner & 2) ? -1 : 1;
+          const cx0 = ox + (sx > 0 ? p0 : c - p0);
+          const cy0 = oy + (sy > 0 ? p0 : c - p0);
+          ctx.moveTo(cx0 + sx * pLen, cy0);
+          ctx.lineTo(cx0, cy0 + sy * pLen);
+        }
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -829,6 +963,7 @@ export function createBroadsheetCanvas(options = {}) {
 
     // Tier 6a: Discrete flat non-multiplicative cell paper fill
     const surfKey = resolveCellSurfaceKey(cellIdx);
+    prevSurfaceKeys[cellIdx] = surfKey;
     settledCtx.fillStyle = colors.surfaces[surfKey];
     settledCtx.fillRect(ox, oy, c, c);
 
@@ -881,26 +1016,40 @@ export function createBroadsheetCanvas(options = {}) {
       drawMAlphaRimOnCtx(settledCtx, ox, oy, cellIdx === M_ALPHA_CENTER_CELL, colors.veinRim);
     }
 
-    // Tier 3: Same-digit scan 1.5px bottom baseline rule (off in Pure Newsprint & off during Smart Hint)
+    // Tier 3: Same-digit scan 1.5px bottom baseline rule (off on selected cell, Pure Newsprint, solved & Smart Hint)
     if (
       !rig.pureNewsprint &&
+      !isBoardSolved(boardState) &&
       !(boardState.activeHint && boardState.activeHint.stage >= 1 && boardState.activeHint.stage <= 2) &&
       digit > 0 &&
+      cellIdx !== (boardState.selectedCell ?? -1) &&
       (surfKey === 'cell_match' || surfKey === 'cell_vein_match')
     ) {
-      const baseInset = g.mOut + 2.5;
+      const baseInset = isVein ? (g.mOut + g.bevel + 1.0) : (g.mOut + 2.5);
       settledCtx.fillStyle = colors.focusRing;
-      settledCtx.fillRect(ox + baseInset, oy + c - g.mOut - 2.0, c - baseInset * 2, 1.5);
+      settledCtx.fillRect(ox + baseInset, oy + c - g.mOut - 2.0, Math.max(4, c - baseInset * 2), 1.5);
     }
 
-    // Tier 4 / Tier 2: Givens, Settled Player Digits, or 3x3 Candidate Notes
+    // Tier 4 / Tier 2: Givens (Old Standard TT + subtle letterpress ink-bite), Settled Player Digits, or 3x3 Notes
     if (digit > 0 && isGiven) {
-      const opt = cacheState.opticalGiven || { font: `700 ${Math.round(0.64 * c)}px serif`, yOffsetPx: 0 };
-      settledCtx.fillStyle = colors.givenDigit;
+      const opt = cacheState.opticalGiven || { font: `700 ${Math.round(0.64 * c)}px ${GIVEN_SERIF_STACK}`, yOffsetPx: 0 };
+      const gx = ox + c * 0.5;
+      const gy = oy + c * 0.5 + opt.yOffsetPx;
       settledCtx.font = opt.font;
       settledCtx.textAlign = 'center';
       settledCtx.textBaseline = 'middle';
-      settledCtx.fillText(String(digit), ox + c * 0.5, oy + c * 0.5 + opt.yOffsetPx);
+      // OD-W5-01: Crisp 0.5px letterpress ink-bite highlight (Day) / recessed press impression (Night), 0 shadowBlur
+      if (!rig.highContrast && !rig.forcedColors) {
+        if (rig.theme === 'night_lamp') {
+          settledCtx.fillStyle = 'rgba(10, 7, 5, 0.78)';
+          settledCtx.fillText(String(digit), gx + 0.45, gy + 0.80);
+        } else {
+          settledCtx.fillStyle = 'rgba(255, 252, 242, 0.72)';
+          settledCtx.fillText(String(digit), gx + 0.35, gy + 0.65);
+        }
+      }
+      settledCtx.fillStyle = colors.givenDigit;
+      settledCtx.fillText(String(digit), gx, gy);
     } else if (digit > 0 && !isGiven && !isCellAnimatingDigit(cellIdx)) {
       const style = selectGlyphHandStyle(boardState.puzzleInstanceId || 'issue', cellIdx, digit);
       const rigObj = getPlayerGlyphRig(digit, style.variant);
@@ -948,8 +1097,11 @@ export function createBroadsheetCanvas(options = {}) {
     const colors = resolveColors();
     const lw = metrics.lineWidths;
     const bp = metrics.boardPx;
+    const isNight = rig.theme === 'night_lamp';
+    const richChase = !rig.highContrast && !rig.forcedColors;
+    const brassRule = isNight ? '#B8975A' : '#8A6D3B';
 
-    // 1px interior cell hairlines
+    // 1px interior cell hairlines (exact 12 fillRect calls in colors.hairline)
     settledCtx.fillStyle = colors.hairline;
     for (let i = 1; i < BOARD_SIZE; i++) {
       if (i === 3 || i === 6) continue;
@@ -959,7 +1111,7 @@ export function createBroadsheetCanvas(options = {}) {
       settledCtx.fillRect(lw.outer, gy, bp - 2 * lw.outer, lw.hairline);
     }
 
-    // 2-3px 3x3 box dividers + 2-4px outer broadsheet cutting border
+    // 2-3px 3x3 box dividers
     settledCtx.fillStyle = colors.boxRule;
     for (let b = 0; b < 2; b++) {
       const idx = b === 0 ? 3 : 6;
@@ -968,10 +1120,114 @@ export function createBroadsheetCanvas(options = {}) {
       settledCtx.fillRect(bx, 0, lw.box, bp);
       settledCtx.fillRect(0, by, bp, lw.box);
     }
-    settledCtx.fillRect(0, 0, bp, lw.outer);
-    settledCtx.fillRect(0, bp - lw.outer, bp, lw.outer);
-    settledCtx.fillRect(0, 0, lw.outer, bp);
-    settledCtx.fillRect(bp - lw.outer, 0, lw.outer, bp);
+
+    // Subtle recessed inner paper-edge warmth right along the outer chase lip (0 interior digit occlusion!)
+    if (richChase) {
+      settledCtx.save();
+      settledCtx.strokeStyle = isNight ? 'rgba(0, 0, 0, 0.24)' : 'rgba(92, 68, 38, 0.09)';
+      settledCtx.lineWidth = 1.5;
+      settledCtx.strokeRect(lw.outer + 0.75, lw.outer + 0.75, bp - 2 * (lw.outer + 0.75), bp - 2 * (lw.outer + 0.75));
+      settledCtx.restore();
+    }
+
+    // OD-W5-01: 1924 double-rule letterpress chase border strictly inside [0..lw.outer]
+    if (richChase && lw.outer >= 4) {
+      const boldW = 2.0;
+      const innerRuleW = 1.0;
+      const innerPos = lw.outer - innerRuleW; // 3.0..4.0
+
+      // Warm paper channel groove across full outer chase band, framed by bold outer chase + fine brass/sepia inner rule
+      settledCtx.fillStyle = colors.surfaces.sheet_bg;
+      settledCtx.fillRect(0, 0, bp, lw.outer);
+      settledCtx.fillRect(0, bp - lw.outer, bp, lw.outer);
+      settledCtx.fillRect(0, 0, lw.outer, bp);
+      settledCtx.fillRect(bp - lw.outer, 0, lw.outer, bp);
+
+      settledCtx.fillStyle = colors.boxRule;
+      settledCtx.fillRect(0, 0, bp, boldW);
+      settledCtx.fillRect(0, bp - boldW, bp, boldW);
+      settledCtx.fillRect(0, 0, boldW, bp);
+      settledCtx.fillRect(bp - boldW, 0, boldW, bp);
+
+      settledCtx.fillStyle = brassRule;
+      settledCtx.fillRect(innerPos, innerPos, bp - 2 * innerPos, innerRuleW);
+      settledCtx.fillRect(innerPos, bp - lw.outer, bp - 2 * innerPos, innerRuleW);
+      settledCtx.fillRect(innerPos, innerPos, innerRuleW, bp - 2 * innerPos);
+      settledCtx.fillRect(bp - lw.outer, innerPos, innerRuleW, bp - 2 * innerPos);
+
+      // Subtle antique-brass press-rule highlight along center of 3px 3x3 box dividers
+      if (lw.box >= 3) {
+        settledCtx.save();
+        settledCtx.strokeStyle = brassRule;
+        settledCtx.globalAlpha = isNight ? 0.55 : 0.42;
+        settledCtx.lineWidth = 0.65;
+        settledCtx.beginPath();
+        for (let b = 0; b < 2; b++) {
+          const idx = b === 0 ? 3 : 6;
+          const bMidX = metrics.colX[idx] - lw.box * 0.5;
+          const bMidY = metrics.rowY[idx] - lw.box * 0.5;
+          settledCtx.moveTo(bMidX, innerPos);
+          settledCtx.lineTo(bMidX, bp - innerPos);
+          settledCtx.moveTo(innerPos, bMidY);
+          settledCtx.lineTo(bp - innerPos, bMidY);
+        }
+        settledCtx.stroke();
+        settledCtx.restore();
+      }
+
+      // Miniature corner printer's registration crosshairs & 3x3 intersection ticks on cells >= 40px
+      if (metrics.cellCss >= 40) {
+        settledCtx.save();
+        settledCtx.strokeStyle = brassRule;
+        settledCtx.lineWidth = 0.75;
+        settledCtx.beginPath();
+        const cOff = 2.5;
+        const corners = [
+          [cOff, cOff],
+          [bp - cOff, cOff],
+          [cOff, bp - cOff],
+          [bp - cOff, bp - cOff],
+        ];
+        for (let k = 0; k < 4; k++) {
+          const [cx, cy] = corners[k];
+          settledCtx.moveTo(cx - 1.5, cy);
+          settledCtx.lineTo(cx + 1.5, cy);
+          settledCtx.moveTo(cx, cy - 1.5);
+          settledCtx.lineTo(cx, cy + 1.5);
+        }
+        settledCtx.stroke();
+
+        // Crisp brass diamond registration pips at the four 3x3 box divider intersections
+        settledCtx.fillStyle = brassRule;
+        for (let bx = 0; bx < 2; bx++) {
+          const ix = metrics.colX[bx === 0 ? 3 : 6] - lw.box * 0.5;
+          for (let by = 0; by < 2; by++) {
+            const iy = metrics.rowY[by === 0 ? 3 : 6] - lw.box * 0.5;
+            settledCtx.beginPath();
+            settledCtx.moveTo(ix, iy - 1.5);
+            settledCtx.lineTo(ix + 1.5, iy);
+            settledCtx.lineTo(ix, iy + 1.5);
+            settledCtx.lineTo(ix - 1.5, iy);
+            settledCtx.closePath();
+            settledCtx.fill();
+          }
+        }
+        settledCtx.restore();
+      }
+    } else {
+      settledCtx.fillStyle = colors.boxRule;
+      settledCtx.fillRect(0, 0, bp, lw.outer);
+      settledCtx.fillRect(0, bp - lw.outer, bp, lw.outer);
+      settledCtx.fillRect(0, 0, lw.outer, bp);
+      settledCtx.fillRect(bp - lw.outer, 0, lw.outer, bp);
+      if (richChase) {
+        settledCtx.save();
+        settledCtx.strokeStyle = brassRule;
+        settledCtx.lineWidth = 0.5;
+        settledCtx.strokeRect(lw.outer - 0.25, lw.outer - 0.25, bp - 2 * (lw.outer - 0.25), bp - 2 * (lw.outer - 0.25));
+        settledCtx.restore();
+      }
+    }
   }
 
   function rebuildSettledCache() {
@@ -986,7 +1242,8 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < CELL_COUNT; i++) paintSettledCell(i);
     paintGridRulesOnSettled();
     settledCtx.restore();
-    syncPrevGrid(boardState.grid);
+    syncPrevSnapshots(boardState);
+    offscreenCaches.clearDirty();
 
     stats.settledCacheRebuilds++;
   }
@@ -1059,10 +1316,10 @@ export function createBroadsheetCanvas(options = {}) {
       sctx.lineWidth = 1.0;
       sctx.strokeRect(11.0, 11.0, wCss - 22.0, hCss - 22.0);
 
-      // Bold hot-metal letterpress headline (Ruling 15: tightened 0.31*hCss padding)
+      // Bold hot-metal letterpress headline (W6-S4-02 / CD-WF6-18: Old Standard TT 1:1 with DOM FLIP stamp)
       const fontSize = Math.max(13, Math.round(hCss * 0.31));
       sctx.fillStyle = ink;
-      sctx.font = `700 ${fontSize}px "Palatino Linotype", Georgia, serif`;
+      sctx.font = `700 ${fontSize}px ${GIVEN_SERIF_STACK}`;
       sctx.textAlign = 'center';
       sctx.textBaseline = 'middle';
       sctx.fillText(victoryState.label, wCss * 0.5, hCss * 0.52);
@@ -1131,7 +1388,7 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function drawVeinFocusDynamic(ctx, colors) {
-    if (!boardState || rig.pureNewsprint || !isVeinMode(boardState.mode)) return;
+    if (!boardState || rig.pureNewsprint || isBoardSolved(boardState) || !isVeinMode(boardState.mode)) return;
     const sel = boardState.selectedCell ?? -1;
     if (sel < 0 || IS_VEIN_CELL[sel] !== 1) return;
 
@@ -1154,6 +1411,27 @@ export function createBroadsheetCanvas(options = {}) {
       }
       ctx.stroke();
     }
+    // Emphasize the selected Vein cell's chamfered identity + center-hub pockets strictly inside [haloEnd..mOut]
+    if (sel === M_ALPHA_CENTER_CELL) {
+      const g = metrics.radial;
+      const ox = metrics.colX[CELL_COL[sel]];
+      const oy = metrics.rowY[CELL_ROW[sel]];
+      const p0 = g.haloEnd + 0.15;
+      const pLen = Math.max(1.5, g.bevel - 0.55);
+      ctx.fillStyle = colors.veinFocus;
+      ctx.beginPath();
+      for (let corner = 0; corner < 4; corner++) {
+        const sx = (corner & 1) ? -1 : 1;
+        const sy = (corner & 2) ? -1 : 1;
+        const cx0 = ox + (sx > 0 ? p0 : c - p0);
+        const cy0 = oy + (sy > 0 ? p0 : c - p0);
+        ctx.moveTo(cx0, cy0);
+        ctx.lineTo(cx0 + sx * pLen, cy0);
+        ctx.lineTo(cx0, cy0 + sy * pLen);
+        ctx.closePath();
+      }
+      ctx.fill();
+    }
     ctx.restore();
     countDraw();
   }
@@ -1164,7 +1442,7 @@ export function createBroadsheetCanvas(options = {}) {
     const g = metrics.radial;
     const veinOn = isVeinMode(boardState.mode);
 
-    // 1. Batched Conflict grease-pencil ovals (rx=ry=0.39*c, 1.6px) + top-center '//' notch (2 draws total)
+    // 1. W6-S4-06: Batched organic hand-drawn double-loop copy-editor's pencil circle (<=0.39*c, 1.6px) + '//' notch (2 draws total)
     const conflicts = boardState.conflicts;
     if (conflicts && boardState.conflictFirst !== false) {
       let hasConf = false;
@@ -1176,15 +1454,45 @@ export function createBroadsheetCanvas(options = {}) {
         ctx.strokeStyle = colors.conflictColor;
         ctx.lineWidth = g.conflictStrokeW;
         ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         ctx.beginPath();
+        const maxR = g.conflictRadius;
+        const loopSteps = 22;
+        const totalSpan = Math.PI * 2.34; // Organic ~1.17-turn copy-editor's double-loop
         for (let i = 0; i < CELL_COUNT; i++) {
           if (!conflicts[i]) continue;
           const ox = metrics.colX[CELL_COL[i]];
           const oy = metrics.rowY[CELL_ROW[i]];
           const cx = ox + c * 0.5;
           const cy = oy + c * 0.5;
-          ctx.moveTo(cx + g.conflictRadius, cy);
-          ctx.ellipse(cx, cy, g.conflictRadius, g.conflictRadius, 0, 0, Math.PI * 2);
+          const h = ((i + 1) * 2654435761) >>> 0;
+          const startAng = -0.78 + (((h & 0xff) / 255) - 0.5) * 0.42;
+          const p1 = ((h >>> 8) & 0xff) / 255 * Math.PI * 2;
+          const p2 = ((h >>> 16) & 0xff) / 255 * Math.PI * 2;
+          const baseRx = maxR * (0.945 + (((h >>> 24) & 0x0f) / 15) * 0.025);
+          const baseRy = maxR * (0.935 + (((h >>> 28) & 0x0f) / 15) * 0.030);
+          let prevPx = 0;
+          let prevPy = 0;
+          for (let s = 0; s <= loopSteps; s++) {
+            const u = s / loopSteps;
+            const ang = startAng + u * totalSpan;
+            // Subtle hand-drawn spiral tightening on the overlap tail + 2-harmonic pen wobble (strictly <= maxR)
+            const tailShrink = u > 0.80 ? (u - 0.80) * 0.22 : 0;
+            const wobble = 1.0 + 0.024 * Math.sin(2 * ang + p1) + 0.014 * Math.cos(3 * ang + p2) - tailShrink;
+            const rx = Math.min(maxR, baseRx * wobble);
+            const ry = Math.min(maxR, baseRy * wobble);
+            const px = cx + Math.cos(ang) * rx;
+            const py = cy + Math.sin(ang) * ry;
+            if (s === 0) {
+              ctx.moveTo(px, py);
+            } else if (s === loopSteps) {
+              ctx.lineTo(px, py);
+            } else {
+              ctx.quadraticCurveTo(prevPx, prevPy, (prevPx + px) * 0.5, (prevPy + py) * 0.5);
+            }
+            prevPx = px;
+            prevPy = py;
+          }
         }
         ctx.stroke();
         countDraw();
@@ -1221,9 +1529,9 @@ export function createBroadsheetCanvas(options = {}) {
         const pr = marks.proofread;
         ctx.save();
         ctx.strokeStyle = colors.proofreadColor;
-        ctx.lineWidth = pr.strokeW;
-        ctx.lineCap = 'butt';
-        ctx.lineJoin = 'miter';
+        ctx.lineWidth = Math.max(1.85, pr.strokeW);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         ctx.beginPath();
         for (let i = 0; i < CELL_COUNT; i++) {
           if (!prErrors[i]) continue;
@@ -1245,9 +1553,10 @@ export function createBroadsheetCanvas(options = {}) {
       }
     }
 
-    // 3. Batched Vein-aware Smart Hint [ ] brackets + Stage 2 dotted halos & '/' eliminations
+    // 3. CD-WF6-17 / W6-S4-01: Stage-2+ Vein-aware Smart Hint [ ] brackets, transient proof numerals, dotted halos & '/' eliminations
+    //    Stage-1 highlights ONLY the target house (zero spoiler brackets or numerals!).
     const hint = boardState.activeHint;
-    if (hint && hint.stage >= 1 && hint.stage <= 2) {
+    if (hint && hint.stage >= 2) {
       const bracketCells = hint.proofCells && hint.proofCells.length > 0
         ? hint.proofCells
         : (hint.targetCells || []);
@@ -1277,9 +1586,103 @@ export function createBroadsheetCanvas(options = {}) {
         ctx.restore();
       }
 
-      // Stage 2 transient 2-6 proof candidate halos & '/' elimination slashes
-      if (hint.stage === 2 && hint.overlayNotes && hint.overlayNotes.length > 0) {
+      // Stage 2 transient proof candidate numerals (for missing manualNotes) + dotted halos & '/' elimination slashes
+      if (hint.overlayNotes && hint.overlayNotes.length > 0) {
         ctx.save();
+        const singleItem = hint.overlayNotes.length === 1 ? hint.overlayNotes[0] : null;
+        const sMask = singleItem ? ((singleItem.mask || 0) & 0x1ff) : 0;
+        const singlePlacement = Boolean(
+          singleItem &&
+          sMask > 0 &&
+          (sMask & (sMask - 1)) === 0 &&
+          !((singleItem.eliminatedMask || 0) & 0x1ff) &&
+          singleItem.cell >= 0 && singleItem.cell < CELL_COUNT &&
+          (!boardState.grid || (boardState.grid[singleItem.cell] | 0) === 0),
+        );
+
+        if (singlePlacement) {
+          // Single-digit placement proof (Hidden/Naked Single, Full House): centered bold editorial proof digit + dotted circle
+          let targetDigit = 1;
+          for (let d = 1; d <= 9; d++) if (sMask & CELL_DIGIT_BIT[d]) { targetDigit = d; break; }
+          const ox = metrics.colX[CELL_COL[singleItem.cell]];
+          const oy = metrics.rowY[CELL_ROW[singleItem.cell]];
+          const cx = ox + c * 0.5;
+          const cy = oy + c * 0.5;
+          const gh = Math.max(14, c * 0.42);
+          const gw = gh * 0.72;
+          const gx = cx - gw * 0.5;
+          const gy = cy - gh * 0.5;
+
+          ctx.strokeStyle = colors.hintColor;
+          ctx.lineWidth = Math.max(1.5, c * 0.032);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+          ctx.beginPath();
+          const strokes = NOTE_MICRO_SKELETONS[targetDigit][0];
+          for (let s = 0; s < strokes.length; s++) {
+            const poly = strokes[s];
+            for (let k = 0; k < poly.length; k += 2) {
+              const px = gx + poly[k] * gw;
+              const py = gy + poly[k + 1] * gh;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+          }
+          ctx.stroke();
+          countDraw();
+
+          // Concentric dotted copy-editor proof ring strictly inside Zone C & Hint [ ] brackets
+          const rProof = Math.min(c * 0.30, (c - 2 * g.mOut) * 0.41);
+          ctx.lineWidth = 1.35;
+          if (typeof ctx.setLineDash === 'function') ctx.setLineDash([2.2, 2.0]);
+          ctx.beginPath();
+          ctx.arc(cx, cy, rProof, 0, Math.PI * 2);
+          ctx.stroke();
+          countDraw();
+          ctx.restore();
+        } else {
+        // 3a. Transient CVD-safe (>= 4.5:1) proof candidate numerals inside every circled/slashed sub-slot missing from manualNotes[cell] (1 batched draw, zero mutation)
+        let hasTransientNum = false;
+        ctx.strokeStyle = colors.hintColor;
+        ctx.lineWidth = resolveMicroNoteStrokeWidth(g, { highContrast: rig.highContrast });
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+        ctx.beginPath();
+        for (let i = 0; i < hint.overlayNotes.length; i++) {
+          const item = hint.overlayNotes[i];
+          const cell = item.cell;
+          if (cell < 0 || cell >= CELL_COUNT) continue;
+          if (boardState.grid && (boardState.grid[cell] | 0) !== 0) continue;
+          const rawManual = boardState.manualNotes ? (boardState.manualNotes[cell] & 0x1ff) : 0;
+          const visibleManual = rig.pureNewsprint ? rawManual : computeVisibleNoteMask(cell, rawManual);
+          const neededMask = (((item.mask || 0) | (item.eliminatedMask || 0)) & 0x1ff) & ~visibleManual;
+          if (!neededMask) continue;
+          const ox = metrics.colX[CELL_COL[cell]];
+          const oy = metrics.rowY[CELL_ROW[cell]];
+          for (let d = 1; d <= 9; d++) {
+            if ((neededMask & CELL_DIGIT_BIT[d]) === 0) continue;
+            const sr = computeNoteSlotRect(ox, oy, g, d);
+            const strokes = NOTE_MICRO_SKELETONS[d][0];
+            for (let s = 0; s < strokes.length; s++) {
+              const poly = strokes[s];
+              for (let k = 0; k < poly.length; k += 2) {
+                const px = sr.x + poly[k] * sr.width;
+                const py = sr.y + poly[k + 1] * sr.height;
+                if (k === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              }
+            }
+            hasTransientNum = true;
+          }
+        }
+        if (hasTransientNum) {
+          ctx.stroke();
+          countDraw();
+        }
+
+        // 3b. Dotted proof halos around target/proof candidate sub-slots
         ctx.strokeStyle = colors.hintColor;
         ctx.lineWidth = 1.1;
         if (typeof ctx.setLineDash === 'function') ctx.setLineDash([1.5, 1.5]);
@@ -1290,11 +1693,11 @@ export function createBroadsheetCanvas(options = {}) {
           const item = hint.overlayNotes[i];
           const ox = metrics.colX[CELL_COL[item.cell]];
           const oy = metrics.rowY[CELL_ROW[item.cell]];
-          const mask = item.mask & 0x1ff;
+          const mask = (item.mask || 0) & 0x1ff;
           for (let d = 1; d <= 9; d++) {
             if ((mask & CELL_DIGIT_BIT[d]) === 0) continue;
             const sr = computeNoteSlotRect(ox, oy, g, d);
-            const rHalo = Math.min(sr.slotSize * 0.44, sr.height * 0.62);
+            const rHalo = Math.min(sr.slotSize * 0.37, sr.height * 0.56);
             const cx = sr.slotX + sr.slotSize * 0.5;
             const cy = sr.slotY + sr.slotSize * 0.5;
             ctx.moveTo(cx + rHalo, cy);
@@ -1307,6 +1710,8 @@ export function createBroadsheetCanvas(options = {}) {
           ctx.stroke();
           countDraw();
         }
+
+        // 3c. Crimson '/' elimination slashes
         if (hasElim) {
           if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
           ctx.strokeStyle = colors.conflictColor;
@@ -1329,6 +1734,7 @@ export function createBroadsheetCanvas(options = {}) {
           countDraw();
         }
         ctx.restore();
+        }
       }
     }
   }
@@ -1544,19 +1950,75 @@ export function createBroadsheetCanvas(options = {}) {
       const cellIdx = handState.cell;
       const ox = metrics.colX[CELL_COL[cellIdx]];
       const oy = metrics.rowY[CELL_ROW[cellIdx]];
-      // -35 deg 3-pass sawtooth rub
+      const cx0 = ox + c * 0.5;
+      const cy0 = oy + c * 0.5;
+      // W6-S4-06: -35 deg 3-pass sawtooth rub with realistic angled two-tone pink/slate beveled eraser + smudge trail
       const saw = Math.sin(p * Math.PI * 3);
-      const ex = ox + c * 0.5 + saw * c * 0.18;
-      const ey = oy + c * 0.5 - saw * c * 0.12;
-      const eSize = Math.min(0.42 * c, 18);
+      const ex = cx0 + saw * c * 0.18;
+      const ey = cy0 - saw * c * 0.12;
+      const eSize = Math.min(0.46 * c, 20);
+      const halfW = eSize * 0.56;
+      const halfH = eSize * 0.27;
+      const bevelSlant = eSize * 0.16;
+      const splitX = halfW * 0.22;
+      const isNight = rig.theme === 'night_lamp';
+      const rot = (-35 * Math.PI) / 180;
 
+      // Draw 1: Subtle angled dry-rubber smudge trail behind sweep
+      ctx.save();
+      ctx.translate(cx0, cy0);
+      ctx.rotate(rot);
+      ctx.globalAlpha = 0.16 * (1 - p * 0.55);
+      ctx.fillStyle = isNight ? '#B8A898' : '#7A6B5C';
+      const trailRx = eSize * (0.42 + 0.26 * Math.min(1, p * 2.2));
+      const trailRy = halfH * 0.78;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, trailRx, trailRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      countDraw();
+      ctx.restore();
+
+      // Draws 2-4: Two-tone coral-pink (pencil) / blue-slate (ink) beveled rubber eraser + crisp dry-ink outline
       ctx.save();
       ctx.translate(ex, ey);
-      ctx.rotate((-35 * Math.PI) / 180);
-      ctx.fillStyle = rig.theme === 'night_lamp' ? '#8C6C64' : '#D4A59A';
-      ctx.fillRect(-eSize * 0.5, -eSize * 0.28, eSize, eSize * 0.56);
-      ctx.restore();
+      ctx.rotate(rot);
+      // Left 62% coral-pink beveled rubber half
+      ctx.fillStyle = isNight ? '#B57B72' : '#D98E82';
+      ctx.beginPath();
+      ctx.moveTo(-halfW + bevelSlant, -halfH);
+      ctx.lineTo(splitX, -halfH);
+      ctx.lineTo(splitX - bevelSlant * 0.45, halfH);
+      ctx.lineTo(-halfW, halfH);
+      ctx.closePath();
+      ctx.fill();
       countDraw();
+
+      // Right 38% blue-slate grit ink-eraser beveled half
+      ctx.fillStyle = isNight ? '#5C6F88' : '#536A84';
+      ctx.beginPath();
+      ctx.moveTo(splitX, -halfH);
+      ctx.lineTo(halfW, -halfH);
+      ctx.lineTo(halfW - bevelSlant, halfH);
+      ctx.lineTo(splitX - bevelSlant * 0.45, halfH);
+      ctx.closePath();
+      ctx.fill();
+      countDraw();
+
+      // Crisp dry-ink contour & two-tone seam
+      ctx.strokeStyle = isNight ? '#E8DCC8' : '#2A2420';
+      ctx.lineWidth = 0.8;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-halfW + bevelSlant, -halfH);
+      ctx.lineTo(halfW, -halfH);
+      ctx.lineTo(halfW - bevelSlant, halfH);
+      ctx.lineTo(-halfW, halfH);
+      ctx.closePath();
+      ctx.moveTo(splitX, -halfH);
+      ctx.lineTo(splitX - bevelSlant * 0.45, halfH);
+      ctx.stroke();
+      countDraw();
+      ctx.restore();
       return 1;
     }
 
@@ -1723,7 +2185,7 @@ export function createBroadsheetCanvas(options = {}) {
       effectiveDpr: metrics.effectiveDpr || 1,
     });
     const cacheState = offscreenCaches.getState();
-    const opt = cacheState.opticalGiven || { font: `700 ${Math.round(0.64 * c)}px serif`, yOffsetPx: 0 };
+    const opt = cacheState.opticalGiven || { font: `700 ${Math.round(0.64 * c)}px ${GIVEN_SERIF_STACK}`, yOffsetPx: 0 };
 
     ctx.save();
     ctx.beginPath();
@@ -1796,10 +2258,46 @@ export function createBroadsheetCanvas(options = {}) {
     return elapsed < 1250 ? 1 : 0;
   }
 
+  function drawBlockingPeerPulseDynamic(ctx, clockMs, colors) {
+    if (!peerPulseState.active || peerPulseState.count <= 0 || rig.pureNewsprint) return 0;
+    const elapsed = clockMs - peerPulseState.startMs;
+    if (elapsed >= peerPulseState.durationMs || elapsed < 0) {
+      peerPulseState.active = false;
+      peerPulseState.count = 0;
+      return 0;
+    }
+    const p = elapsed / peerPulseState.durationMs;
+    const alpha = rig.reducedMotion ? 0.65 : Math.sin(Math.PI * p) * 0.85;
+    if (alpha <= 0.01) return 1;
+    const c = metrics.cellCss;
+    const inset = metrics.radial.haloEnd + 0.75;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = colors.proofreadColor;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < peerPulseState.count; i++) {
+      const idx = peerPulseState.cells[i];
+      if (idx < 0 || idx >= CELL_COUNT) continue;
+      ctx.rect(metrics.colX[CELL_COL[idx]] + inset, metrics.rowY[CELL_ROW[idx]] + inset, c - inset * 2, c - inset * 2);
+    }
+    ctx.stroke();
+    ctx.restore();
+    countDraw();
+    return 1;
+  }
+
   function renderAt(clockMs = rig.animClockMs) {
     if (!boardCtx || !metrics || !settledCanvas) return 0;
     lastClockMs = clockMs;
     frameDrawCalls = 0;
+
+    // W6-S6-02: Flush any pending single-cell dirty invalidations before blitting settledCanvas
+    if (boardState && offscreenCaches.hasDirtyCells()) {
+      const pending = offscreenCaches.consumeDirtyCells(dirtyScratch);
+      if (pending === null) rebuildSettledCache();
+      else if (pending.length > 0) repaintCells(pending);
+    }
 
     // Retire & bake finished strokes/notes into settledCanvas BEFORE blitting onto boardCtx (0 blank-cell frames!)
     settleCompletedPools(clockMs);
@@ -1820,20 +2318,22 @@ export function createBroadsheetCanvas(options = {}) {
 
     // Dynamic overlays strictly ordered per 6-tier priority stack
     const activeCrumbs = drawPlanarCrumbs(boardCtx, clockMs, colors);
-    drawVeinFocusDynamic(boardCtx, colors);
     const activeWrites = drawActiveStrokesAndNotes(boardCtx, clockMs, colors);
     const activeRefusal = drawGivenRefusalDynamic(boardCtx, clockMs, colors);
+    const activePeerPulse = drawBlockingPeerPulseDynamic(boardCtx, clockMs, colors);
     drawDiagnosticMarksDynamic(boardCtx, colors);
-    if (boardState && boardState.selectedCell >= 0) {
+    const hintSuppressesFocus = Boolean(boardState?.activeHint && boardState.activeHint.stage >= 2);
+    if (boardState && !isBoardSolved(boardState) && !hintSuppressesFocus && boardState.selectedCell >= 0) {
       drawFocusRingDynamic(boardCtx, boardState.selectedCell, colors);
     }
+    drawVeinFocusDynamic(boardCtx, colors);
     const activeSweeps = drawSweepsAndArcs(boardCtx, clockMs, colors);
     const activeHand = drawAtomicHand(boardCtx, clockMs);
     const activeVictory = drawVictoryStampDynamic(boardCtx, clockMs, colors);
 
     boardCtx.restore();
 
-    const activeTotal = activeCrumbs + activeWrites + activeRefusal + activeSweeps + activeHand + activeVictory;
+    const activeTotal = activeCrumbs + activeWrites + activeRefusal + activePeerPulse + activeSweeps + activeHand + activeVictory;
     stats.activeAnimations = activeTotal;
     stats.lastFrameDrawCalls = frameDrawCalls;
     if (frameDrawCalls > stats.peakFrameDrawCalls) stats.peakFrameDrawCalls = frameDrawCalls;
@@ -1843,6 +2343,7 @@ export function createBroadsheetCanvas(options = {}) {
   function hasActiveVisuals() {
     if (handState.mode !== 'hidden') return true;
     if (refusalState.active) return true;
+    if (peerPulseState.active) return true;
     if (victoryState.active && !rig.reducedMotion && (lastClockMs - victoryState.startMs) < 1250) return true;
     for (let i = 0; i < STROKE_POOL_SIZE; i++) if (strokePool[i].active) return true;
     for (let i = 0; i < NOTE_POOL_SIZE; i++) if (notePool[i].active) return true;
@@ -1892,7 +2393,49 @@ export function createBroadsheetCanvas(options = {}) {
 
   // --- Public Mutation & Animation API ---
 
-  function setLayout(nextMetrics) {
+  function markCellDirty(cellIdx) {
+    return offscreenCaches.markCellDirty(cellIdx);
+  }
+
+  function markCellsDirty(cells) {
+    return offscreenCaches.markCellsDirty(cells);
+  }
+
+  function releaseBuffers() {
+    stopLoop();
+    if (settledCanvas) {
+      evictCanvas(settledCanvas);
+      settledCanvas = null;
+      settledCtx = null;
+      stats.bufferEvictions++;
+    }
+    evictVictoryStamp();
+    evictCanvas(boardCanvas);
+    offscreenCaches.dispose();
+    lastBufferKey = '';
+    lastSettledKey = '';
+    veinFocusPathKey = '';
+    updateVramStats();
+  }
+
+  function setLayout(nextMetrics, opts = {}) {
+    // W6-S6-07: Defer heavy full-board Desk buffer allocation while sitting idle on Cold Cover
+    if (!boardState && (opts.deferBuffers || options.lazyBuffers || isCanvasHiddenInDom(boardCanvas))) {
+      metrics = nextMetrics;
+      if (settledCanvas) {
+        evictCanvas(settledCanvas);
+        settledCanvas = null;
+        settledCtx = null;
+        stats.bufferEvictions++;
+      }
+      if (boardCanvas.width !== 0 || boardCanvas.height !== 0) {
+        evictCanvas(boardCanvas);
+      }
+      lastBufferKey = '';
+      lastSettledKey = '';
+      updateVramStats();
+      return;
+    }
     ensureBuffers(nextMetrics);
     if (boardState) {
       rebuildSettledCache();
@@ -1903,42 +2446,69 @@ export function createBroadsheetCanvas(options = {}) {
   function setBoardState(nextState, opts = {}) {
     boardState = nextState;
     if (!metrics) return;
-    const colors = resolveColors();
-    offscreenCaches.sync({
-      metrics,
-      theme: rig.theme,
-      highContrast: rig.highContrast,
-      noteColor: colors.notesColor,
-      extraNoteStrokePx: 0,
-    });
-    updateVramStats();
+    if (!settledCanvas || boardCanvas.width === 0 || boardCanvas.height === 0) {
+      ensureBuffers(metrics);
+    } else {
+      const colors = resolveColors();
+      offscreenCaches.sync({
+        metrics,
+        theme: rig.theme,
+        highContrast: rig.highContrast,
+        noteColor: colors.notesColor,
+        extraNoteStrokePx: 0,
+      });
+      updateVramStats();
+    }
 
-    const sel = nextState ? (nextState.selectedCell ?? -1) : -1;
-    const selDigit = sel >= 0 && sel < CELL_COUNT && nextState?.grid ? (nextState.grid[sel] | 0) : 0;
     const ah = nextState?.activeHint;
     const hintKey = ah
       ? `${ah.stage}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}`
       : 'none';
-    const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${sel}|${selDigit}|${hintKey}|${nextState?.puzzleInstanceId}`;
+    // W6-S6-02: Exclude sel/selDigit from full-rebuild key so interactive selections & edits use targeted cell invalidation
+    const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${hintKey}|${nextState?.puzzleInstanceId}`;
 
-    if (opts.dirtyCells && opts.dirtyCells.length > 0 && nextSettledKey === lastSettledKey) {
-      const seen = new Uint8Array(CELL_COUNT);
-      const expanded = [];
-      const addDirty = (idx) => {
-        if (idx >= 0 && idx < CELL_COUNT && !seen[idx]) { seen[idx] = 1; expanded.push(idx); }
-      };
+    if (!opts.forceRebuild && !offscreenCaches.isFullBoardDirty() && nextSettledKey === lastSettledKey) {
       const peerTable = isVeinMode(nextState?.mode) ? PEERS_VEIN : PEERS_CLASSIC;
-      for (let i = 0; i < opts.dirtyCells.length; i++) {
-        const idx = opts.dirtyCells[i];
-        addDirty(idx);
-        const curVal = nextState?.grid && idx >= 0 && idx < CELL_COUNT ? (nextState.grid[idx] | 0) : 0;
-        if (idx >= 0 && idx < CELL_COUNT && (opts.includePeers || curVal !== prevGrid[idx])) {
-          const peers = peerTable[idx];
-          for (let p = 0; p < peers.length; p++) addDirty(peers[p]);
+      if (opts.dirtyCells && opts.dirtyCells.length > 0) {
+        for (let i = 0; i < opts.dirtyCells.length; i++) {
+          const idx = opts.dirtyCells[i];
+          if (idx < 0 || idx >= CELL_COUNT) continue;
+          offscreenCaches.markCellDirty(idx);
+          const curVal = nextState?.grid ? (nextState.grid[idx] | 0) : 0;
+          if (opts.includePeers || curVal !== prevGrid[idx]) {
+            const peers = peerTable[idx];
+            for (let p = 0; p < peers.length; p++) offscreenCaches.markCellDirty(peers[p]);
+          }
         }
       }
-      repaintCells(expanded);
-      syncPrevGrid(nextState?.grid);
+      const g = nextState?.grid;
+      const mn = nextState?.manualNotes;
+      const sm = nextState?.smudges;
+      for (let i = 0; i < CELL_COUNT; i++) {
+        const gVal = g ? (g[i] | 0) : 0;
+        const nVal = mn ? (mn[i] & 0x1ff) : 0;
+        const sVal = sm ? (sm[i] | 0) : 0;
+        const surf = resolveCellSurfaceKey(i);
+        if (gVal !== prevGrid[i]) {
+          offscreenCaches.markCellDirty(i);
+          const peers = peerTable[i];
+          for (let p = 0; p < peers.length; p++) offscreenCaches.markCellDirty(peers[p]);
+        } else if (nVal !== prevManualNotes[i] || sVal !== prevSmudges[i] || surf !== prevSurfaceKeys[i]) {
+          offscreenCaches.markCellDirty(i);
+        }
+      }
+      const pending = offscreenCaches.consumeDirtyCells(dirtyScratch);
+      if (pending === null) {
+        rebuildSettledCache();
+      } else if (pending.length > 0) {
+        repaintCells(pending);
+        for (let i = 0; i < pending.length; i++) {
+          const idx = pending[i];
+          prevGrid[idx] = g ? (g[idx] | 0) : 0;
+          prevManualNotes[idx] = mn ? (mn[idx] & 0x1ff) : 0;
+          prevSmudges[idx] = sm ? (sm[idx] | 0) : 0;
+        }
+      }
     } else {
       rebuildSettledCache();
       lastSettledKey = nextSettledKey;
@@ -2064,6 +2634,18 @@ export function createBroadsheetCanvas(options = {}) {
     return true;
   }
 
+  function triggerBlockingPeerPulse(cells, startMs = rig.animClockMs, opts = {}) {
+    if (!metrics || !cells || cells.length === 0 || rig.pureNewsprint) return false;
+    const count = Math.min(peerPulseState.cells.length, cells.length);
+    for (let i = 0; i < count; i++) peerPulseState.cells[i] = cells[i] | 0;
+    peerPulseState.count = count;
+    peerPulseState.startMs = startMs;
+    peerPulseState.durationMs = opts.durationMs || PEER_PULSE_DURATION_MS;
+    peerPulseState.active = true;
+    if (!opts.noStartLoop) startLoop();
+    return true;
+  }
+
   function triggerSweep(kind, houseIndex, startMs, opts = {}) {
     let slot = null;
     for (let i = 0; i < SWEEP_POOL_SIZE; i++) {
@@ -2185,6 +2767,7 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function dispose() {
+    disposed = true;
     abortAllPools();
     if (settledCanvas) {
       evictCanvas(settledCanvas);
@@ -2202,6 +2785,9 @@ export function createBroadsheetCanvas(options = {}) {
     setLayout,
     setBoardState,
     setForcedColorsPalette,
+    markCellDirty,
+    markCellsDirty,
+    releaseBuffers,
     repaintCell,
     repaintCells,
     rebuildSettledCache,
@@ -2210,6 +2796,8 @@ export function createBroadsheetCanvas(options = {}) {
     enqueueNote,
     triggerErase,
     triggerGivenRefusal,
+    triggerBlockingPeerPulse,
+    triggerPeerPulse: triggerBlockingPeerPulse,
     triggerSweep,
     triggerVeinArc,
     triggerVictoryStamp,

@@ -52,8 +52,8 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.equal(res.telemetry.vendor.fontBundled, true, 'OD-W1-01: Owner-approved Grenze Gotisch 700 must be bundled in vendor/');
   assert.equal(res.telemetry.vendor.mastheadFontStyle, 'hybrid', 'OD-W1-01: manifest.mastheadFontStyle must be hybrid');
 
-  // Gate 1: opaquePaperInteriorPx === 0 on all 5 woodcuts + <=220 KB WebPs + 0 vendor/*.woff2
-  assert.equal(res.telemetry.assets.manifestAssetCount, 6);
+  // Gate 1: opaquePaperInteriorPx === 0 on all 5 woodcuts/plates + <=3584 KB WebPs (OD-W5-01) + 0 vendor/*.woff2
+  assert.equal(res.telemetry.assets.manifestAssetCount, 25);
   assert.equal(res.telemetry.assets.woodcutCount, 5);
   assert.equal(res.telemetry.assets.woodcutOpaquePaperMax, 0);
   assert.ok(res.telemetry.assets.webpTotalBytes > 0 && res.telemetry.assets.webpTotalBytes <= BUDGETS.webpTotalHardBytes);
@@ -73,7 +73,7 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.ok(res.telemetry.cvd.hcDayHairMin >= 3.0 && res.telemetry.cvd.hcNightHairMin >= 3.0);
   assert.ok(res.telemetry.cvd.nightRmDeltaCr >= 1.25 && res.telemetry.cvd.nightRmTextMin >= 5.6);
 
-  // Gate 4: OD-W3-01 <= 560/600 KB raw / <= 175 KB gzip
+  // Gate 4: OD-W5-01 <= 650/750 KB raw / <= 210 KB gzip
   assert.ok(res.telemetry.indexHtml.rawBytes <= BUDGETS.indexHtmlHardBytes);
   assert.ok(res.telemetry.indexHtml.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
 
@@ -81,10 +81,10 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.match(cliOut, /woodcuts=5 opaquePaper=0/);
   assert.match(cliOut, /cvd=544\/544/);
   assert.match(cliOut, /radial\[33\.\.62\]=0px-overlap/);
-  assert.match(cliOut, /<=560\/600 KB, <=175 KB gz/);
+  assert.match(cliOut, /<=650\/750 KB, <=210 KB gz/);
 });
 
-test('W6-S4-11: negative guards reject missing/nonzero opaquePaperInteriorPx, >220 KB WebPs & broken vendor font bundles', () => {
+test('W6-S4-11: negative guards reject missing/nonzero opaquePaperInteriorPx, >3584 KB WebPs & broken vendor font bundles', () => {
   const dir = makeFixtureRepo();
   try {
     // Baseline fixture passes
@@ -112,13 +112,13 @@ test('W6-S4-11: negative guards reject missing/nonzero opaquePaperInteriorPx, >2
     manMissing['masthead-engraving'].opaquePaperInteriorPx = 0;
     fs.writeFileSync(manPath, `${JSON.stringify(manMissing, null, 2)}\n`);
 
-    // Guard 2: total WebPs > 220 KB MUST FAIL
-    fs.writeFileSync(path.join(dir, 'assets/veranda-table.webp'), Buffer.alloc(221 * 1024, 0x52));
-    manMissing['veranda-table'].bytes = 221 * 1024;
+    // Guard 2: total WebPs > 3584 KB (OD-W5-01) MUST FAIL
+    fs.writeFileSync(path.join(dir, 'assets/veranda-table.webp'), Buffer.alloc(3585 * 1024, 0x52));
+    manMissing['veranda-table'].bytes = 3585 * 1024;
     fs.writeFileSync(manPath, `${JSON.stringify(manMissing, null, 2)}\n`);
     const rOverWebp = runPipelineChecks(dir);
-    assert.equal(rOverWebp.ok, false, '>220 KB WebPs must fail');
-    assert.ok(rOverWebp.failures.some((f) => f.includes('220 KB hard budget')));
+    assert.equal(rOverWebp.ok, false, '>3584 KB WebPs must fail');
+    assert.ok(rOverWebp.failures.some((f) => f.includes('3584 KB hard budget')));
 
     // Restore valid WebP size
     fs.writeFileSync(path.join(dir, 'assets/veranda-table.webp'), Buffer.alloc(1024, 0x52));

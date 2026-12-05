@@ -112,6 +112,7 @@ export function computeBoardLayoutMetrics(input = {}) {
   let showTabletop = false;
   let showLeftGhostCol = false;
   let showPassivePencil = false;
+  let sheetMaxWidthPx = usableW;
   let emergencyCompact = false;
   let emergencyNarrowHeader = false;
   let spareH = 0;
@@ -196,24 +197,26 @@ export function computeBoardLayoutMetrics(input = {}) {
     showLeftGhostCol = false;
     showPassivePencil = false;
   } else {
-    // Band 1: Desktop Wide (>= 1160px, vh >= 541px) — centered <= 1080px 3-column broadsheet.
+    // Band 1: Desktop Wide (>= 1160px, vh >= 541px) — centered broadsheet with generous Royal typewriter tray at >= 1180px.
+    const isGenerousWide = viewportWidth >= 1180;
     headerHeightPx = usableH < 620 ? 56 : (usableH < 760 ? 72 : 88);
     postSolveRibbonHeightPx = 56;
     leftGhostColPx = 168;
-    rightPaneWidthPx = 242;
+    rightPaneWidthPx = isGenerousWide ? 256 : 242;
     gutterPx = 24;
-    const sheetW = Math.min(1080, usableW - 32);
+    const sheetW = isGenerousWide ? Math.min(1100, usableW - 32) : Math.min(1080, usableW - 32);
+    sheetMaxWidthPx = sheetW;
     const innerPadH = 22;
     const padV = usableH < 620 ? 12 : 16;
     availBoardW = sheetW - leftGhostColPx - rightPaneWidthPx - gutterPx * 2 - innerPadH * 2;
     availBoardH = usableH - headerHeightPx - padV * 2;
     controlsHeightPx = availBoardH;
-    externalKeyMinW = 74;
+    externalKeyMinW = isGenerousWide ? 78 : 74;
     externalKeyMinH = usableH < 620 ? 44 : 46;
     hintDockMode = 'right_rail';
     showTabletop = true;
     showLeftGhostCol = true;
-    showPassivePencil = viewportWidth >= 1180;
+    showPassivePencil = isGenerousWide;
   }
 
   const rawCell = Math.floor((Math.min(availBoardW, availBoardH) - totalGridLinePx) / BOARD_SIZE);
@@ -244,7 +247,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     boardScreenX = safeLeft + Math.max(16, Math.floor((usableW - totalContentW) / 2));
     boardScreenY = safeTop + headerHeightPx + (usableH < 620 ? 12 : 16);
   } else {
-    const sheetW = Math.min(1080, usableW - 32);
+    const sheetW = sheetMaxWidthPx;
     const sheetX = safeLeft + Math.floor((usableW - sheetW) / 2);
     const innerPadH = 22;
     boardScreenX = sheetX + innerPadH + leftGhostColPx + gutterPx;
@@ -332,6 +335,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     controlsHeightPx,
     rightPaneWidthPx,
     leftGhostColPx,
+    sheetMaxWidthPx,
     gutterPx,
     boardScreenX,
     boardScreenY,

@@ -285,14 +285,25 @@ export const tests = [
       t.equal(stS1.nudgesUsed, 1, 'nudgesUsed tracked separately from hintsUsed');
       t.equal(stS1.hintsUsed, 0, 'hintsUsed remains 0 at Stage 1');
 
-      // Collapse to State B via [Let Me Try] -> Header-Swap / live Digit Pad restored
+      // Collapse to State B via [Let Me Try] -> CD-WF6-16 keeps header intact on wide/inline layouts & uses Header-Swap only on two_state
       await t.page.click('#consult-actions button:last-child');
       const stB = await t.state();
       t.equal(stB.deskPhase, 'HINT_INSPECT_B', '[Let Me Try] enters State B');
-      const swapVis = await t.page.evaluate(() => !document.getElementById('header-swap-ribbon').hidden);
-      t.equal(swapVis, true, 'State B pins non-blocking Header-Swap ribbon');
-      await t.page.click('#btn-header-swap-reopen');
-      t.equal((await t.state()).deskPhase, 'HINT_INSPECT_A', 'tapping Header-Swap reopens State A');
+      const stateBCheck = await t.page.evaluate(() => ({
+        dockMode: document.documentElement.dataset.hintDock,
+        swapVis: !document.getElementById('header-swap-ribbon').hidden,
+        headerVis: !document.getElementById('active-header-bar').hidden,
+        inlineReturn: Array.from(document.querySelectorAll('#consult-actions button')).some((b) => /Return to Hint/i.test(b.textContent)),
+      }));
+      if (stateBCheck.dockMode === 'two_state') {
+        t.equal(stateBCheck.swapVis, true, 'two_state State B pins non-blocking Header-Swap ribbon');
+        await t.page.click('#btn-header-swap-reopen');
+      } else {
+        t.equal(stateBCheck.headerVis, true, 'CD-WF6-16: wide/inline State B keeps #active-header-bar intact');
+        t.equal(stateBCheck.inlineReturn, true, 'CD-WF6-16: wide/inline State B offers inline Return to Hint');
+        await t.page.click('#consult-actions button:first-child');
+      }
+      t.equal((await t.state()).deskPhase, 'HINT_INSPECT_A', 'tapping reopen returns to State A');
 
       // Advance to Stage 2 Explain
       await t.page.click('#consult-actions button:first-child');
@@ -361,10 +372,12 @@ export const tests = [
       t.equal(afterClear.smudges[pick.cell], 1, 'Clear Marked Errors leaves binary smudge');
       t.expect((afterClear.manualNotes[pick.cell] & (1 << (pick.legal[0] - 1))) !== 0, 'own-cell notes resurface after Clear Marked Errors');
 
-      // Re-place wrong digit -> Proofread -> Rewind to Last Clean
+      // Re-place wrong digit -> Proofread -> Rewind to Last Clean (W6-S2-09 2-step confirmation)
       await t.game('act', 'placeDigit', { cell: pick.cell, digit: wrongDigit });
       await t.game('act', 'proofread');
-      await t.page.click('#consult-actions button:nth-child(2)'); // Rewind to Last Clean
+      await t.page.click('#consult-actions button:nth-child(2)'); // Request Rewind to Last Clean
+      t.equal((await t.state()).pendingConfirmation?.kind, 'rewind_clean', 'W6-S2-09: Rewind to Last Clean prompts inline confirmation');
+      await t.page.click('#consult-actions button:first-child'); // Confirm Rewind
       const afterRewind = await t.state();
       t.equal(afterRewind.grid[pick.cell], 0, 'Rewind to Last Clean restores last zero-error snapshot');
       t.equal(afterRewind.consultDock.kind, 'IDLE', 'Consult Dock returns to IDLE after rewind');
@@ -448,7 +461,7 @@ export const tests = [
       t.equal((await t.page.textContent('#scrapbook-count-badge')).trim(), '1 / 28', 'Scrapbook shows 1 / 28');
       await t.page.waitForFunction(() => {
         const img = document.querySelector('#scrapbook-reader .clip-woodcut-img');
-        return Boolean(img && img.complete && img.naturalWidth === 480);
+        return Boolean(img && img.complete && img.naturalWidth === 768);
       }, { timeout: 3000 });
       const reader1 = await t.page.evaluate(() => ({
         title: document.querySelector('#scrapbook-reader .clip-reader-title')?.textContent?.trim() || '',

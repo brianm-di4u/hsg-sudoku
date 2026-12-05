@@ -22,7 +22,7 @@ export const NIB_GRIP_ANGLE_DEG = 42;
 export const NIB_GRIP_ANGLE_RAD = (NIB_GRIP_ANGLE_DEG * Math.PI) / 180;
 export const NIB_BASE_CSS_PX = 24;
 export const NIB_MAX_PIXEL_SIDE = 70; // 70*70*4 = 19,600 B <= 20 KB VRAM ceiling
-export const GIVEN_SERIF_STACK = '"Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Times New Roman", serif';
+export const GIVEN_SERIF_STACK = "'Old Standard TT', 'Georgia', 'Times New Roman', serif";
 
 function defaultCreateCanvas(width, height) {
   if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
@@ -91,63 +91,103 @@ export function getSmudgeStyle(puzzleInstanceId, cellIdx) {
   return { variant, angleIdx, angleRad, flipX, scaleX, scaleY, offsetX, offsetY };
 }
 
-// M-01: Toroidal 256x256 zero-mean bipolar rag-fiber tile (drawn at surface globalAlpha <= 0.008).
+// M-01: Toroidal 256x256 zero-mean warm 1924 cotton-rag laid paper tile
+// (multi-scale laid wire/chain weave + curved cellulose fibers + archival micro-tooth;
+// drawn strictly at surface globalAlpha <= 0.008 so 544/544 Machado CVD pairs stay >= 4.5:1).
 export function buildRagFiberTile(createCanvas, theme = 'daylight') {
   const size = MATERIAL_CONFIG.grainTileSizePx; // 256
   const canvas = createCanvas(size, size);
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
+  const isNight = theme === 'night_lamp';
   const rng = createRng(`hsg-sudoku|m01|rag-fiber|${theme}`);
   if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
     const img = ctx.createImageData(size, size);
     const data = img.data;
-    const field = new Float32Array(size * size);
+    const total = size * size;
+    const field = new Float32Array(total);
+    const twoPi = Math.PI * 2;
 
-    // Base fine zero-mean bipolar paper speckle
-    for (let i = 0; i < field.length; i++) {
-      field[i] = (rng.next() * 2 - 1) * 0.55;
+    // Scale 1: Toroidal laid-paper wire/chain weave + low-frequency cotton-pulp cloud
+    const pWire = rng.next() * twoPi;
+    const pChain = rng.next() * twoPi;
+    const pCloudA = rng.next() * twoPi;
+    const pCloudB = rng.next() * twoPi;
+    for (let y = 0; y < size; y++) {
+      const ny = (y / size) * twoPi;
+      const laidWire = Math.sin(ny * 16 + pWire) * 0.14;
+      const cloudY = Math.sin(ny * 2 + pCloudA) * 0.11;
+      const rowOff = y * size;
+      for (let x = 0; x < size; x++) {
+        const nx = (x / size) * twoPi;
+        const laidChain = Math.cos(nx * 4 + pChain) * 0.08;
+        const pulpCloud = cloudY * Math.cos(nx * 2 + pCloudB) + Math.sin((nx + ny) * 3 + pCloudA) * 0.09;
+        // Scale 3: Fine cotton micro-tooth speckle
+        const tooth = (rng.next() * 2 - 1) * 0.44;
+        field[rowOff + x] = laidWire + laidChain + pulpCloud + tooth;
+      }
     }
 
-    // Wrap-around toroidal cellulose fibers (mostly horizontal press grain + cross-laid fibers)
-    for (let f = 0; f < 420; f++) {
+    // Scale 2: Wrap-around toroidal gently curved cotton/linen cellulose fibers
+    for (let f = 0; f < 520; f++) {
       const x0 = rng.next() * size;
       const y0 = rng.next() * size;
-      const horiz = rng.next() < 0.72;
+      const horiz = rng.next() < 0.70;
       const angle = horiz
-        ? (rng.next() - 0.5) * 0.26
-        : Math.PI * 0.5 + (rng.next() - 0.5) * 0.30;
-      const len = 8 + rng.next() * 22;
+        ? (rng.next() - 0.5) * 0.28
+        : Math.PI * 0.5 + (rng.next() - 0.5) * 0.34;
+      const len = 9 + rng.next() * 24;
+      const bend = (rng.next() - 0.5) * 1.9;
       const sign = (f & 1) === 0 ? 1 : -1;
-      const amp = (0.35 + rng.next() * 0.45) * sign;
+      const amp = (0.38 + rng.next() * 0.48) * sign;
       const steps = Math.ceil(len);
       const dx = Math.cos(angle);
       const dy = Math.sin(angle);
+      const nx = -dy;
+      const ny = dx;
       for (let s = 0; s <= steps; s++) {
-        const taper = Math.sin((s / steps) * Math.PI);
-        const px = ((Math.round(x0 + dx * s) % size) + size) % size;
-        const py = ((Math.round(y0 + dy * s) % size) + size) % size;
+        const u = s / steps;
+        const taper = Math.sin(u * Math.PI);
+        const arcOff = taper * bend;
+        const px = ((Math.round(x0 + dx * s + nx * arcOff) % size) + size) % size;
+        const py = ((Math.round(y0 + dy * s + ny * arcOff) % size) + size) % size;
         const idx = py * size + px;
         field[idx] = Math.max(-1, Math.min(1, field[idx] + amp * taper));
       }
     }
 
-    // Encode bipolar delta as pure dark (0,0,0) vs pure light (255,255,255) with proportional alpha.
-    // Drawing with globalAlpha = alpha bounds single-texel shift strictly to blendRgb(bg, 0|255, alpha).
-    for (let i = 0; i < field.length; i++) {
-      const v = field[i];
+    // Subtle zero-mean archival cotton-rag pin flecks (warm umber / warm parchment micro-specks)
+    for (let k = 0; k < 48; k++) {
+      const fx = Math.floor(rng.next() * size);
+      const fy = Math.floor(rng.next() * size);
+      const val = (k & 1) === 0 ? -0.92 : 0.88;
+      field[fy * size + fx] = val;
+    }
+
+    // Remove residual mean so net surface luminance delta stays centered at 0.0
+    let sum = 0;
+    for (let i = 0; i < total; i++) sum += field[i];
+    const mean = sum / total;
+
+    // Warm archival cotton-rag tones strictly inside [0..255] (bounded inside worst-case black/white CVD envelope)
+    const hiRgb = isNight ? [242, 224, 194] : [255, 250, 238];
+    const loRgb = isNight ? [18, 13, 9] : [56, 44, 30];
+
+    for (let i = 0; i < total; i++) {
+      const v = Math.max(-1, Math.min(1, field[i] - mean));
       const p = i * 4;
-      const tone = v >= 0 ? 255 : 0;
-      data[p] = tone;
-      data[p + 1] = tone;
-      data[p + 2] = tone;
+      const rgb = v >= 0 ? hiRgb : loRgb;
+      data[p] = rgb[0];
+      data[p + 1] = rgb[1];
+      data[p + 2] = rgb[2];
       data[p + 3] = Math.min(255, Math.round(Math.abs(v) * 255));
     }
     ctx.putImageData(img, 0, 0);
   } else {
     // Fallback for lightweight mock 2D contexts without ImageData
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = theme === 'night_lamp' ? 'rgba(255,255,255,0.5)' : 'rgba(0,0,0,0.5)';
+    ctx.fillStyle = isNight ? 'rgba(242,224,194,0.5)' : 'rgba(56,44,30,0.5)';
     for (let i = 0; i < 12; i++) {
       const x = Math.floor(rng.next() * (size - 16));
       const y = Math.floor(rng.next() * (size - 2));
@@ -477,6 +517,76 @@ export function createOffscreenCaches(options = {}) {
   let evictionCount = 0;
   let microRebuildCount = 0;
 
+  // W6-S6-02: Zero-GC single-cell dirty invalidation tracker (avoids redundant 81-cell rebuilds)
+  const dirtyFlags = new Uint8Array(81);
+  let dirtyCount = 0;
+  let fullBoardDirty = true;
+
+  function markCellDirty(cell) {
+    if (!Number.isInteger(cell) || cell < 0 || cell >= 81) return false;
+    if (dirtyFlags[cell] === 0) {
+      dirtyFlags[cell] = 1;
+      dirtyCount++;
+    }
+    return true;
+  }
+
+  function markCellsDirty(cells) {
+    if (!cells) return 0;
+    let added = 0;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      if (Number.isInteger(c) && c >= 0 && c < 81 && dirtyFlags[c] === 0) {
+        dirtyFlags[c] = 1;
+        dirtyCount++;
+        added++;
+      }
+    }
+    return added;
+  }
+
+  function markAllDirty() {
+    fullBoardDirty = true;
+    dirtyFlags.fill(0);
+    dirtyCount = 0;
+  }
+
+  function clearDirty() {
+    fullBoardDirty = false;
+    dirtyFlags.fill(0);
+    dirtyCount = 0;
+  }
+
+  function hasDirtyCells() {
+    return fullBoardDirty || dirtyCount > 0;
+  }
+
+  function isFullBoardDirty() {
+    return fullBoardDirty;
+  }
+
+  function consumeDirtyCells(out = []) {
+    if (fullBoardDirty) {
+      clearDirty();
+      return null;
+    }
+    out.length = 0;
+    if (dirtyCount === 0) return out;
+    for (let i = 0; i < 81; i++) {
+      if (dirtyFlags[i] !== 0) {
+        dirtyFlags[i] = 0;
+        out.push(i);
+      }
+    }
+    dirtyCount = 0;
+    return out;
+  }
+
+  function invalidateOpticalGiven() {
+    opticalKey = '';
+    opticalGiven = null;
+  }
+
   function safeEvict(canvas) {
     if (canvas && evictCanvas(canvas)) evictionCount++;
   }
@@ -571,12 +681,21 @@ export function createOffscreenCaches(options = {}) {
     microKey = '';
     nibKey = '';
     opticalKey = '';
+    markAllDirty();
   }
 
   return {
     sync,
     getState,
     getMetrics,
+    markCellDirty,
+    markCellsDirty,
+    markAllDirty,
+    clearDirty,
+    hasDirtyCells,
+    isFullBoardDirty,
+    consumeDirtyCells,
+    invalidateOpticalGiven,
     dispose,
   };
 }

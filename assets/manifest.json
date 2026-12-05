@@ -1,46 +1,187 @@
 {
-  "masthead-engraving": {
-    "file": "masthead-engraving.webp",
-    "w": 960,
-    "h": 180,
-    "bytes": 44268,
-    "opaquePaperInteriorPx": 0
+  "cover-hero": {
+    "file": "cover-hero.webp",
+    "w": 1440,
+    "h": 810,
+    "bytes": 256098,
+    "sha256": "8c6f7b4034506263"
   },
   "veranda-table": {
     "file": "veranda-table.webp",
-    "w": 1024,
-    "h": 640,
-    "bytes": 12018
+    "w": 1440,
+    "h": 810,
+    "bytes": 148512,
+    "sha256": "12edf9d17e34e18a"
+  },
+  "table-walnut-night": {
+    "file": "table-walnut-night.webp",
+    "w": 1440,
+    "h": 810,
+    "bytes": 88068,
+    "sha256": "7f0126080d0cc4c6"
+  },
+  "paper-newsprint": {
+    "file": "paper-newsprint.webp",
+    "w": 512,
+    "h": 512,
+    "bytes": 1408,
+    "sha256": "4c34c4c804461602"
+  },
+  "paper-newsprint-night": {
+    "file": "paper-newsprint-night.webp",
+    "w": 512,
+    "h": 512,
+    "bytes": 562,
+    "sha256": "8ee110b751bd1a6d"
+  },
+  "masthead-engraving": {
+    "file": "masthead-engraving.webp",
+    "w": 1120,
+    "h": 306,
+    "bytes": 92658,
+    "sha256": "0bd11629963d488f",
+    "opaquePaperInteriorPx": 0
   },
   "clip-geology": {
     "file": "clip-geology.webp",
-    "w": 480,
-    "h": 270,
-    "bytes": 24990,
+    "w": 768,
+    "h": 432,
+    "bytes": 132292,
+    "sha256": "1409bbb50b06533a",
     "opaquePaperInteriorPx": 0
   },
   "clip-landmarks": {
     "file": "clip-landmarks.webp",
-    "w": 480,
-    "h": 270,
-    "bytes": 23250,
+    "w": 768,
+    "h": 432,
+    "bytes": 123760,
+    "sha256": "73c06bb81eac76b6",
     "opaquePaperInteriorPx": 0
   },
   "clip-civic": {
     "file": "clip-civic.webp",
-    "w": 480,
-    "h": 270,
-    "bytes": 25334,
+    "w": 768,
+    "h": 432,
+    "bytes": 95646,
+    "sha256": "8d0066d42031544c",
     "opaquePaperInteriorPx": 0
   },
   "clip-legends": {
     "file": "clip-legends.webp",
-    "w": 480,
-    "h": 270,
-    "bytes": 25334,
+    "w": 768,
+    "h": 432,
+    "bytes": 65750,
+    "sha256": "bbcae5bc1bf1ee02",
     "opaquePaperInteriorPx": 0
+  },
+  "typewriter-key-ivory": {
+    "file": "typewriter-key-ivory.webp",
+    "w": 224,
+    "h": 224,
+    "bytes": 12344,
+    "sha256": "d9aa782dc4bf2cab"
+  },
+  "typewriter-key-ebony": {
+    "file": "typewriter-key-ebony.webp",
+    "w": 224,
+    "h": 224,
+    "bytes": 12502,
+    "sha256": "cef3bb33f610f677"
+  },
+  "typewriter-key-active": {
+    "file": "typewriter-key-active.webp",
+    "w": 224,
+    "h": 224,
+    "bytes": 12558,
+    "sha256": "2359728697f2f92c"
+  },
+  "typewriter-key-gold": {
+    "file": "typewriter-key-gold.webp",
+    "w": 224,
+    "h": 224,
+    "bytes": 12804,
+    "sha256": "2927491425882f81"
+  },
+  "tray-frame-brass": {
+    "file": "tray-frame-brass.webp",
+    "w": 512,
+    "h": 512,
+    "bytes": 24908,
+    "sha256": "d6c7d33af5e74eef"
+  },
+  "broadsheet-clasp": {
+    "file": "broadsheet-clasp.webp",
+    "w": 360,
+    "h": 220,
+    "bytes": 13116,
+    "sha256": "bd834ec679b56367"
+  },
+  "prop-cedar-pencil": {
+    "file": "prop-cedar-pencil.webp",
+    "w": 960,
+    "h": 180,
+    "bytes": 24562,
+    "sha256": "fa40a34fea4e8240"
+  },
+  "prop-bevel-eraser": {
+    "file": "prop-bevel-eraser.webp",
+    "w": 320,
+    "h": 200,
+    "bytes": 10668,
+    "sha256": "cdf4b925cec88c34"
+  },
+  "prop-brass-loupe": {
+    "file": "prop-brass-loupe.webp",
+    "w": 320,
+    "h": 320,
+    "bytes": 25556,
+    "sha256": "63ab5d34efb1db58"
+  },
+  "seal-wax-brass": {
+    "file": "seal-wax-brass.webp",
+    "w": 256,
+    "h": 256,
+    "bytes": 16520,
+    "sha256": "1ca995d1946bfa78"
   },
   "mastheadFontStyle": "hybrid",
   "mastheadFontFamily": "Grenze Gotisch",
-  "mastheadFontCss": "vendor/masthead-font.css"
+  "mastheadFontCss": "vendor/masthead-font.css",
+  "trayFrameSlice": 112,
+  "action-key-ivory": {
+    "file": "action-key-ivory.webp",
+    "w": 224,
+    "h": 140,
+    "bytes": 4236,
+    "sha256": "7ed935d8a2e7aaef"
+  },
+  "action-key-ebony": {
+    "file": "action-key-ebony.webp",
+    "w": 224,
+    "h": 140,
+    "bytes": 4404,
+    "sha256": "96927e8c7338780e"
+  },
+  "action-key-gold": {
+    "file": "action-key-gold.webp",
+    "w": 224,
+    "h": 140,
+    "bytes": 4420,
+    "sha256": "059bdd7066af03c4"
+  },
+  "action-key-navy": {
+    "file": "action-key-navy.webp",
+    "w": 224,
+    "h": 140,
+    "bytes": 5094,
+    "sha256": "dcc98e6f57026376"
+  },
+  "masthead-engraving-night": {
+    "file": "masthead-engraving-night.webp",
+    "w": 1120,
+    "h": 306,
+    "bytes": 175542,
+    "sha256": "d2d58265772661ce",
+    "opaquePaperInteriorPx": 0
+  }
 }

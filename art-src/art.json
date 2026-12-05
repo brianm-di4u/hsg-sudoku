@@ -1,69 +1,182 @@
 {
-  "quality": 0.80,
+  "version": 2,
+  "decision": "OD-W5-01",
   "items": [
     {
+      "name": "cover-hero",
+      "file": "cover-hero.webp",
+      "w": 1440,
+      "h": 810,
+      "source": "painted-plate"
+    },
+    {
       "name": "veranda-table",
-      "src": "raw/veranda-table.jpg",
-      "w": 1024,
-      "h": 640,
-      "fit": "cover",
-      "toneGrade": { "targetRgb": [64, 74, 67], "contrast": 0.72 },
-      "quality": 0.78
+      "file": "veranda-table.webp",
+      "w": 1440,
+      "h": 810,
+      "source": "painted-plate"
+    },
+    {
+      "name": "table-walnut-night",
+      "file": "table-walnut-night.webp",
+      "w": 1440,
+      "h": 810,
+      "source": "painted-plate"
+    },
+    {
+      "name": "paper-newsprint",
+      "file": "paper-newsprint.webp",
+      "w": 512,
+      "h": 512,
+      "source": "painted-plate"
+    },
+    {
+      "name": "paper-newsprint-night",
+      "file": "paper-newsprint-night.webp",
+      "w": 512,
+      "h": 512,
+      "source": "painted-plate"
     },
     {
       "name": "masthead-engraving",
-      "src": "raw/masthead-engraving.jpg",
-      "w": 960,
-      "h": 180,
-      "fit": "contain",
-      "trim": true,
-      "keyPaperLuma": true,
-      "alphaStep": 25,
-      "quality": 0.78
+      "file": "masthead-engraving.webp",
+      "w": 1120,
+      "h": 306,
+      "source": "painted-plate",
+      "keyPaperLuma": 246
+    },
+    {
+      "name": "masthead-engraving-night",
+      "file": "masthead-engraving-night.webp",
+      "w": 1120,
+      "h": 306,
+      "source": "painted-plate"
     },
     {
       "name": "clip-geology",
-      "src": "raw/clip-geology.jpg",
-      "w": 480,
-      "h": 270,
-      "fit": "contain",
-      "trim": true,
-      "keyPaperLuma": true,
-      "alphaStep": 51,
-      "quality": 0.74
+      "file": "clip-geology.webp",
+      "w": 768,
+      "h": 432,
+      "source": "painted-plate"
     },
     {
       "name": "clip-landmarks",
-      "src": "raw/clip-landmarks.jpg",
-      "w": 480,
-      "h": 270,
-      "fit": "contain",
-      "trim": true,
-      "keyPaperLuma": true,
-      "alphaStep": 32,
-      "quality": 0.76
+      "file": "clip-landmarks.webp",
+      "w": 768,
+      "h": 432,
+      "source": "painted-plate"
     },
     {
       "name": "clip-civic",
-      "src": "raw/clip-civic.jpg",
-      "w": 480,
-      "h": 270,
-      "fit": "contain",
-      "trim": true,
-      "keyPaperLuma": true,
-      "alphaStep": 64,
-      "quality": 0.74
+      "file": "clip-civic.webp",
+      "w": 768,
+      "h": 432,
+      "source": "painted-plate"
     },
     {
       "name": "clip-legends",
-      "src": "raw/clip-legends.jpg",
-      "w": 480,
-      "h": 270,
-      "fit": "contain",
-      "trim": true,
-      "keyPaperLuma": true,
-      "alphaStep": 32,
-      "quality": 0.76
+      "file": "clip-legends.webp",
+      "w": 768,
+      "h": 432,
+      "source": "painted-plate"
+    },
+    {
+      "name": "typewriter-key-ivory",
+      "file": "typewriter-key-ivory.webp",
+      "w": 224,
+      "h": 224,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "typewriter-key-ebony",
+      "file": "typewriter-key-ebony.webp",
+      "w": 224,
+      "h": 224,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "typewriter-key-active",
+      "file": "typewriter-key-active.webp",
+      "w": 224,
+      "h": 224,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "typewriter-key-gold",
+      "file": "typewriter-key-gold.webp",
+      "w": 224,
+      "h": 224,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "tray-frame-brass",
+      "file": "tray-frame-brass.webp",
+      "w": 512,
+      "h": 512,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "broadsheet-clasp",
+      "file": "broadsheet-clasp.webp",
+      "w": 360,
+      "h": 220,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "prop-cedar-pencil",
+      "file": "prop-cedar-pencil.webp",
+      "w": 960,
+      "h": 180,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "prop-bevel-eraser",
+      "file": "prop-bevel-eraser.webp",
+      "w": 320,
+      "h": 200,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "prop-brass-loupe",
+      "file": "prop-brass-loupe.webp",
+      "w": 320,
+      "h": 320,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "seal-wax-brass",
+      "file": "seal-wax-brass.webp",
+      "w": 256,
+      "h": 256,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "action-key-ivory",
+      "file": "action-key-ivory.webp",
+      "w": 224,
+      "h": 140,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "action-key-ebony",
+      "file": "action-key-ebony.webp",
+      "w": 224,
+      "h": 140,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "action-key-gold",
+      "file": "action-key-gold.webp",
+      "w": 224,
+      "h": 140,
+      "source": "blender-cycles"
+    },
+    {
+      "name": "action-key-navy",
+      "file": "action-key-navy.webp",
+      "w": 224,
+      "h": 140,
+      "source": "blender-cycles"
     }
   ]
 }

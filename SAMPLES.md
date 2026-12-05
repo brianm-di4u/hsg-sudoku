@@ -8,16 +8,19 @@ All game source code, procedural graphics, solver logic, puzzle seeds, and WebAu
 - **Dancing Links / Algorithm X (`DLX`, `tools/verify-puzzles.mjs`)**: Standard exact-cover backtracking algorithm (Donald E. Knuth, 2000), implemented from scratch in pure Node ES modules for build-time uniqueness (`solutions === 1`) and True Vein Necessity (`classicSolutions >= 2 && veinSolutions === 1`) proofs across all 513 packed seeds and the 500-date M4 Daily sweep.
 - **Linear-RGB CVD Simulation (`tools/check-pipeline.mjs`)**: Machado, Oliveira, and Fernandes (2009) severity-1.0 Protanopia, Deuteranopia, and Tritanopia matrices in linearized sRGB verifying all `544` Daylight + Night Lamp token pairs, calibrated High-Contrast hairlines, and Reduced-Motion refusal surfaces.
 
-## Masthead Display Font (SIL OFL 1.1)
+## Heritage Typography Bundle (SIL OFL 1.1)
 
-- **Grenze Gotisch 700** — Copyright 2020 The Grenze Gotisch Project Authors (Omnibus-Type, SIL Open Font License 1.1; selected and approved by the Owner under Owner Decision 3 / `OQ-WF2-01` / `OD-W1-01`).
-  - Subsetted Basic Latin + broadsheet punctuation (`U+0020–007E, U+00B0, U+00B7, U+2013–2014, U+2018–201D`) WOFF2 kept in `art-src/fonts/grenze-gotisch-700-subset.woff2` (`8,648 B` / `8.45 KB <= 35 KB`, SHA-256 `30ae732a5a46`).
-  - Compiled by `tools/build-font.mjs --bundle grenze-gotisch` into base64 CSS `vendor/masthead-font.css` (`12,153 B` / `11.87 KB <= 48 KB`, SHA-256 `d067ec684c82`, `0` raw `.woff2` files in `vendor/`) with CLS-matched `CentralPressMastheadFallback` metric overrides (`size-adjust: 81.67%; ascent-override: 134.68%; descent-override: 46.53%`).
-  - Full license text retained in [`vendor/OFL.txt`](vendor/OFL.txt) (`4,402 B`, SHA-256 `bca29af2c3c9`) and `art-src/fonts/OFL.txt`.
+- **4 Bundled SIL OFL 1.1 Font Families** (`vendor/masthead-font.css`, `144.49 KB <= 200 KB`, `0` raw `.woff2` files in `vendor/`, full licenses retained in [`vendor/OFL.txt`](vendor/OFL.txt)):
+  - **Grenze Gotisch 700** (The Grenze Gotisch Project Authors / Omnibus-Type; approved under Owner Decision 3 / `OQ-WF2-01` / `OD-W1-01`) — broadsheet blackletter nameplate with CLS-matched `CentralPressMastheadFallback`.
+  - **Old Standard TT 400 / 700** (Alexey Kryukov, SIL OFL 1.1) — hot-metal serif Givens, stamps, and display headings.
+  - **Libre Caslon Text 400 / 700 / Italic** (Impallari Type, SIL OFL 1.1) — broadsheet editorial copy, hints, and Press Clippings.
+  - **Josefin Sans 600 / 700** (Santiago Orozco, SIL OFL 1.1) — crisp tabular counters and tactile keycap labels.
 
-## Painted Art & Procedural Audio
+## Painted Art, 3D Hardware & Procedural Audio
 
-- **6-Asset HABS Matte WebP Suite (`assets/*.webp`, `155,194 B` / `151.6 KB <= 220 KB`)**: Original woodcut and desk illustrations were created with AI image tools (Google Gemini `image-generator` / `generate_image`) from verbatim HABS-verified prompts recorded in [`art-src/PROMPTS.md`](art-src/PROMPTS.md) (Owner Decisions 4, 51, 136; visually approved in `OD-W3-02`). Packed and Chromium pixel-audited by `shared/test-harness/art-pack.mjs` using global `chroma <= 36 && Y >= 230` `keyPaperLuma` + pre-halving RGB ink defringing (`opaquePaperInteriorPx === 0` across all 5 woodcuts; `0 B` Night Lamp duplicate pack via inline sRGB `<filter id="hsg-night-woodcut">`).
+- **25-Asset Skeuomorphic WebP Suite (`assets/*.webp`, `1,332.0 KB <= 3,584 KB`, `OD-W5-01`)**:
+  - **11 Painted Plates & Engravings**: Original Bathhouse Row cover panorama, oiled-walnut Day/Night desks, cotton-rag paper tiles, Day & hot-foil gold-leaf Night masthead engravings (`opaquePaperInteriorPx === 0`), and 4 full-color 1920s linen-postcard Scrapbook Beat plates created with AI image tools from prompts kept in [`art-src/PROMPTS.md`](art-src/PROMPTS.md) (Owner Decisions 4, 51, 136).
+  - **14 Procedural 3D Hardware Renders (`art-src/blender/press_hardware.py`)**: Original MIT-licensed Blender 5.2 Cycles procedural models (`typewriter-key-{ivory,ebony,active,gold}`, `action-key-{ivory,ebony,gold,navy}`, 9-slice `tray-frame-brass`, `broadsheet-clasp`, `prop-cedar-pencil`, `prop-bevel-eraser`, `prop-brass-loupe`, and `seal-wax-brass`).
 - **In-Game Colophon Credit (Owner Decisions 4, 51, 136 — verified verbatim in `src/index.html`)**:
   > *"Original woodcut and desk illustrations were created with AI image tools."*
 - **Procedural Audio (`src/audio/webaudio-engine.js`)**: `0 B` external or bundled audio samples — 100% native WebAudio synthesis (`4`-tap `DelayNode` room glue, `C = 0.851` `2x` WaveShaper limiter, `24` canonical Broadsheet-Desk Foley cues, `4 × 64 s` parlor chamber-jazz tracks, and `3 × 30 s` ambience beds including `sfx_foley_reel`).
