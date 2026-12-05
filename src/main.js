@@ -248,9 +248,14 @@ function beginVictoryCeremony(completion, { overrideClipping } = {}) {
 function handleBoardInteraction(res) {
   idleElapsedMs = 0;
   const state = gs.getState();
+  if (res?.reason === 'peer_blocked' && res.message) ui.announce('polite', res.message);
   if (res?.stateResult) {
     emitBoardMutationEvents(res.stateResult);
     if (res.stateResult.completion) { syncCanvasBoard(); beginVictoryCeremony(res.stateResult.completion); return; }
+    if (res.action === 'place_digit' && state.prefs.conflictFirst && Number.isInteger(res.cell) && state.conflicts[res.cell]) {
+      const pair = state.conflictPairs?.find((p) => p.a === res.cell || p.b === res.cell);
+      ui.announce('polite', `Duplicate ${res.digit}${pair?.houseLabel ? ` in ${pair.houseLabel}` : ''}`);
+    }
   }
   if (state.firstMoveArmed && ui.getOnboardingWhisper()) {
     ui.setOnboardingWhisper(null);
@@ -337,9 +342,19 @@ const ACTS = {
   },
   undo: () => runUndoRedo(false), redo: () => runUndoRedo(true),
   hint() {
-    ensureActivePuzzle(); const dk = gs.getState().consultDock;
+    ensureActivePuzzle();
+    const dk = gs.getState().consultDock, snap = fsm.getSnapshot();
+    if (dk?.kind === 'HINT_A' && (dk.stage || 1) >= 2) {
+      if (snap.deskPhase === DESK_PHASES.HINT_INSPECT_B) fsm.openHintInspect({ stage: 2, compactSheet: true });
+      refreshDesk(); return { ok: true, stage: 2, cappedAtStage2: true, hint: dk.hint };
+    }
     const r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint();
-    if (r?.ok) fsm.openHintInspect({ stage: r.stage || 1, compactSheet: true });
+    if (r?.ok) {
+      fsm.openHintInspect({ stage: r.stage || 1, compactSheet: true });
+      const h = r.hint;
+      const msg = r.stage === 2 ? (h?.stage2?.explainText || h?.stage1?.nudgeText) : (h?.kind === 'stage0' ? h?.summary : h?.stage1?.nudgeText);
+      if (msg) ui.announce('polite', msg);
+    }
     refreshDesk(); return r;
   },
   applyHint() {

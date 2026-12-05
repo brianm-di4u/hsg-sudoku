@@ -77,6 +77,100 @@ export function buildOfflineShareCard(state) {
 
 export const LIVE_REGION_THROTTLE_MS = 250;
 
+export function resolveDeskKeyCommand(ev, ctx = {}) {
+  if (!ev || ev.isComposing || ev.keyCode === 229) return null;
+  const key = String(ev.key || ''), code = String(ev.code || ''), lower = key.toLowerCase();
+  const ctrl = Boolean(ev.ctrlKey), meta = Boolean(ev.metaKey), alt = Boolean(ev.altKey), shift = Boolean(ev.shiftKey);
+  const repeat = Boolean(ev.repeat), hasMod = ctrl || meta || alt;
+  const preset = ctx.keyboardPreset || 'standard';
+  const singleKey = ctx.singleKeyShortcuts !== false;
+  const screen = ctx.screen || 'desk';
+
+  if (key === 'Escape' && !hasMod) return { type: 'escape' };
+  if (ctx.isEditable || ctx.activeDrawer) return null;
+  if (ctx.paused) return (!hasMod && !repeat && singleKey && !shift && lower === 'p') ? { type: 'resume' } : null;
+  if (screen === 'solved') {
+    return (ctx.canSkipVictory && !hasMod && !repeat && (key === 'Enter' || key === ' ')) ? { type: 'skip_victory' } : null;
+  }
+  if (screen !== 'desk') return null;
+
+  // CD-WF5-11 Global modifier guard: Ctrl/Meta/Alt allows ONLY Undo/Redo & Ctrl+Home/End (blocks Ctrl+C -> Proofread)
+  if (hasMod) {
+    if ((ctrl || meta) && !alt) {
+      if (lower === 'z' || code === 'KeyZ') return { type: shift ? 'redo' : 'undo' };
+      if ((lower === 'y' || code === 'KeyY') && !shift) return { type: 'redo' };
+      if (ctrl && !meta && !shift && key === 'Home') return { type: 'nav', home: true, toBoard: true };
+      if (ctrl && !meta && !shift && key === 'End') return { type: 'nav', end: true, toBoard: true };
+    }
+    return null;
+  }
+
+  // W6-P-N03: Avoid Windows Shift+Numpad NumLock inversion (e.g. Shift+Numpad1 emitting key='End')
+  if (shift && code.startsWith('Numpad')) return null;
+
+  // W6-P-N03: Enter/Space on focused gridcell
+  if (ctx.onGridCell && (key === 'Enter' || key === ' ')) return repeat ? null : { type: 'grid_activate', key };
+
+  // Arrows / Home / End always active across all presets & WCAG 2.1.4 Single-Key OFF
+  if (key === 'ArrowUp') return { type: 'nav', dr: -1, dc: 0 };
+  if (key === 'ArrowDown') return { type: 'nav', dr: 1, dc: 0 };
+  if (key === 'ArrowLeft') return { type: 'nav', dr: 0, dc: -1 };
+  if (key === 'ArrowRight') return { type: 'nav', dr: 0, dc: 1 };
+  if (key === 'Home') return { type: 'nav', home: true, toBoard: false };
+  if (key === 'End') return { type: 'nav', end: true, toBoard: false };
+
+  // Digit1..9 strictly via event.code (Shift+Digit1..9 works on all layouts); Numpad1..9 via event.code
+  const dCode = /^Digit([1-9])$/.exec(code);
+  if (dCode) return { type: 'digit', digit: Number(dCode[1]), viaShift: shift };
+  const nCode = /^Numpad([1-9])$/.exec(code);
+  if (nCode) return { type: 'digit', digit: Number(nCode[1]), viaShift: false };
+  if (!code && /^[1-9]$/.test(key)) return { type: 'digit', digit: Number(key), viaShift: shift };
+
+  // Erase keys (always active even with Single-Key OFF)
+  if (key === 'Backspace' || key === 'Delete' || code === 'Numpad0' || code === 'NumpadDecimal' || (!shift && (code === 'Digit0' || (!code && key === '0')))) {
+    return { type: 'erase' };
+  }
+
+  // 'Arrows + Numpad' non-letter operator keys
+  if (preset === 'arrows_numpad') {
+    if (code === 'NumpadAdd' || code === 'NumpadMultiply') return repeat ? null : { type: 'pencil' };
+    if (code === 'NumpadSubtract') return { type: 'undo' };
+    if (code === 'NumpadDivide') return repeat ? null : { type: 'hint' };
+  }
+
+  // WCAG 2.1.4: Single-Key Shortcuts OFF disables all single-letter triggers
+  if (!singleKey) return null;
+
+  if (preset === 'wasd') {
+    if (!shift && lower === 'w') return { type: 'nav', dr: -1, dc: 0 };
+    if (!shift && lower === 's') return { type: 'nav', dr: 1, dc: 0 };
+    if (!shift && lower === 'a') return { type: 'nav', dr: 0, dc: -1 };
+    if (!shift && lower === 'd') return { type: 'nav', dr: 0, dc: 1 };
+    if (!shift && lower === 'q') return repeat ? null : { type: 'pencil' };
+    if (!shift && lower === 'e') return { type: 'erase' };
+    if (!shift && lower === 'r') return { type: 'undo' };
+    if (!shift && lower === 't') return { type: 'redo' };
+    if (!shift && lower === 'f') return repeat ? null : { type: 'hint' };
+    if (!shift && lower === 'g') return repeat ? null : { type: 'proofread' };
+    if (!shift && lower === 'x') return repeat ? null : { type: 'lock_digit' };
+    if (!shift && lower === 'p') return repeat ? null : { type: 'pause' };
+    if (!shift && lower === 'm') return repeat ? null : { type: 'mute' };
+    if (key === '?') return repeat ? null : { type: 'help' };
+    return null;
+  }
+
+  if (!shift && lower === 'n') return repeat ? null : { type: 'pencil' };
+  if (!shift && (lower === 'z' || lower === 'u')) return { type: 'undo' };
+  if (!shift && lower === 'y') return { type: 'redo' };
+  if (!shift && lower === 'h') return repeat ? null : { type: 'hint' };
+  if (!shift && lower === 'c') return repeat ? null : { type: 'proofread' };
+  if (!shift && lower === 'l') return repeat ? null : { type: 'lock_digit' };
+  if (!shift && lower === 'p') return repeat ? null : { type: 'pause' };
+  if (!shift && lower === 'm') return repeat ? null : { type: 'mute' };
+  if (key === '?') return repeat ? null : { type: 'help' };
+  return null;
+}
+
 export function formatCellAriaLabel(cellIdx, state, visibleNotesMask = 0, hintSpotlightSet = null) {
   const parts = [`Row ${CELL_ROW[cellIdx] + 1} Col ${CELL_COL[cellIdx] + 1}`];
   if (isVeinMode(state.mode) && IS_VEIN_CELL[cellIdx]) {
@@ -888,11 +982,28 @@ export function createBroadsheetUi(deps = {}) {
   on(gridOverlay, 'pointermove', (ev) => { const res = fsm.boardPointerMove({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.gliding) actions.onBoardInteraction?.(res); });
   on(gridOverlay, 'pointerup', (ev) => { const res = fsm.boardPointerUp({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.ok) actions.onBoardInteraction?.(res); });
   on(gridOverlay, 'pointercancel', (ev) => fsm.boardPointerCancel({ pointerId: ev.pointerId }));
+  function activateGridCellKeyboard(cell) {
+    const snap = fsm.getSnapshot(), state = gs.getState();
+    if (snap.digitFirstLocked > 0) {
+      fsm.selectCell(cell, { source: 'user', toggleDeselect: false });
+      const res = fsm.executeDigitOnCell(cell, snap.digitFirstLocked);
+      actions.onBoardInteraction?.(res);
+      tryFocus(cellButtons[cell]);
+      return;
+    }
+    fsm.selectCell(cell, { source: 'user', toggleDeselect: false });
+    const s2 = state.consultDock?.kind === 'HINT_A' ? state.consultDock.hint?.stage2 : null;
+    const hintSet = s2 ? new Set([...(s2.targetCells || []), ...(s2.proofCells || [])]) : null;
+    const label = formatCellAriaLabel(cell, state, (state.grid[cell] | 0) > 0 ? 0 : gs.getVisibleNotes(cell), hintSet);
+    announce('polite', label);
+    actions.onBoardInteraction?.({ selectedCell: cell });
+    tryFocus(cellButtons[cell]);
+  }
+
   on(gridOverlay, 'click', (ev) => {
     if (ev.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
     const cBtn = ev.target.closest?.('.grid-cell'); if (!cBtn) return;
-    const cell = Number(cBtn.dataset.cell), lock = fsm.getSnapshot().digitFirstLocked;
-    actions.onBoardInteraction?.(lock > 0 ? fsm.executeDigitOnCell(cell, lock) : fsm.selectCell(cell, { source: 'user', toggleDeselect: true }));
+    activateGridCellKeyboard(Number(cBtn.dataset.cell));
   });
 
   on(deskControls, 'pointerdown', (ev) => {
@@ -916,6 +1027,7 @@ export function createBroadsheetUi(deps = {}) {
     else actions.dispatchControl?.(btn.dataset.ctrl);
   });
 
+  const isEditableTarget = (el) => Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || el.closest?.('[contenteditable="true"]')));
   const modMap = { Shift: 'shift', Control: 'ctrl', Meta: 'meta', Alt: 'alt' };
   on(doc, 'keydown', (ev) => {
     if (modMap[ev.key]) fsm.setModifier(modMap[ev.key], true);
@@ -928,39 +1040,63 @@ export function createBroadsheetUi(deps = {}) {
         if (!ev.shiftKey && doc.activeElement === items[items.length - 1]) { ev.preventDefault(); items[0].focus(); return; }
       }
     }
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
+
+    const cBtn = ev.target?.closest?.('.grid-cell') || null;
+    const cmd = resolveDeskKeyCommand(ev, {
+      keyboardPreset: state.prefs.keyboardPreset || 'standard',
+      singleKeyShortcuts: state.prefs.singleKeyShortcuts !== false,
+      screen: lastScreenRendered,
+      activeDrawer: snap.activeDrawer,
+      paused: snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN,
+      canSkipVictory: snap.deskPhase === DESK_PHASES.VICTORY_RIBBON_SETTLE,
+      isEditable: isEditableTarget(ev.target),
+      onGridCell: Boolean(cBtn),
+    });
+    if (!cmd) return;
+    ev.preventDefault();
+
+    if (cmd.type === 'escape') {
+      if (!byId('pause-restart-confirm')?.hidden) { setHidden('pause-restart-confirm', true); tryFocus(byId('pause-btn-restart')); return; }
+      if (snap.activeDrawer === 'editions' && !byId('editions-confirm-slip')?.hidden) { actions.cancelPendingEdition?.(); return; }
+      if (snap.activeDrawer && snap.activeDrawer !== 'editions') {
+        for (const sid of ['preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) {
+          if (!byId(sid)?.hidden) { setHidden(sid, true); return; }
+        }
+      }
       if (snap.activeDrawer) { actions.closeDrawer?.(); return; }
       if (snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN && snap.explicitPaused) { actions.resume?.(); return; }
-      if (onboardingWhisper && state.consultDock?.kind === 'IDLE') { onboardingWhisper = null; render(); return; }
+      if (!byId('keepsake-share-slip')?.hidden) { setHidden('keepsake-share-slip', true); tryFocus(byId('keepsake-share-btn')); return; }
+      if (onboardingWhisper && state.consultDock?.kind === 'IDLE') { onboardingWhisper = null; render(); focusActiveCell(); return; }
+      if (state.consultDock?.kind === 'PROOFREAD_ERRORS' || state.consultDock?.kind === 'PROOFREAD_CLEAN' || state.consultDock?.kind === 'BOARD_FULL_CONFLICT') {
+        actions.dismissConsult?.(); focusActiveCell(); return;
+      }
       const esc = fsm.handleEscape(); if (esc?.ok) actions.onEscapeHandled?.(esc); return;
     }
-    if (lastScreenRendered !== 'desk' || snap.activeDrawer || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN) return;
-    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
-
-    const k = ev.key, lower = k.toLowerCase(), preset = state.prefs.keyboardPreset || 'standard';
-    const dr = (k === 'ArrowUp' || (preset === 'wasd' && lower === 'w')) ? -1 : ((k === 'ArrowDown' || (preset === 'wasd' && lower === 's')) ? 1 : 0);
-    const dc = (k === 'ArrowLeft' || (preset === 'wasd' && lower === 'a')) ? -1 : ((k === 'ArrowRight' || (preset === 'wasd' && lower === 'd')) ? 1 : 0);
-    if (dr || dc || k === 'Home' || k === 'End') {
-      ev.preventDefault();
-      const cur = snap.selectedCell >= 0 ? snap.selectedCell : 0;
+    if (cmd.type === 'resume') { actions.resume?.(); return; }
+    if (cmd.type === 'skip_victory') { actions.skipVictory?.(); return; }
+    if (cmd.type === 'grid_activate') { activateGridCellKeyboard(Number(cBtn.dataset.cell)); return; }
+    if (cmd.type === 'nav') {
+      const cur = snap.selectedCell >= 0 ? snap.selectedCell : rovingCell;
       let r = CELL_ROW[cur], c = CELL_COL[cur];
-      if (k === 'Home') { c = 0; if (ev.ctrlKey) r = 0; }
-      else if (k === 'End') { c = BOARD_SIZE - 1; if (ev.ctrlKey) r = BOARD_SIZE - 1; }
-      else { r = (r + dr + BOARD_SIZE) % BOARD_SIZE; c = (c + dc + BOARD_SIZE) % BOARD_SIZE; }
+      if (cmd.home) { c = 0; if (cmd.toBoard) r = 0; }
+      else if (cmd.end) { c = BOARD_SIZE - 1; if (cmd.toBoard) r = BOARD_SIZE - 1; }
+      else { r = (r + cmd.dr + BOARD_SIZE) % BOARD_SIZE; c = (c + cmd.dc + BOARD_SIZE) % BOARD_SIZE; }
       const next = r * BOARD_SIZE + c;
       fsm.selectCell(next, { source: 'user', toggleDeselect: false }); cellButtons[next]?.focus({ preventScroll: true }); actions.onBoardInteraction?.({ selectedCell: next }); return;
     }
-    const digit = /^[1-9]$/.test(k) ? Number(k) : (ev.code?.startsWith('Digit') ? Number(ev.code.slice(5)) : 0);
-    if (digit >= 1 && digit <= 9) { ev.preventDefault(); actions.onBoardInteraction?.(fsm.tapDigitPad(digit, { viaShift: ev.shiftKey })); return; }
-    if (k === 'Backspace' || k === 'Delete' || k === '0') { ev.preventDefault(); actions.dispatchControl?.('erase'); return; }
-    if ((ev.ctrlKey || ev.metaKey) && (lower === 'z' || lower === 'y')) { ev.preventDefault(); actions.dispatchControl?.((lower === 'y' || ev.shiftKey) ? 'redo' : 'undo'); return; }
-    if (!state.prefs.singleKeyShortcuts || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    const sMap = { n: 'pencil', z: 'undo', y: 'redo', h: 'hint', c: 'proofread' };
-    if (sMap[lower]) { ev.preventDefault(); actions.dispatchControl?.(sMap[lower]); }
-    else if (lower === 'l') { ev.preventDefault(); fsm.toggleDigitLock(); render(); }
-    else if (lower === 'p') { ev.preventDefault(); actions.pause?.(); }
-    else if (lower === 'm') { ev.preventDefault(); actions.togglePref?.('sfxEnabled'); }
+    if (cmd.type === 'digit') {
+      const res = (cmd.viaShift && snap.selectedCell >= 0)
+        ? fsm.executeDigitOnCell(snap.selectedCell, cmd.digit, { viaShift: true })
+        : fsm.tapDigitPad(cmd.digit, { viaShift: cmd.viaShift });
+      actions.onBoardInteraction?.(res); return;
+    }
+    if (cmd.type === 'erase' || cmd.type === 'undo' || cmd.type === 'redo' || cmd.type === 'pencil' || cmd.type === 'hint' || cmd.type === 'proofread') {
+      actions.dispatchControl?.(cmd.type); return;
+    }
+    if (cmd.type === 'lock_digit') { fsm.toggleDigitLock(); render(); return; }
+    if (cmd.type === 'pause') { actions.pause?.(); return; }
+    if (cmd.type === 'mute') { actions.togglePref?.('sfxEnabled'); return; }
+    if (cmd.type === 'help') { actions.openDrawer?.('colophon', doc.activeElement); return; }
   });
   on(doc, 'keyup', (ev) => { if (modMap[ev.key]) fsm.setModifier(modMap[ev.key], false); });
 

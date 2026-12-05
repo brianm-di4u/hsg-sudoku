@@ -6,6 +6,7 @@ import {
   LIVE_REGION_THROTTLE_MS,
   createLiveAnnouncer,
   formatCellAriaLabel,
+  resolveDeskKeyCommand,
 } from '../src/ui/broadsheet-ui.js';
 
 // ============================================================================
@@ -130,4 +131,112 @@ test('W5-S5-01: createLiveAnnouncer enforces >= 250 ms throttle with burst coale
   assert.equal(announcer.announce('polite', 'New edition whisper').emitted, true);
   assert.equal(announcer.getStats().polite.throttledCount, 3);
   announcer.dispose();
+});
+
+// ============================================================================
+// W6-P-N03: Complete 'Arrows + Numpad' & 'WASD' Presets, Enter/Space Parity,
+//           Global Modifier/Modal/IME/Repeat Guards & WCAG 2.1.4 Single-Key OFF
+// ============================================================================
+
+test('W6-P-N03: Complete Arrows + Numpad preset & Windows Shift+Numpad NumLock guard', () => {
+  const ctx = { keyboardPreset: 'arrows_numpad', singleKeyShortcuts: true, screen: 'desk' };
+
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'ArrowUp' }, ctx), { type: 'nav', dr: -1, dc: 0 });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'Home' }, ctx), { type: 'nav', home: true, toBoard: false });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'End', ctrlKey: true }, ctx), { type: 'nav', end: true, toBoard: true });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '5', code: 'Numpad5' }, ctx), { type: 'digit', digit: 5, viaShift: false });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '0', code: 'Numpad0' }, ctx), { type: 'erase' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '.', code: 'NumpadDecimal' }, ctx), { type: 'erase' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '+', code: 'NumpadAdd' }, ctx), { type: 'pencil' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '*', code: 'NumpadMultiply' }, ctx), { type: 'pencil' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '-', code: 'NumpadSubtract' }, ctx), { type: 'undo' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '/', code: 'NumpadDivide' }, ctx), { type: 'hint' });
+
+  // Repeat guard on Numpad toggle/action operators
+  assert.equal(resolveDeskKeyCommand({ key: '+', code: 'NumpadAdd', repeat: true }, ctx), null);
+  assert.equal(resolveDeskKeyCommand({ key: '/', code: 'NumpadDivide', repeat: true }, ctx), null);
+
+  // Windows Shift+Numpad NumLock inversion guard (e.g. Shift+Numpad1 emitting key='End')
+  assert.equal(resolveDeskKeyCommand({ key: 'End', code: 'Numpad1', shiftKey: true }, ctx), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'ArrowDown', code: 'Numpad2', shiftKey: true }, ctx), null);
+
+  // N and Shift+Digit1-9 remain active via event.code even on shifted symbols
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'n', code: 'KeyN' }, ctx), { type: 'pencil' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '!', code: 'Digit1', shiftKey: true }, ctx), { type: 'digit', digit: 1, viaShift: true });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '(', code: 'Digit9', shiftKey: true }, ctx), { type: 'digit', digit: 9, viaShift: true });
+});
+
+test('W6-P-N03: Complete Left-Handed WASD preset (WASD/Q/E/R/T/F/G/X/P/M/?)', () => {
+  const ctx = { keyboardPreset: 'wasd', singleKeyShortcuts: true, screen: 'desk' };
+
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'w' }, ctx), { type: 'nav', dr: -1, dc: 0 });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 's' }, ctx), { type: 'nav', dr: 1, dc: 0 });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'a' }, ctx), { type: 'nav', dr: 0, dc: -1 });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'd' }, ctx), { type: 'nav', dr: 0, dc: 1 });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'q' }, ctx), { type: 'pencil' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'e' }, ctx), { type: 'erase' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'r' }, ctx), { type: 'undo' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 't' }, ctx), { type: 'redo' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'f' }, ctx), { type: 'hint' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'g' }, ctx), { type: 'proofread' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'x' }, ctx), { type: 'lock_digit' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'p' }, ctx), { type: 'pause' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'm' }, ctx), { type: 'mute' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: '?' }, ctx), { type: 'help' });
+
+  // Repeat guard on WASD non-repeating actions
+  for (const k of ['q', 'f', 'g', 'x', 'p', 'm', '?']) {
+    assert.equal(resolveDeskKeyCommand({ key: k, repeat: true }, ctx), null, `WASD repeat blocked on ${k}`);
+  }
+});
+
+test('W6-P-N03: Global modifier/modal/editable/IME guards (Ctrl+C safe), Enter/Space gridcell & WCAG 2.1.4 Single-Key OFF', () => {
+  const std = { keyboardPreset: 'standard', singleKeyShortcuts: true, screen: 'desk' };
+
+  // Global modifier guard blocks Ctrl/Cmd+C -> Proofread and all browser chords except Undo/Redo & Ctrl+Home/End
+  assert.equal(resolveDeskKeyCommand({ key: 'c', code: 'KeyC', ctrlKey: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'c', code: 'KeyC', metaKey: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'h', code: 'KeyH', ctrlKey: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'p', code: 'KeyP', ctrlKey: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'n', code: 'KeyN', ctrlKey: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'ArrowLeft', altKey: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: '1', code: 'Digit1', ctrlKey: true }, std), null);
+
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'z', code: 'KeyZ', ctrlKey: true }, std), { type: 'undo' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'z', code: 'KeyZ', metaKey: true, shiftKey: true }, std), { type: 'redo' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'y', code: 'KeyY', ctrlKey: true }, std), { type: 'redo' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'Home', ctrlKey: true }, std), { type: 'nav', home: true, toBoard: true });
+
+  // IME composition, editable fields, open drawers & Pause Curtain guards
+  assert.equal(resolveDeskKeyCommand({ key: 'c', isComposing: true }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: '5', keyCode: 229 }, std), null);
+  assert.equal(resolveDeskKeyCommand({ key: 'c' }, { ...std, isEditable: true }), null);
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'Escape' }, { ...std, isEditable: true }), { type: 'escape' });
+  assert.equal(resolveDeskKeyCommand({ key: '5', code: 'Digit5' }, { ...std, activeDrawer: 'pressroom' }), null);
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'Escape' }, { ...std, activeDrawer: 'pressroom' }), { type: 'escape' });
+  assert.equal(resolveDeskKeyCommand({ key: '5', code: 'Digit5' }, { ...std, paused: true }), null);
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'p' }, { ...std, paused: true }), { type: 'resume' });
+  assert.equal(resolveDeskKeyCommand({ key: 'p', repeat: true }, { ...std, paused: true }), null);
+
+  // Enter/Space strictly activates gridcells when focused on role="gridcell"
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'Enter' }, { ...std, onGridCell: true }), { type: 'grid_activate', key: 'Enter' });
+  assert.deepEqual(resolveDeskKeyCommand({ key: ' ' }, { ...std, onGridCell: true }), { type: 'grid_activate', key: ' ' });
+  assert.equal(resolveDeskKeyCommand({ key: 'Enter' }, { ...std, onGridCell: false }), null);
+
+  // WCAG 2.1.4 Single-Key Shortcuts: OFF disables ALL single-letter triggers while preserving Arrows/Digits/Erase/Enter/Space/Esc/Ctrl+Z/Y
+  for (const preset of ['standard', 'wasd', 'arrows_numpad']) {
+    const off = { keyboardPreset: preset, singleKeyShortcuts: false, screen: 'desk', onGridCell: true };
+    for (const ch of ['n', 'h', 'c', 'l', 'p', 'm', 'u', 'z', 'y', 'w', 'a', 's', 'd', 'q', 'e', 'r', 't', 'f', 'g', 'x', '?']) {
+      assert.equal(resolveDeskKeyCommand({ key: ch }, off), null, `Single-Key OFF must disable "${ch}" in ${preset}`);
+    }
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'ArrowRight' }, off), { type: 'nav', dr: 0, dc: 1 });
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'Home' }, off), { type: 'nav', home: true, toBoard: false });
+    assert.deepEqual(resolveDeskKeyCommand({ key: '7', code: 'Digit7' }, off), { type: 'digit', digit: 7, viaShift: false });
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'Backspace' }, off), { type: 'erase' });
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'Enter' }, off), { type: 'grid_activate', key: 'Enter' });
+    assert.deepEqual(resolveDeskKeyCommand({ key: ' ' }, off), { type: 'grid_activate', key: ' ' });
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'Escape' }, off), { type: 'escape' });
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'z', code: 'KeyZ', ctrlKey: true }, off), { type: 'undo' });
+    assert.deepEqual(resolveDeskKeyCommand({ key: 'y', code: 'KeyY', ctrlKey: true }, off), { type: 'redo' });
+  }
 });
