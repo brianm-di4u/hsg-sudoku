@@ -193,6 +193,7 @@ function triggerVisit1WhisperIfEligible() {
 function syncOnboardingForActiveIssue() {
   idleElapsedMs = 0;
   visit1WhisperShown = false;
+  ui.resetAnnouncer();
   ui.setOnboardingWhisper(null);
   ui.setRung2Pulse(false);
   const st = gs.getState();
@@ -281,6 +282,7 @@ function enterDesk(opts = {}) {
   else { uim.startCoverFold(rigContext.animClockMs); pumpUiLoop(); }
   syncOnboardingForActiveIssue();
   refreshDesk();
+  ui.focusActiveCell(fsm.getSnapshot().selectedCell);
   return res;
 }
 
@@ -456,10 +458,21 @@ const ui = createBroadsheetUi({
       else if (id === 'proofread') ACTS.proofread();
     },
     advanceHint: () => { if (gs.advanceHintToExplain()?.ok) { fsm.openHintInspect({ stage: 2, compactSheet: true }); refreshDesk(); } },
-    collapseHintToPad: () => { fsm.collapseHintToLivePad(); refreshDesk(); },
+    collapseHintToPad: () => {
+      const s2 = gs.getState().consultDock?.hint?.stage2;
+      const targetCell = s2?.targetCells?.[0] ?? s2?.proofCells?.[0] ?? fsm.getSnapshot().selectedCell;
+      fsm.collapseHintToLivePad();
+      if (Number.isInteger(targetCell) && targetCell >= 0) fsm.selectCell(targetCell, { source: 'user', toggleDeselect: false });
+      refreshDesk();
+      ui.focusActiveCell(targetCell);
+    },
     reopenHintFromSwap: () => { const dk = gs.getState().consultDock; if (dk?.kind === 'HINT_A') { fsm.openHintInspect({ stage: dk.stage || 1, compactSheet: true }); ui.render(currentScreen); } },
     resolveTabConflict: (ch) => { gs.resolveTabConflict(ch); fsm.syncBoardActors(gs.getState()); refreshDesk(); },
-    onEscapeHandled: (esc) => { if (esc.dismissed === 'hint_b') gs.dismissConsultDock(); refreshDesk(); },
+    onEscapeHandled: (esc) => {
+      if (esc.dismissed === 'hint_b') gs.dismissConsultDock();
+      refreshDesk();
+      if (esc.dismissed === 'hint_a' || esc.dismissed === 'hint_b') ui.focusActiveCell(fsm.getSnapshot().selectedCell);
+    },
   },
 });
 
