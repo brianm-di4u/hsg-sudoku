@@ -340,7 +340,7 @@ export function createBroadsheetUi(deps = {}) {
     const isHintB = snap.deskPhase === DESK_PHASES.HINT_INSPECT_B && state.consultDock?.kind === 'HINT_A';
     const isWhisperSwap = !isSolved && !isHintB && Boolean(onboardingWhisper) && state.consultDock?.kind === 'IDLE' && (currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || isLand) && spareH < 18;
     const showSwap = !isSolved && (isHintB || isWhisperSwap), swapKind = isHintB ? 'hint' : 'whisper';
-    const swapText = isHintB ? (state.consultDock.hint?.stage1?.text || 'Smart Hint active — tap to reopen') : (onboardingWhisper?.text || '');
+    const swapText = isHintB ? (state.consultDock.hint?.stage1?.nudgeText || state.consultDock.hint?.summary || 'Smart Hint active — tap to reopen') : (onboardingWhisper?.text || '');
 
     setHidden('active-header-bar', isSolved || showSwap); setHidden('header-swap-ribbon', !showSwap); setHidden('solved-ribbon', !isSolved);
     setHidden('landscape-active-bar', !isLand || isSolved || showSwap); setHidden('landscape-swap-ribbon', !isLand || !showSwap); setHidden('landscape-solved-ribbon', !isLand || !isSolved);
@@ -396,10 +396,21 @@ export function createBroadsheetUi(deps = {}) {
       return;
     }
     if (dk.kind === 'HINT_A' && dk.hint) {
+      const h = dk.hint;
+      if (h.kind === 'stage0') {
+        const btns = h.stage0Kind === 'stale_notes'
+          ? [[h.applyLabel || 'Repair Notes', 'btn-primary-sm', () => actions.applyHint?.()], ['Dismiss', '', () => actions.dismissConsult?.()]]
+          : (h.isContradiction
+            ? [['Jump to Clash', 'btn-primary-sm', () => actions.jumpToFirstClash?.()], ['Proofread Board', '', () => actions.proofread?.()]]
+            : [['Continue', '', () => actions.dismissConsult?.()]]);
+        mountDock('HINT_A', 'COPY-EDITOR DIAGNOSTIC', h.summary || '', h.detail || '', btns);
+        return;
+      }
       const s2 = (dk.stage || 1) >= 2;
-      mountDock('HINT_A', `SMART HINT · ${dk.hint.techniqueLabel || 'DEDUCTION'}`, s2 ? (dk.hint.stage2?.text || dk.hint.stage1?.text || '') : (dk.hint.stage1?.text || ''),
+      mountDock('HINT_A', `SMART HINT · ${h.techniqueLabel || 'DEDUCTION'}`,
+        s2 ? (h.stage2?.explainText || h.stage1?.nudgeText || '') : (h.stage1?.nudgeText || ''),
         s2 ? 'Applying this step inscribes the deduction on your sheet.' : '',
-        [s2 ? ['Apply Step', 'btn-primary-sm', () => actions.applyHint?.()] : ['Explain Why', 'btn-primary-sm', () => actions.advanceHint?.()], ['Let Me Try', '', () => actions.collapseHintToPad?.()]]);
+        [s2 ? [h.stage3?.applyLabel || 'Apply Step', 'btn-primary-sm', () => actions.applyHint?.()] : ['Explain Why', 'btn-primary-sm', () => actions.advanceHint?.()], ['Let Me Try', '', () => actions.collapseHintToPad?.()]]);
     } else if (dk.kind === 'PROOFREAD_ERRORS') {
       const n = dk.wrongCells?.length || 0;
       mountDock('PROOFREAD_ERRORS', 'EDITORIAL PROOFREAD', `${n} ${n === 1 ? 'square does' : 'squares do'} not match the press proof. Marked with copper proofread carets.`, '',
@@ -419,7 +430,10 @@ export function createBroadsheetUi(deps = {}) {
     setHidden('whisper-strip', !whisper); if (whisper) setText('whisper-strip-text', whisper);
 
     if (deskControls) {
-      deskControls.hidden = isSolved || (snap.deskPhase === DESK_PHASES.HINT_INSPECT_A && currentMetrics?.hintDockMode === 'two_state');
+      const dkKind = state.consultDock?.kind || 'IDLE';
+      const activeConsultCard = (dkKind === 'HINT_A' && snap.deskPhase === DESK_PHASES.HINT_INSPECT_A)
+        || dkKind === 'PROOFREAD_ERRORS' || dkKind === 'PROOFREAD_CLEAN' || dkKind === 'BOARD_FULL_CONFLICT';
+      deskControls.hidden = isSolved || (activeConsultCard && currentMetrics?.hintDockMode === 'two_state');
       const lp = fsm.getLongPressState(), dep = snap.depressedControl;
       for (let d = 1; d <= 9; d++) {
         const btn = ctrlButtons.get(`digit:${d}`); if (!btn) continue;

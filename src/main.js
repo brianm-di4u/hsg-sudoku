@@ -132,7 +132,8 @@ function computeAndApplyLayout(force = false) {
 }
 
 function serializeLayoutMetrics() {
-  const { cellRect: _a, zoneCRect: _b, voronoiRect: _c, colX, rowY, ...rest } = currentMetrics || computeAndApplyLayout(true);
+  const m = computeAndApplyLayout(false);
+  const { cellRect: _a, zoneCRect: _b, voronoiRect: _c, colX, rowY, ...rest } = m;
   return { ...rest, colX: Array.from(colX), rowY: Array.from(rowY) };
 }
 
@@ -438,13 +439,13 @@ gs.saveManager.attachLifecycle(win, doc, {
   onStorageEvent: (ev) => { if (gs.handleStorageEvent(ev)) { fsm.syncBoardActors(gs.getState()); refreshDesk(); } },
 });
 
-function handleResizeEvent() {
+function handleResizeEvent(ev) {
   const vw = Math.max(240, Math.round(win?.visualViewport?.width || win?.innerWidth || 1280));
   const vh = Math.max(240, Math.round(win?.visualViewport?.height || win?.innerHeight || 800));
-  const widthChanged = vw !== lastViewportW, heightDelta = Math.abs(vh - lastViewportH);
+  const isVvToolbarBounce = ev?.target === win?.visualViewport && vw === lastViewportW && Math.abs(vh - lastViewportH) <= 120;
   const applyNow = () => { resizeHeightTimer = null; fsm.runSystemBarrier('resize'); computeAndApplyLayout(false); refreshDesk(); };
-  if (widthChanged || heightDelta > 120) { if (resizeHeightTimer) { clearTimeout(resizeHeightTimer); resizeHeightTimer = null; } applyNow(); }
-  else if (heightDelta > 0) { if (resizeHeightTimer) clearTimeout(resizeHeightTimer); resizeHeightTimer = setTimeout(applyNow, 100); resizeHeightTimer?.unref?.(); }
+  if (!isVvToolbarBounce) { if (resizeHeightTimer) { clearTimeout(resizeHeightTimer); resizeHeightTimer = null; } applyNow(); }
+  else if (vh !== lastViewportH) { if (resizeHeightTimer) clearTimeout(resizeHeightTimer); resizeHeightTimer = setTimeout(applyNow, 100); resizeHeightTimer?.unref?.(); }
 }
 
 win?.addEventListener?.('resize', handleResizeEvent);

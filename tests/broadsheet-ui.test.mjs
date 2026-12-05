@@ -412,4 +412,141 @@ export const tests = [
       });
     },
   },
+  {
+    name: 'W6-P-N04: Cover+Banner 320x568/375x553 compression, compact Landscape chips, Band-3 768x541 Large-Print dock & <517px fallback',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.state();
+
+      // 1. Standard 320x568 Cover: T-01 clamp(17px,5.4vw,24px), woodcut <= 36px, 0px scroll
+      await t.page.setViewportSize({ width: 320, height: 568 });
+      const c320 = await t.page.evaluate(() => {
+        const titleSize = parseFloat(getComputedStyle(document.getElementById('cover-masthead')).fontSize);
+        const woodH = document.getElementById('cover-engraving-slot').getBoundingClientRect().height;
+        const sheetH = document.querySelector('.cover-sheet').getBoundingClientRect().height;
+        return {
+          titleSize, woodH, sheetH,
+          scrollY: document.documentElement.scrollHeight - window.innerHeight,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      t.expect(c320.titleSize >= 17 && c320.titleSize <= 24.5, `320x568 T-01 title clamped 17..24px (${c320.titleSize.toFixed(1)}px)`);
+      t.expect(c320.woodH <= 36.5, `320x568 Cover woodcut <= 36px (${c320.woodH.toFixed(1)}px)`);
+      t.expect(c320.scrollY <= 1 && c320.overflowX <= 0, `320x568 Cover fits with 0px scroll (sy=${c320.scrollY}, ox=${c320.overflowX})`);
+
+      // 2. Decision-1 Forward-Schema Wire Banner (schemaVersion: 99) replacing woodcut on 320x568, 375x553 & 640x360
+      await t.page.evaluate(() => {
+        localStorage.setItem('hsg-sudoku:save:v1', JSON.stringify({
+          schemaVersion: 99, revision: 1, tabId: 'future', updatedAt: Date.now(),
+        }));
+      });
+      await t.page.reload({ waitUntil: 'load' });
+      await t.state();
+
+      for (const [w, h] of [[320, 568], [375, 553]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        const bRes = await t.page.evaluate(() => {
+          const woodHidden = document.getElementById('cover-engraving-slot').hidden;
+          const wireVisible = !document.getElementById('cover-wire-banner').hidden;
+          const sheetH = Math.round(document.querySelector('.cover-sheet').getBoundingClientRect().height);
+          return {
+            woodHidden, wireVisible, sheetH,
+            scrollY: document.documentElement.scrollHeight - window.innerHeight,
+            overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        t.equal(bRes.woodHidden, true, `${w}x${h}: Decision-1 Wire Banner replaces Cover woodcut`);
+        t.equal(bRes.wireVisible, true, `${w}x${h}: Decision-1 Wire Banner visible`);
+        t.expect(bRes.sheetH <= 510, `${w}x${h}: Cover+Banner height <= 510px (${bRes.sheetH}px)`);
+        t.expect(bRes.scrollY <= 1 && bRes.overflowX <= 0, `${w}x${h}: Cover+Banner 0px scroll (sy=${bRes.scrollY}, ox=${bRes.overflowX})`);
+      }
+      await t.shot('w6pn04-cover-banner-375x553');
+
+      // 3. Compact Landscape Cover (640x360, vw<720px): all 3 compact chips on one 44px row + left-col Banner <= 296px
+      await t.page.setViewportSize({ width: 640, height: 360 });
+      await t.game('act', 'setPrefs', { pureNewsprint: true });
+      const lc = await t.page.evaluate(() => {
+        const chips = ['chip-relaxed', 'chip-pure', 'chip-night'].map((id) => {
+          const el = document.getElementById(id);
+          const r = el.getBoundingClientRect();
+          const visLabel = Array.from(el.querySelectorAll('span')).find((s) => getComputedStyle(s).display !== 'none')?.textContent.trim();
+          return { id, top: Math.round(r.top), h: Math.round(r.height), label: visLabel };
+        });
+        const brandColH = Math.round(document.querySelector('.cover-col-brand').getBoundingClientRect().height);
+        return {
+          chips, brandColH,
+          scrollY: document.documentElement.scrollHeight - window.innerHeight,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      t.equal(lc.chips.map((c) => c.label).join(','), 'Relaxed,Pure,Night', '640x360 compact landscape chips show Relaxed/Pure/Night');
+      t.expect(Math.max(...lc.chips.map((c) => c.top)) - Math.min(...lc.chips.map((c) => c.top)) <= 2, 'All 3 landscape Cover chips sit on one 44px row');
+      t.expect(lc.brandColH <= 296, `640x360 landscape left-column Banner <= 296px (${lc.brandColH}px)`);
+      t.expect(lc.scrollY <= 1 && lc.overflowX <= 0, `640x360 landscape Cover+Banner 0px scroll (sy=${lc.scrollY}, ox=${lc.overflowX})`);
+      await t.shot('w6pn04-cover-landscape-640x360');
+
+      // Clear forward-schema test seed and reload cleanly
+      await t.page.evaluate(() => localStorage.removeItem('hsg-sudoku:save:v1'));
+      await t.page.reload({ waitUntil: 'load' });
+      await t.state();
+
+      // 4. Band-3 768x541 Stacked Portrait Tablet with Large Print 1.25x & Hint State-A
+      await t.page.setViewportSize({ width: 768, height: 541 });
+      await t.game('newGame', { mode: 'classic', tier: 'easy' });
+      await t.game('act', 'setPrefs', { largePrint: true });
+      await t.game('act', 'hint');
+      await t.shot('w6pn04-tablet-768x541-largeprint-hint');
+      const tab = await t.page.evaluate(() => {
+        const shellPadTop = parseFloat(getComputedStyle(document.getElementById('app-shell')).paddingTop);
+        const dock = document.getElementById('consult-dock');
+        const prose = document.querySelector('.consult-prose-scroll');
+        const ctas = Array.from(document.querySelectorAll('#consult-actions button'));
+        return {
+          bp: window.__game.layoutMetrics().breakpoint,
+          shellPadTop,
+          dockVisible: !dock.hidden,
+          bodyText: document.getElementById('consult-body').textContent.trim(),
+          proseOverflowY: getComputedStyle(prose).overflowY,
+          ctaCount: ctas.length,
+          allCtasPinnedInView: ctas.every((b) => {
+            const r = b.getBoundingClientRect();
+            return r.height >= 43.5 && r.bottom <= window.innerHeight + 1;
+          }),
+          scrollY: document.documentElement.scrollHeight - window.innerHeight,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      t.equal(tab.bp, 'tablet_portrait', '768x541 classifies as Band-3 tablet_portrait');
+      t.equal(tab.shellPadTop, 4, 'Band-3 768x541 clamps veranda top margin to 4px');
+      t.equal(tab.dockVisible, true, 'Hint State-A Consult Dock visible on 768x541');
+      t.expect(tab.bodyText.length > 10, `Hint State-A renders real nudge prose ("${tab.bodyText}")`);
+      t.equal(tab.proseOverflowY, 'auto', 'Band-3 State-A prose has overflow-y: auto');
+      t.expect(tab.ctaCount >= 2 && tab.allCtasPinnedInView, 'Band-3 Large-Print 1.25x CTAs stay >=44px and unclipped inside viewport');
+      t.expect(tab.scrollY <= 1 && tab.overflowX <= 0, `768x541 Large Print 1.25x fits with 0px scroll (sy=${tab.scrollY}, ox=${tab.overflowX})`);
+      await t.game('act', 'setPrefs', { largePrint: false });
+      await t.game('act', 'dismissConsult');
+
+      // 5. Band-4 <517px split-screen emergency board scale-down (375x505) & <500px graceful scroll (375x480)
+      await t.page.setViewportSize({ width: 375, height: 553 });
+      const lm553 = await t.game('layoutMetrics');
+      t.equal(lm553.emergencyCompact, false, '375x553 (>=517px) does NOT trigger emergency board scale-down');
+      t.expect(lm553.cellCss >= 33, `375x553 preserves cellCss >= 33px (${lm553.cellCss}px)`);
+
+      await t.page.setViewportSize({ width: 375, height: 505 });
+      const lm505 = await t.game('layoutMetrics');
+      t.equal(lm505.emergencyCompact, true, '375x505 (<517px) permits Band-4 emergency board scale-down');
+      t.expect(lm505.cellCss >= 24 && lm505.cellCss < 33, `375x505 emergency cellCss in [24..32] (${lm505.cellCss}px)`);
+
+      await t.page.setViewportSize({ width: 375, height: 480 });
+      await t.game('layoutMetrics');
+      const fb480 = await t.page.evaluate(() => ({
+        scrollFallback: document.documentElement.dataset.scrollFallback,
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        minKeyH: Math.min(...Array.from(document.querySelectorAll('#desk-controls button')).map((b) => b.getBoundingClientRect().height)),
+      }));
+      t.equal(fb480.scrollFallback, 'true', '375x480 (<500px) engages graceful vertical scroll fallback');
+      t.expect(fb480.overflowX <= 0, '375x480 keeps zero horizontal overflow');
+      t.expect(fb480.minKeyH >= 43.5, `375x480 preserves >=44px external controls (${fb480.minKeyH.toFixed(1)}px)`);
+    },
+  },
 ];
