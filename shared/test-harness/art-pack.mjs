@@ -4,158 +4,567 @@
 //   node shared/test-harness/art-pack.mjs <gameDir> [--only name1,name2] [--from-assets]
 //
 // Reads <gameDir>/art-src/art.json:
-//   { "quality": 0.82, "items": [ { "name": "court-qh", "src": "court-qh.png", "w": 420, "h": 588,
-//       "fit": "cover"|"contain", "crop": [x, y, w, h] (0..1, optional), "keyWhite": 0..60 (optional),
-//       "quality": 0.85 (optional) } ] }
+//   { "quality": 0.82, "items": [ { "name": "masthead-engraving", "src": "raw/masthead-engraving.png",
+//       "w": 960, "h": 180, "fit": "contain"|"cover", "crop": [x, y, w, h] (0..1, optional),
+//       "keyWhite": 0..60 (optional), "keyPaperLuma": true|{...} (optional),
+//       "trim": true (optional), "quality": 0.84 (optional) } ] }
 // Writes <gameDir>/assets/<name>.webp, <gameDir>/assets/manifest.json and a review contact
 // sheet at <gameDir>/art-src/sheet.png (open it with the Read tool).
 // --from-assets falls back to existing <gameDir>/assets/<name>.webp whenever raw art-src/<src>
 // masters are absent (preserving exact bytes if dimensions match and no crop is requested).
-// keyWhite turns near-white background connected to the image edge into transparency (for motifs
-// generated on flat white); the value is the per-channel tolerance below 255.
+// keyWhite turns near-white background connected to the image edge into transparency.
+// keyPaperLuma (WF-6 Section 3.2 / CD-WF6-05) globally keys studio-white interior & exterior paper
+// counters (chroma <= 36 && Y >= 230, smooth ramp Y in [205..230]), performs pre-halving RGB ink
+// defringing rgb_ink = clamp((rgb - (1 - a) * 255) / a, 0, 255) with opaque-neighbor clamping
+// when a < 0.15 BEFORE 2:1 halving, and audits the packed WebP writing opaquePaperInteriorPx.
 
-import { chromium } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
-const args = process.argv.slice(2);
-const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only');
-const only = (() => { const i = args.indexOf('--only'); return i >= 0 ? args[i + 1].split(',') : null; })();
-const fromAssets = args.includes('--from-assets');
-if (!target) { console.error('usage: node shared/test-harness/art-pack.mjs <gameDir> [--only a,b] [--from-assets]'); process.exit(2); }
 
-const gameDir = path.resolve(ROOT, target);
-const srcDir = path.join(gameDir, 'art-src');
-const outDir = path.join(gameDir, 'assets');
-const spec = JSON.parse(fs.readFileSync(path.join(srcDir, 'art.json'), 'utf8'));
-fs.mkdirSync(outDir, { recursive: true });
-const manPath = path.join(outDir, 'manifest.json');
-const manifest = fs.existsSync(manPath) ? JSON.parse(fs.readFileSync(manPath, 'utf8')) : {};
+export const KEY_PAPER_LUMA_DEFAULTS = Object.freeze({
+  maxChroma: 36,
+  yClear: 230,
+  yRampStart: 205,
+  minAlphaForUnmatte: 0.15,
+  auditAlphaMin: 12,
+  auditYMin: 225,
+  auditMaxChroma: 40,
+});
 
-const browser = await chromium.launch();
-const page = await browser.newPage();
-await page.setContent('<!doctype html><body></body>');
+// WF-3 Section 2C hue-preserving Night Lamp woodcut <feColorMatrix> (sRGB).
+export const NIGHT_WOODCUT_MATRIX = Object.freeze([
+  0.3917, -1.0370, -0.1047, 0, 0.94,
+  -0.3083, -0.3370, -0.1047, 0, 0.91,
+  -0.3083, -1.0370, 0.5953, 0, 0.85,
+  0, 0, 0, 1, 0,
+]);
 
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
-let failed = 0;
-for (const it of spec.items) {
-  if (only && !only.includes(it.name)) continue;
-  let file = path.join(srcDir, it.src);
-  let fallback = false;
-  if (!fs.existsSync(file)) {
-    const packed = path.join(outDir, it.name + '.webp');
-    if (fromAssets && fs.existsSync(packed)) { file = packed; fallback = true; }
-    else { console.log(`  missing  ${it.name} (${it.src})`); failed++; continue; }
+export function resolveKeyPaperLumaOpts(opt) {
+  if (!opt) return null;
+  if (typeof opt === 'object') {
+    return {
+      maxChroma: Number.isFinite(opt.maxChroma) ? opt.maxChroma : KEY_PAPER_LUMA_DEFAULTS.maxChroma,
+      yClear: Number.isFinite(opt.yClear) ? opt.yClear : KEY_PAPER_LUMA_DEFAULTS.yClear,
+      yRampStart: Number.isFinite(opt.yRampStart) ? opt.yRampStart : KEY_PAPER_LUMA_DEFAULTS.yRampStart,
+      minAlphaForUnmatte: Number.isFinite(opt.minAlphaForUnmatte)
+        ? opt.minAlphaForUnmatte
+        : KEY_PAPER_LUMA_DEFAULTS.minAlphaForUnmatte,
+    };
   }
-  const url = `data:${MIME[path.extname(file).toLowerCase()] || 'image/png'};base64,` + fs.readFileSync(file).toString('base64');
-  if (fallback && !it.crop) {
-    const dim = await page.evaluate(async (u) => { const im = new Image(); im.src = u; await im.decode(); return { w: im.naturalWidth, h: im.naturalHeight }; }, url);
-    if (dim.w === it.w && dim.h === it.h) {
-      const bytes = fs.statSync(file).size;
-      manifest[it.name] = { file: it.name + '.webp', w: it.w, h: it.h, bytes };
-      console.log(`  kept     ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(bytes / 1024).toFixed(1)} KB (from assets)`);
+  return {
+    maxChroma: KEY_PAPER_LUMA_DEFAULTS.maxChroma,
+    yClear: KEY_PAPER_LUMA_DEFAULTS.yClear,
+    yRampStart: KEY_PAPER_LUMA_DEFAULTS.yRampStart,
+    minAlphaForUnmatte: KEY_PAPER_LUMA_DEFAULTS.minAlphaForUnmatte,
+  };
+}
+
+// Pure pixel-buffer implementation of WF-6 Section 3.2 keyPaperLuma + pre-halving RGB ink defringing.
+// Mutates RGBA Uint8ClampedArray `data` in-place (width W x height H) and returns diagnostic counts.
+export function applyKeyPaperLumaPixels(data, W, H, rawOpts = true) {
+  const opts = resolveKeyPaperLumaOpts(rawOpts) || KEY_PAPER_LUMA_DEFAULTS;
+  const maxChroma = opts.maxChroma;
+  const yClear = opts.yClear;
+  const yRampStart = opts.yRampStart;
+  const rampSpan = Math.max(1, yClear - yRampStart);
+  const minAlpha = opts.minAlphaForUnmatte;
+  const totalPx = W * H;
+
+  const origR = new Uint8Array(totalPx);
+  const origG = new Uint8Array(totalPx);
+  const origB = new Uint8Array(totalPx);
+  const rampIndices = [];
+  let keyedTransparentPx = 0;
+  let opaqueInkPx = 0;
+
+  // Pass 1: Global Rec.709 luminance + chroma keying across both exterior and interior paper counters.
+  for (let i = 0; i < totalPx; i++) {
+    const o = i * 4;
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    const aOrig = data[o + 3];
+    origR[i] = r;
+    origG[i] = g;
+    origB[i] = b;
+
+    if (aOrig === 0) {
+      keyedTransparentPx++;
       continue;
     }
-  }
-  const b64 = await page.evaluate(async ({ url, it, q }) => {
-    const img = new Image(); img.src = url; await img.decode();
-    const [cx, cy, cw, chh] = it.crop || [0, 0, 1, 1];
-    let sx = cx * img.naturalWidth, sy = cy * img.naturalHeight, sw = cw * img.naturalWidth, sh = chh * img.naturalHeight;
-    let src = document.createElement('canvas'); src.width = Math.round(sw); src.height = Math.round(sh);
-    src.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, src.width, src.height);
-    if (it.keyWhite) {
-      // Flood-fill from the border through near-white pixels, then feather and 1 px defringe the alpha edge (WF-3 §1.3).
-      const g = src.getContext('2d'), W = src.width, H = src.height, d = g.getImageData(0, 0, W, H), p = d.data;
-      const lim = 255 - it.keyWhite, seen = new Uint8Array(W * H), stack = [];
-      const white = (i) => p[i * 4] >= lim && p[i * 4 + 1] >= lim && p[i * 4 + 2] >= lim;
-      for (let x = 0; x < W; x++) stack.push(x, (H - 1) * W + x);
-      for (let y = 0; y < H; y++) stack.push(y * W, y * W + W - 1);
-      while (stack.length) {
-        const i = stack.pop(); if (seen[i] || !white(i)) continue; seen[i] = 1;
-        const x = i % W, y = (i / W) | 0;
-        if (x > 0) stack.push(i - 1); if (x < W - 1) stack.push(i + 1);
-        if (y > 0) stack.push(i - W); if (y < H - 1) stack.push(i + W);
-      }
-      const edgePx = [];
-      for (let i = 0; i < W * H; i++) {
-        if (seen[i]) { p[i * 4 + 3] = 0; continue; }
-        const x = i % W, y = (i / W) | 0;
-        const edge = (x > 0 && seen[i - 1]) || (x < W - 1 && seen[i + 1]) || (y > 0 && seen[i - W]) || (y < H - 1 && seen[i + W]);
-        if (edge) {
-          const m = Math.min(p[i * 4], p[i * 4 + 1], p[i * 4 + 2]);
-          p[i * 4 + 3] = Math.min(255, Math.round((255 - m) * 255 / (255 - lim + 1)));
-          edgePx.push(i);
-        }
-      }
-      // 1 px interior-color defringe replaces white matte halo on semi-transparent edge pixels.
-      for (const i of edgePx) {
-        const x = i % W, y = (i / W) | 0;
-        let r = 0, gr = 0, b = 0, n = 0;
-        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-          const nx = x + dx, ny = y + dy;
-          if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-          const j = ny * W + nx;
-          if (!seen[j] && p[j * 4 + 3] === 255) { r += p[j * 4]; gr += p[j * 4 + 1]; b += p[j * 4 + 2]; n++; }
-        }
-        if (n) { p[i * 4] = Math.round(r / n); p[i * 4 + 1] = Math.round(gr / n); p[i * 4 + 2] = Math.round(b / n); }
-      }
-      g.putImageData(d, 0, 0);
-    }
-    if (it.trim) {
-      // Crop to the visible (alpha > 8) bounding box so every motif fills its box the same way.
-      const g = src.getContext('2d'), W = src.width, H = src.height, p = g.getImageData(0, 0, W, H).data;
-      let x0 = W, y0 = H, x1 = -1, y1 = -1;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (p[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      if (x1 > x0 && y1 > y0) {
-        const c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
-        c.getContext('2d').drawImage(src, -x0, -y0); src = c;
-      }
-    }
-    // Fit, then halve repeatedly so the final resample is never more than 2:1 (sharper than one big step).
-    const W = it.w, H = it.h, fit = it.fit || 'cover';
-    const s = fit === 'cover' ? Math.max(W / src.width, H / src.height) : Math.min(W / src.width, H / src.height);
-    const targetW = src.width * s;
-    while (src.width / 2 >= targetW) {
-      const c = document.createElement('canvas'); c.width = Math.ceil(src.width / 2); c.height = Math.ceil(src.height / 2);
-      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height); src = c;
-    }
-    const out = document.createElement('canvas'); out.width = W; out.height = H;
-    const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
-    const k = fit === 'cover' ? Math.max(W / src.width, H / src.height) : Math.min(W / src.width, H / src.height);
-    const dw = src.width * k, dh = src.height * k;
-    g.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    return out.toDataURL('image/webp', q).split(',')[1];
-  }, { url, it, q: it.quality || spec.quality || 0.82 });
-  const buf = Buffer.from(b64, 'base64');
-  fs.writeFileSync(path.join(outDir, it.name + '.webp'), buf);
-  manifest[it.name] = { file: it.name + '.webp', w: it.w, h: it.h, bytes: buf.length };
-  console.log(`  packed   ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(buf.length / 1024).toFixed(1)} KB`);
-}
-// Drop entries whose items were removed from the spec.
-for (const k of Object.keys(manifest)) if (!spec.items.some((i) => i.name === k)) delete manifest[k];
-fs.writeFileSync(manPath, JSON.stringify(manifest, null, 1) + '\n');
-const total = Object.values(manifest).reduce((a, m) => a + m.bytes, 0);
-console.log(`  total    ${Object.keys(manifest).length} assets, ${(total / 1024 / 1024).toFixed(2)} MB`);
 
-// Contact sheet: every packed asset on a checkerboard, labelled.
-const names = Object.keys(manifest).sort();
-const cells = names.map((n) => ({ n, url: 'data:image/webp;base64,' + fs.readFileSync(path.join(outDir, manifest[n].file)).toString('base64') }));
-const sheet = await page.evaluate(async (cells) => {
-  const cw = 200, chh = 230, cols = Math.min(6, Math.max(1, cells.length)), rows = Math.ceil(cells.length / cols);
-  const c = document.createElement('canvas'); c.width = cols * cw; c.height = Math.max(1, rows) * chh;
-  const g = c.getContext('2d');
-  for (let y = 0; y < c.height; y += 10) for (let x = 0; x < c.width; x += 10) { g.fillStyle = ((x + y) / 10) % 2 ? '#d8d8d8' : '#f2f2f2'; g.fillRect(x, y, 10, 10); }
-  for (let i = 0; i < cells.length; i++) {
-    const img = new Image(); img.src = cells[i].url; await img.decode();
-    const x = (i % cols) * cw, y = Math.floor(i / cols) * chh, k = Math.min(190 / img.width, 200 / img.height);
-    g.drawImage(img, x + (cw - img.width * k) / 2, y + 5 + (200 - img.height * k) / 2, img.width * k, img.height * k);
-    g.fillStyle = '#111'; g.font = '13px system-ui'; g.fillText(cells[i].n, x + 6, y + 222);
+    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const chroma = maxC - minC;
+    const yLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+    if (chroma <= maxChroma && yLuma >= yClear) {
+      data[o + 3] = 0;
+      keyedTransparentPx++;
+    } else if (chroma <= maxChroma && yLuma > yRampStart) {
+      const aNorm = Math.max(0, Math.min(1, (yClear - yLuma) / rampSpan));
+      const aByte = Math.round((aNorm * aOrig));
+      data[o + 3] = aByte;
+      if (aByte === 0) {
+        keyedTransparentPx++;
+      } else if (aByte < 255) {
+        rampIndices.push(i);
+      } else {
+        opaqueInkPx++;
+      }
+    } else if (aOrig === 255) {
+      opaqueInkPx++;
+    } else {
+      rampIndices.push(i);
+    }
   }
-  return c.toDataURL('image/png').split(',')[1];
-}, cells);
-fs.writeFileSync(path.join(srcDir, 'sheet.png'), Buffer.from(sheet, 'base64'));
-await browser.close();
-process.exit(failed ? 1 : 0);
+
+  // Pass 2: Pre-halving RGB ink defringing against pure white matte (#FFFFFF).
+  // For a >= 0.15: rgb_ink = clamp((rgb - (1 - a) * 255) / a, 0, 255).
+  // For a < 0.15: clamp to opaque-neighbor average ink color (prevents small-a noise explosion & #473F30 Night halos).
+  let unmattedPx = 0;
+  let neighborClampedPx = 0;
+  let clearedDustPx = 0;
+
+  for (let k = 0; k < rampIndices.length; k++) {
+    const i = rampIndices[k];
+    const o = i * 4;
+    const aByte = data[o + 3];
+    if (aByte === 0 || aByte === 255) continue;
+    const a = aByte / 255;
+
+    if (a >= minAlpha) {
+      const inv = 1 - a;
+      const nr = Math.round((origR[i] - inv * 255) / a);
+      const ng = Math.round((origG[i] - inv * 255) / a);
+      const nb = Math.round((origB[i] - inv * 255) / a);
+      data[o] = nr < 0 ? 0 : (nr > 255 ? 255 : nr);
+      data[o + 1] = ng < 0 ? 0 : (ng > 255 ? 255 : ng);
+      data[o + 2] = nb < 0 ? 0 : (nb > 255 ? 255 : nb);
+      unmattedPx++;
+      continue;
+    }
+
+    const x = i % W;
+    const y = (i / W) | 0;
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let cnt = 0;
+
+    for (let rad = 1; rad <= 2 && cnt === 0; rad++) {
+      const y0 = Math.max(0, y - rad);
+      const y1 = Math.min(H - 1, y + rad);
+      const x0 = Math.max(0, x - rad);
+      const x1 = Math.min(W - 1, x + rad);
+      for (let ny = y0; ny <= y1; ny++) {
+        for (let nx = x0; nx <= x1; nx++) {
+          if (nx === x && ny === y) continue;
+          const j = ny * W + nx;
+          if (data[j * 4 + 3] === 255) {
+            sr += origR[j];
+            sg += origG[j];
+            sb += origB[j];
+            cnt++;
+          }
+        }
+      }
+    }
+
+    if (cnt > 0) {
+      data[o] = Math.round(sr / cnt);
+      data[o + 1] = Math.round(sg / cnt);
+      data[o + 2] = Math.round(sb / cnt);
+      neighborClampedPx++;
+    } else {
+      // Isolated near-transparent paper speckle with zero opaque ink neighbors within 5x5.
+      data[o + 3] = 0;
+      clearedDustPx++;
+      keyedTransparentPx++;
+    }
+  }
+
+  return {
+    totalPx,
+    keyedTransparentPx,
+    opaqueInkPx,
+    unmattedPx,
+    neighborClampedPx,
+    clearedDustPx,
+  };
+}
+
+// Chromium post-pack pixel audit (WF-6 Section 3.2 / CD-WF6-05):
+// Counts pixels in the final decoded WebP matching alpha > 12 && Y >= 225 && chroma <= 40.
+export function countOpaquePaperInteriorPx(data, W, H, opts = {}) {
+  const alphaMin = Number.isFinite(opts.auditAlphaMin) ? opts.auditAlphaMin : KEY_PAPER_LUMA_DEFAULTS.auditAlphaMin;
+  const yMin = Number.isFinite(opts.auditYMin) ? opts.auditYMin : KEY_PAPER_LUMA_DEFAULTS.auditYMin;
+  const maxChroma = Number.isFinite(opts.auditMaxChroma) ? opts.auditMaxChroma : KEY_PAPER_LUMA_DEFAULTS.auditMaxChroma;
+  let count = 0;
+  const totalPx = W * H;
+  for (let i = 0; i < totalPx; i++) {
+    const o = i * 4;
+    const a = data[o + 3];
+    if (a <= alphaMin) continue;
+    const r = data[o];
+    const g = data[o + 1];
+    const b = data[o + 2];
+    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const chroma = maxC - minC;
+    if (chroma > maxChroma) continue;
+    const yLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (yLuma >= yMin) count++;
+  }
+  return count;
+}
+
+export async function packArtDirectory(gameDir, { only = null, fromAssets = false } = {}) {
+  const { chromium } = await import('playwright');
+  const srcDir = path.join(gameDir, 'art-src');
+  const outDir = path.join(gameDir, 'assets');
+  const spec = JSON.parse(fs.readFileSync(path.join(srcDir, 'art.json'), 'utf8'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const manPath = path.join(outDir, 'manifest.json');
+  const manifest = fs.existsSync(manPath) ? JSON.parse(fs.readFileSync(manPath, 'utf8')) : {};
+
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent(`<!doctype html><body>
+    <svg width="0" height="0" style="position:absolute">
+      <defs>
+        <filter id="hsg-night-woodcut" color-interpolation-filters="sRGB">
+          <feColorMatrix type="matrix" values="${NIGHT_WOODCUT_MATRIX.join(' ')}"/>
+        </filter>
+      </defs>
+    </svg>
+  </body>`);
+
+  const auditWebpDataUrl = async (webpDataUrl, auditOpts) => page.evaluate(async ({ dataUrl, ao }) => {
+    const im = new Image();
+    im.src = dataUrl;
+    await im.decode();
+    const cv = document.createElement('canvas');
+    cv.width = im.naturalWidth;
+    cv.height = im.naturalHeight;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(im, 0, 0);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+    let count = 0;
+    let maxY = 0;
+    const total = cv.width * cv.height;
+    for (let i = 0; i < total; i++) {
+      const o = i * 4;
+      const a = d[o + 3];
+      if (a <= ao.auditAlphaMin) continue;
+      const r = d[o], g = d[o + 1], b = d[o + 2];
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const chroma = maxC - minC;
+      if (chroma > ao.auditMaxChroma) continue;
+      const yLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (yLuma > maxY) maxY = yLuma;
+      if (yLuma >= ao.auditYMin) count++;
+    }
+    return { w: cv.width, h: cv.height, opaquePaperInteriorPx: count, maxKeyedLuma: Math.round(maxY) };
+  }, { dataUrl: webpDataUrl, ao: auditOpts });
+
+  const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+  const auditOpts = {
+    auditAlphaMin: KEY_PAPER_LUMA_DEFAULTS.auditAlphaMin,
+    auditYMin: KEY_PAPER_LUMA_DEFAULTS.auditYMin,
+    auditMaxChroma: KEY_PAPER_LUMA_DEFAULTS.auditMaxChroma,
+  };
+  let failed = 0;
+
+  try {
+    for (const it of spec.items) {
+      if (only && !only.includes(it.name)) continue;
+      let file = path.join(srcDir, it.src);
+      let fallback = false;
+      if (!fs.existsSync(file)) {
+        const packed = path.join(outDir, it.name + '.webp');
+        if (fromAssets && fs.existsSync(packed)) { file = packed; fallback = true; }
+        else { console.log(`  missing  ${it.name} (${it.src})`); failed++; continue; }
+      }
+      const url = `data:${MIME[path.extname(file).toLowerCase()] || 'image/png'};base64,` + fs.readFileSync(file).toString('base64');
+      const lumaOpts = resolveKeyPaperLumaOpts(it.keyPaperLuma);
+
+      if (fallback && !it.crop) {
+        const dim = await page.evaluate(async (u) => { const im = new Image(); im.src = u; await im.decode(); return { w: im.naturalWidth, h: im.naturalHeight }; }, url);
+        if (dim.w === it.w && dim.h === it.h) {
+          const bytes = fs.statSync(file).size;
+          const entry = { file: it.name + '.webp', w: it.w, h: it.h, bytes };
+          if (lumaOpts) {
+            const audit = await auditWebpDataUrl(url, auditOpts);
+            entry.opaquePaperInteriorPx = audit.opaquePaperInteriorPx;
+          }
+          manifest[it.name] = entry;
+          const note = lumaOpts ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
+          console.log(`  kept     ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(bytes / 1024).toFixed(1)} KB (from assets)${note}`);
+          continue;
+        }
+      }
+
+      const b64 = await page.evaluate(async ({ url, it, q, lumaOpts }) => {
+        const img = new Image(); img.src = url; await img.decode();
+        const [cx, cy, cw, chh] = it.crop || [0, 0, 1, 1];
+        const sx = cx * img.naturalWidth, sy = cy * img.naturalHeight, sw = cw * img.naturalWidth, sh = chh * img.naturalHeight;
+        let src = document.createElement('canvas'); src.width = Math.round(sw); src.height = Math.round(sh);
+        src.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, src.width, src.height);
+
+        if (lumaOpts) {
+          // WF-6 Section 3.2 global keyPaperLuma + pre-halving RGB ink defringing (BEFORE 2:1 halving loop).
+          const g = src.getContext('2d'), W = src.width, H = src.height;
+          const imgData = g.getImageData(0, 0, W, H), p = imgData.data;
+          const totalPx = W * H;
+          const origR = new Uint8Array(totalPx), origG = new Uint8Array(totalPx), origB = new Uint8Array(totalPx);
+          const rampIndices = [];
+          const maxChroma = lumaOpts.maxChroma, yClear = lumaOpts.yClear, yRampStart = lumaOpts.yRampStart;
+          const rampSpan = Math.max(1, yClear - yRampStart), minAlpha = lumaOpts.minAlphaForUnmatte;
+
+          for (let i = 0; i < totalPx; i++) {
+            const o = i * 4;
+            const r = p[o], gr = p[o + 1], b = p[o + 2], aOrig = p[o + 3];
+            origR[i] = r; origG[i] = gr; origB[i] = b;
+            if (aOrig === 0) continue;
+            const maxC = r > gr ? (r > b ? r : b) : (gr > b ? gr : b);
+            const minC = r < gr ? (r < b ? r : b) : (gr < b ? gr : b);
+            const chroma = maxC - minC;
+            const yLuma = 0.2126 * r + 0.7152 * gr + 0.0722 * b;
+            if (chroma <= maxChroma && yLuma >= yClear) {
+              p[o + 3] = 0;
+            } else if (chroma <= maxChroma && yLuma > yRampStart) {
+              const aNorm = Math.max(0, Math.min(1, (yClear - yLuma) / rampSpan));
+              const aByte = Math.round(aNorm * aOrig);
+              p[o + 3] = aByte;
+              if (aByte > 0 && aByte < 255) rampIndices.push(i);
+            } else if (aOrig < 255) {
+              rampIndices.push(i);
+            }
+          }
+
+          for (let k = 0; k < rampIndices.length; k++) {
+            const i = rampIndices[k], o = i * 4, aByte = p[o + 3];
+            if (aByte === 0 || aByte === 255) continue;
+            const a = aByte / 255;
+            if (a >= minAlpha) {
+              const inv = 1 - a;
+              const nr = Math.round((origR[i] - inv * 255) / a);
+              const ng = Math.round((origG[i] - inv * 255) / a);
+              const nb = Math.round((origB[i] - inv * 255) / a);
+              p[o] = nr < 0 ? 0 : (nr > 255 ? 255 : nr);
+              p[o + 1] = ng < 0 ? 0 : (ng > 255 ? 255 : ng);
+              p[o + 2] = nb < 0 ? 0 : (nb > 255 ? 255 : nb);
+            } else {
+              const x = i % W, y = (i / W) | 0;
+              let sr = 0, sg = 0, sb = 0, cnt = 0;
+              for (let rad = 1; rad <= 2 && cnt === 0; rad++) {
+                const y0 = Math.max(0, y - rad), y1 = Math.min(H - 1, y + rad);
+                const x0 = Math.max(0, x - rad), x1 = Math.min(W - 1, x + rad);
+                for (let ny = y0; ny <= y1; ny++) {
+                  for (let nx = x0; nx <= x1; nx++) {
+                    if (nx === x && ny === y) continue;
+                    const j = ny * W + nx;
+                    if (p[j * 4 + 3] === 255) { sr += origR[j]; sg += origG[j]; sb += origB[j]; cnt++; }
+                  }
+                }
+              }
+              if (cnt > 0) { p[o] = Math.round(sr / cnt); p[o + 1] = Math.round(sg / cnt); p[o + 2] = Math.round(sb / cnt); }
+              else { p[o + 3] = 0; }
+            }
+          }
+          g.putImageData(imgData, 0, 0);
+        } else if (it.keyWhite) {
+          // Flood-fill from the border through near-white pixels, then feather and 1 px defringe the alpha edge.
+          const g = src.getContext('2d'), W = src.width, H = src.height, d = g.getImageData(0, 0, W, H), p = d.data;
+          const lim = 255 - it.keyWhite, seen = new Uint8Array(W * H), stack = [];
+          const white = (i) => p[i * 4] >= lim && p[i * 4 + 1] >= lim && p[i * 4 + 2] >= lim;
+          for (let x = 0; x < W; x++) stack.push(x, (H - 1) * W + x);
+          for (let y = 0; y < H; y++) stack.push(y * W, y * W + W - 1);
+          while (stack.length) {
+            const i = stack.pop(); if (seen[i] || !white(i)) continue; seen[i] = 1;
+            const x = i % W, y = (i / W) | 0;
+            if (x > 0) stack.push(i - 1); if (x < W - 1) stack.push(i + 1);
+            if (y > 0) stack.push(i - W); if (y < H - 1) stack.push(i + W);
+          }
+          const edgePx = [];
+          for (let i = 0; i < W * H; i++) {
+            if (seen[i]) { p[i * 4 + 3] = 0; continue; }
+            const x = i % W, y = (i / W) | 0;
+            const edge = (x > 0 && seen[i - 1]) || (x < W - 1 && seen[i + 1]) || (y > 0 && seen[i - W]) || (y < H - 1 && seen[i + W]);
+            if (edge) {
+              const m = Math.min(p[i * 4], p[i * 4 + 1], p[i * 4 + 2]);
+              p[i * 4 + 3] = Math.min(255, Math.round((255 - m) * 255 / (255 - lim + 1)));
+              edgePx.push(i);
+            }
+          }
+          for (const i of edgePx) {
+            const x = i % W, y = (i / W) | 0;
+            let r = 0, gr = 0, b = 0, n = 0;
+            for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+              const nx = x + dx, ny = y + dy;
+              if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+              const j = ny * W + nx;
+              if (!seen[j] && p[j * 4 + 3] === 255) { r += p[j * 4]; gr += p[j * 4 + 1]; b += p[j * 4 + 2]; n++; }
+            }
+            if (n) { p[i * 4] = Math.round(r / n); p[i * 4 + 1] = Math.round(gr / n); p[i * 4 + 2] = Math.round(b / n); }
+          }
+          g.putImageData(d, 0, 0);
+        }
+
+        if (it.trim) {
+          // Crop to the visible (alpha > 8) bounding box so every motif fills its box consistently.
+          const g = src.getContext('2d'), W = src.width, H = src.height, p = g.getImageData(0, 0, W, H).data;
+          let x0 = W, y0 = H, x1 = -1, y1 = -1;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (p[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          if (x1 > x0 && y1 > y0) {
+            const c = document.createElement('canvas'); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
+            c.getContext('2d').drawImage(src, -x0, -y0); src = c;
+          }
+        }
+
+        // Fit, then halve repeatedly so the final resample is never more than 2:1 (sharper than one big step).
+        const W = it.w, H = it.h, fit = it.fit || 'cover';
+        const s = fit === 'cover' ? Math.max(W / src.width, H / src.height) : Math.min(W / src.width, H / src.height);
+        const targetW = src.width * s;
+        while (src.width / 2 >= targetW) {
+          const c = document.createElement('canvas'); c.width = Math.ceil(src.width / 2); c.height = Math.ceil(src.height / 2);
+          const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height); src = c;
+        }
+        const out = document.createElement('canvas'); out.width = W; out.height = H;
+        const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+        const k = fit === 'cover' ? Math.max(W / src.width, H / src.height) : Math.min(W / src.width, H / src.height);
+        const dw = src.width * k, dh = src.height * k;
+        g.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        return out.toDataURL('image/webp', q).split(',')[1];
+      }, { url, it, q: it.quality || spec.quality || 0.82, lumaOpts });
+
+      const buf = Buffer.from(b64, 'base64');
+      fs.writeFileSync(path.join(outDir, it.name + '.webp'), buf);
+      const entry = { file: it.name + '.webp', w: it.w, h: it.h, bytes: buf.length };
+      if (lumaOpts) {
+        const audit = await auditWebpDataUrl('data:image/webp;base64,' + b64, auditOpts);
+        entry.opaquePaperInteriorPx = audit.opaquePaperInteriorPx;
+      }
+      manifest[it.name] = entry;
+      const note = lumaOpts ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
+      console.log(`  packed   ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(buf.length / 1024).toFixed(1)} KB${note}`);
+    }
+
+    // Drop removed asset entries while preserving non-asset manifest metadata (e.g. mastheadFontStyle).
+    for (const k of Object.keys(manifest)) {
+      const val = manifest[k];
+      if (val && typeof val === 'object' && 'file' in val && !spec.items.some((i) => i.name === k)) {
+        delete manifest[k];
+      }
+    }
+    fs.writeFileSync(manPath, JSON.stringify(manifest, null, 1) + '\n');
+
+    const assetEntries = Object.entries(manifest).filter(([, v]) => v && typeof v === 'object' && 'file' in v);
+    const total = assetEntries.reduce((a, [, m]) => a + (m.bytes || 0), 0);
+    console.log(`  total    ${assetEntries.length} assets, ${(total / 1024).toFixed(1)} KB (${(total / 1024 / 1024).toFixed(2)} MB)`);
+
+    // Contact sheet: Daylight (#F3E9D2) & Night Lamp (#1C1815 + #hsg-night-woodcut <feColorMatrix>) audit rows.
+    const specByName = new Map(spec.items.map((it) => [it.name, it]));
+    const names = assetEntries.map(([k]) => k).sort();
+    const cells = names.map((n) => ({
+      n,
+      w: manifest[n].w,
+      h: manifest[n].h,
+      bytes: manifest[n].bytes,
+      keyed: Boolean(specByName.get(n)?.keyPaperLuma),
+      paperPx: manifest[n].opaquePaperInteriorPx,
+      url: 'data:image/webp;base64,' + fs.readFileSync(path.join(outDir, manifest[n].file)).toString('base64'),
+    }));
+
+    const sheet = await page.evaluate(async (cells) => {
+      const pad = 16;
+      const colW = 460;
+      const headH = 44;
+      const rows = cells.map((c) => ({
+        c,
+        previewH: c.w / c.h > 3 ? 110 : 175,
+        labelH: 24,
+      }));
+      const totalH = headH + rows.reduce((s, r) => s + r.previewH + r.labelH + pad, pad);
+      const totalW = pad * 3 + colW * 2;
+      const cv = document.createElement('canvas');
+      cv.width = totalW;
+      cv.height = Math.max(120, totalH);
+      const g = cv.getContext('2d');
+      g.fillStyle = '#3D4941';
+      g.fillRect(0, 0, totalW, totalH);
+      g.fillStyle = '#FBF6EA';
+      g.font = 'bold 16px system-ui';
+      g.fillText('Central Avenue Sudoku — Packed WebP Review Sheet (Daylight #F3E9D2 vs. Night Lamp #1C1815 <feColorMatrix>)', pad, 28);
+
+      let y = headH;
+      for (const { c, previewH, labelH } of rows) {
+        const img = new Image();
+        img.src = c.url;
+        await img.decode();
+        const k = Math.min((colW - 16) / img.width, (previewH - 12) / img.height);
+        const dw = img.width * k, dh = img.height * k;
+
+        // Left pane: Daylight newsprint (#F3E9D2) or checkerboard for veranda
+        g.save();
+        g.fillStyle = c.keyed ? '#F3E9D2' : '#2A2420';
+        g.fillRect(pad, y, colW, previewH);
+        g.drawImage(img, pad + (colW - dw) / 2, y + (previewH - dh) / 2, dw, dh);
+        g.strokeStyle = '#6B6251';
+        g.strokeRect(pad + 0.5, y + 0.5, colW - 1, previewH - 1);
+        g.restore();
+
+        // Right pane: Night Lamp (#1C1815) with live SVG #hsg-night-woodcut filter for keyed woodcuts
+        const rx = pad * 2 + colW;
+        g.save();
+        g.fillStyle = c.keyed ? '#1C1815' : '#14110E';
+        g.fillRect(rx, y, colW, previewH);
+        if (c.keyed) {
+          g.filter = 'url(#hsg-night-woodcut)';
+          g.drawImage(img, rx + (colW - dw) / 2, y + (previewH - dh) / 2, dw, dh);
+        } else {
+          g.fillStyle = '#B5AB99';
+          g.font = '13px system-ui';
+          g.fillText('Night Lamp: 0 B veranda load (procedural Bayer #14110E blotter)', rx + 18, y + previewH / 2 + 4);
+        }
+        g.filter = 'none';
+        g.strokeStyle = '#6B6251';
+        g.strokeRect(rx + 0.5, y + 0.5, colW - 1, previewH - 1);
+        g.restore();
+
+        const paperNote = c.keyed ? ` · opaquePaperInteriorPx=${c.paperPx}` : ' · Daylight desktop >=768px only';
+        g.fillStyle = '#F3E9D2';
+        g.font = '13px system-ui';
+        g.fillText(`${c.n}.webp  (${c.w}x${c.h}, ${(c.bytes / 1024).toFixed(1)} KB${paperNote})`, pad, y + previewH + 17);
+        y += previewH + labelH + pad;
+      }
+      return cv.toDataURL('image/png').split(',')[1];
+    }, cells);
+    fs.writeFileSync(path.join(srcDir, 'sheet.png'), Buffer.from(sheet, 'base64'));
+
+    return { ok: failed === 0, failed, manifest, totalBytes: total };
+  } finally {
+    await browser.close();
+  }
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const args = process.argv.slice(2);
+  const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only');
+  const only = (() => { const i = args.indexOf('--only'); return i >= 0 ? args[i + 1].split(',') : null; })();
+  const fromAssets = args.includes('--from-assets');
+  if (!target) {
+    console.error('usage: node shared/test-harness/art-pack.mjs <gameDir> [--only a,b] [--from-assets]');
+    process.exit(2);
+  }
+  const gameDir = path.resolve(ROOT, target);
+  const res = await packArtDirectory(gameDir, { only, fromAssets });
+  process.exit(res.ok ? 0 : 1);
+}
