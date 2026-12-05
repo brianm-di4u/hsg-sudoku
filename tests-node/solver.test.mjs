@@ -16,6 +16,7 @@ import {
   rotate180,
 } from '../src/core/houses.js';
 import { createRng } from '../src/core/prng.js';
+import * as humanSolverRuntime from '../src/core/human-solver.js';
 import {
   ALL_DIGITS_MASK,
   DIGIT_BIT,
@@ -28,8 +29,8 @@ import {
   detectStaleManualNotes,
   findNextStep,
   getSmartHint,
-  solveHuman,
 } from '../src/core/human-solver.js';
+import { solveHuman } from '../tools/human-solver-batch.mjs';
 import {
   countSolutionsMvr,
   solveMvr,
@@ -95,7 +96,8 @@ function parseGrid(str) {
 // W6-S3-04: Formal Fixed-Point Tier-Monotonic Solver (T1..T4, Classic & Vein)
 // ============================================================================
 
-test('W6-S3-04: technique registry covers T1..T4 and strictly bans UR/BUG+1/guessing', () => {
+test('W6-S3-04: technique registry covers T1..T4, bans UR/BUG+1/guessing, and splits build-only solveHuman out of runtime (OD-W1-03)', () => {
+  assert.equal('solveHuman' in humanSolverRuntime, false, 'OD-W1-03: solveHuman must live in tools/human-solver-batch.mjs, not runtime human-solver.js');
   assert.ok(TECHNIQUE_IDS.length >= 30);
   for (const id of TECHNIQUE_IDS) {
     assert.doesNotMatch(id, /unique_rect|ur_|bug|nishio|guess|bifurc|forcing/i);

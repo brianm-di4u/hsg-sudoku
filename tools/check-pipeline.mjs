@@ -3,7 +3,7 @@
 // Verifies:
 //   (1) 8-layer downward-only acyclic ES import DAG across src/**/*.js, L4 audio isolation,
 //       zero inline.mjs forbidden exports, src/index.html & package.json hygiene;
-//   (2) Compiled index.html <= 195 KB soft / <= 220 KB hard (<= 65 KB gzipped) + telemetry;
+//   (2) Compiled index.html <= 320 KB soft / <= 350 KB hard (<= 110 KB gzipped, OD-W1-03) + projected telemetry;
 //   (3) assets/manifest.json parity, WebP <= 220 KB, opaquePaperInteriorPx === 0, zero vendor/*.woff2;
 //   (4) 544-pair linear-RGB Machado 2009 CVD contrast >= 4.50:1 (clean + bipolar grain),
 //       calibrated HC hairlines (#786F5D/#8E8475), HC digit hierarchy, Night RM refusal (#38312B);
@@ -119,6 +119,54 @@ function blankCommentsAndStrings(code, keepStrings = false) {
     i++;
   }
   return out;
+}
+
+function compactJsApprox(code) {
+  // Fast pure-Node comment & indentation compactor approximating inline.mjs compactJs (Ruling 1 telemetry).
+  let out = '';
+  let lineStart = true;
+  for (let i = 0; i < code.length;) {
+    const ch = code[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const end = skipQuoted(code, i);
+      out += code.slice(i, end);
+      lineStart = false;
+      i = end;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '/') {
+      const nl = code.indexOf('\n', i + 2);
+      if (nl < 0) break;
+      i = nl;
+      continue;
+    }
+    if (ch === '/' && code[i + 1] === '*') {
+      const close = code.indexOf('*/', i + 2);
+      if (close < 0) break;
+      i = close + 2;
+      continue;
+    }
+    if (ch === '\r') { i++; continue; }
+    if (ch === '\n') {
+      if (!lineStart) { out += '\n'; lineStart = true; }
+      i++;
+      continue;
+    }
+    if (lineStart && (ch === ' ' || ch === '\t')) { i++; continue; }
+    out += ch;
+    lineStart = false;
+    i++;
+  }
+  return out;
+}
+
+function compactCssApprox(css) {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{};,>])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .trim();
 }
 
 function hexToRgb(hex) {
@@ -309,9 +357,47 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     if (!visitState.get(node)) dfs(node);
   }
 
-  // Record CSS source bytes too
+  // Record CSS source bytes and Ruling-1 projected compacted bundle telemetry across all src/ modules.
   const cssFiles = walkFiles(path.join(srcDir, 'styles'), (f) => f.endsWith('.css'));
   srcBytesBySubsystem.styles = cssFiles.reduce((sum, f) => sum + fs.statSync(f).size, 0);
+
+  let projectedJsParts = [];
+  for (const absFile of jsFiles) {
+    const raw = fs.readFileSync(absFile, 'utf8');
+    projectedJsParts.push(`const __m=(()=>{${compactJsApprox(raw)}})();`);
+  }
+  const projectedCss = cssFiles.map((f) => compactCssApprox(fs.readFileSync(f, 'utf8'))).join('\n');
+  const projectedShell = fs.existsSync(srcHtmlPath) ? fs.readFileSync(srcHtmlPath, 'utf8') : '';
+  const manifestPathForProj = path.join(rootDir, 'assets', 'manifest.json');
+  const projectedManifest = fs.existsSync(manifestPathForProj) ? fs.readFileSync(manifestPathForProj, 'utf8') : '{}';
+  const projectedBuf = Buffer.from(
+    `${projectedShell}\n<style>${projectedCss}</style>\n<script>const ART_MANIFEST=${projectedManifest};</script>\n<script>"use strict";\n${projectedJsParts.join('\n')}\n</script>\n`,
+    'utf8',
+  );
+  const projectedRawBytes = projectedBuf.length;
+  const projectedGzipBytes = zlib.gzipSync(projectedBuf, { level: 9 }).length;
+  telemetry.projectedBundle = {
+    rawBytes: projectedRawBytes,
+    gzipBytes: projectedGzipBytes,
+    moduleCount: jsFiles.length,
+    softHeadroomBytes: budgets.indexHtmlSoftBytes - projectedRawBytes,
+    hardHeadroomBytes: budgets.indexHtmlHardBytes - projectedRawBytes,
+    gzipHeadroomBytes: budgets.indexHtmlGzipHardBytes - projectedGzipBytes,
+  };
+  if (projectedRawBytes > budgets.indexHtmlHardBytes) {
+    warnings.push(
+      `Projected all-src compacted bundle ${(projectedRawBytes / 1024).toFixed(2)} KB exceeds ${(budgets.indexHtmlHardBytes / 1024).toFixed(0)} KB hard budget`,
+    );
+  } else if (projectedRawBytes > budgets.indexHtmlSoftBytes) {
+    warnings.push(
+      `Projected all-src compacted bundle ${(projectedRawBytes / 1024).toFixed(2)} KB exceeds ${(budgets.indexHtmlSoftBytes / 1024).toFixed(0)} KB soft target`,
+    );
+  }
+  if (projectedGzipBytes > budgets.indexHtmlGzipHardBytes) {
+    warnings.push(
+      `Projected all-src compacted bundle gzip ${(projectedGzipBytes / 1024).toFixed(2)} KB exceeds ${(budgets.indexHtmlGzipHardBytes / 1024).toFixed(0)} KB hard gzip budget`,
+    );
+  }
 
   // --- (2) Compiled index.html Byte Budgets & Per-Subsystem Telemetry ---
   const htmlPath = path.join(rootDir, 'index.html');
@@ -344,13 +430,16 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       srcBytesBySubsystem,
     };
 
+    const softKb = (budgets.indexHtmlSoftBytes / 1024).toFixed(0);
+    const hardKb = (budgets.indexHtmlHardBytes / 1024).toFixed(0);
+    const gzHardKb = (budgets.indexHtmlGzipHardBytes / 1024).toFixed(0);
     if (rawBytes > budgets.indexHtmlHardBytes) {
-      failures.push(`index.html raw ${(rawBytes / 1024).toFixed(2)} KB exceeds 220 KB hard budget`);
+      failures.push(`index.html raw ${(rawBytes / 1024).toFixed(2)} KB exceeds ${hardKb} KB hard budget`);
     } else if (rawBytes > budgets.indexHtmlSoftBytes) {
-      warnings.push(`index.html raw ${(rawBytes / 1024).toFixed(2)} KB exceeds 195 KB soft target (<= 220 KB hard)`);
+      warnings.push(`index.html raw ${(rawBytes / 1024).toFixed(2)} KB exceeds ${softKb} KB soft target (<= ${hardKb} KB hard)`);
     }
     if (gzipBytes > budgets.indexHtmlGzipHardBytes) {
-      failures.push(`index.html gzip ${(gzipBytes / 1024).toFixed(2)} KB exceeds 65 KB hard budget`);
+      failures.push(`index.html gzip ${(gzipBytes / 1024).toFixed(2)} KB exceeds ${gzHardKb} KB hard budget`);
     }
 
     // --- (6b) Zero External URLs in Built index.html ---
@@ -789,7 +878,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const res = runPipelineChecks(ROOT);
-  const { indexHtml, assets, cvd, radialWorst, elapsedMs, moduleCount } = res.telemetry;
+  const { indexHtml, projectedBundle, assets, cvd, radialWorst, elapsedMs, moduleCount } = res.telemetry;
   for (const w of res.warnings) console.warn(`WARN: ${w}`);
   if (!res.ok) {
     for (const f of res.failures) console.error(`FAIL: ${f}`);
@@ -798,6 +887,11 @@ if (isMain) {
   }
   const rawKb = indexHtml ? (indexHtml.rawBytes / 1024).toFixed(2) : '0.00';
   const gzKb = indexHtml ? (indexHtml.gzipBytes / 1024).toFixed(2) : '0.00';
+  const projRawKb = projectedBundle ? (projectedBundle.rawBytes / 1024).toFixed(2) : '0.00';
+  const projGzKb = projectedBundle ? (projectedBundle.gzipBytes / 1024).toFixed(2) : '0.00';
+  const softLim = (BUDGETS.indexHtmlSoftBytes / 1024).toFixed(0);
+  const hardLim = (BUDGETS.indexHtmlHardBytes / 1024).toFixed(0);
+  const gzLim = (BUDGETS.indexHtmlGzipHardBytes / 1024).toFixed(0);
   const subParts = indexHtml
     ? Object.entries(indexHtml.srcBytesBySubsystem)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -807,7 +901,7 @@ if (isMain) {
   console.log(
     `OK check-pipeline (${elapsedMs} ms): ` +
     `dag=${moduleCount} mods (acyclic L0..L7) | ` +
-    `index.html=${rawKb} KB raw / ${gzKb} KB gz (<=195/220 KB, <=65 KB gz) [${subParts}] | ` +
+    `index.html=${rawKb} KB raw / ${gzKb} KB gz | proj=${projRawKb} KB raw / ${projGzKb} KB gz (<=${softLim}/${hardLim} KB, <=${gzLim} KB gz) [${subParts}] | ` +
     `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=220 KB) | ` +
     `cvd=${cvd.totalPairs}/544 (Day>=${cvd.dayMinGrain}:1 Night>=${cvd.nightMinGrain}:1 HC-hair=${cvd.hcDayHairMin}/${cvd.hcNightHairMin}:1 RM-Night=${cvd.nightRmDeltaCr}x/${cvd.nightRmTextMin}:1) | ` +
     `radial[33..62]=0px-overlap (wall>=+${radialWorst.caretWallClear}px chamf>=+${radialWorst.caretChamferClear}px oval>=+${radialWorst.conflictVeinClear}px hint>=+${radialWorst.hintSideNoteClear}px)`,

@@ -36,8 +36,8 @@ import {
   applyHintStep,
   derivedValidMask,
   getSmartHint,
-  solveHuman,
 } from '../src/core/human-solver.js';
+import { solveHuman } from './human-solver-batch.mjs';
 import {
   countSolutionsMvr,
   solveMvr,

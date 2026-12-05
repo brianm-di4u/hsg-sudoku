@@ -1,7 +1,8 @@
 // Layer 1: Fixed-point tier-monotonic Human Technique Solver for Classic & Alpha Fault Thermal Vein.
 // Imports strictly from Layer 0 (core/houses.js). Zero upward/circular imports; inline.mjs safe.
 // Uses pre-allocated Uint16Array(81) bitmasks (bits 0..8 -> digits 1..9) with zero per-step heap
-// allocations inside solveHuman().
+// allocations inside candidate evaluation. Build-only solveHuman() batch/harvest analytics live in
+// tools/human-solver-batch.mjs (OD-W1-03) and share 100% of the technique collectors below.
 // Globally bans Unique Rectangles (UR), BUG+1, forcing chains > 4 strong links, and guessing (CD-WF1-03).
 // Never inspects Box <-> Vein locked intersections (|Vein ∩ Box| === 1, CD-WF1-04).
 
@@ -95,8 +96,6 @@ export const TECHNIQUE_META = Object.freeze({
 });
 
 export const TECHNIQUE_IDS = Object.freeze(Object.keys(TECHNIQUE_META));
-const TECH_IDX = Object.create(null);
-for (let i = 0; i < TECHNIQUE_IDS.length; i++) TECH_IDX[TECHNIQUE_IDS[i]] = i;
 
 // Precomputed 54 Box<->Line intersections and 4 M_alpha Vein<->Line bridges.
 const BOX_LINE_PAIRS = [];
@@ -146,14 +145,11 @@ const VEIN_LINE_PAIRS = M_ALPHA_BRIDGES.map((br) => {
   });
 });
 
-// Pre-allocated scratch buffers (zero per-step heap allocations in solveHuman).
+// Pre-allocated scratch buffers (zero per-step heap allocations during search).
 const workGrid = new Uint8Array(CELL_COUNT);
 const workElim = new Uint16Array(CELL_COUNT);
 const workCand = new Uint16Array(CELL_COUNT);
 const workClassicCand = new Uint16Array(CELL_COUNT);
-const roundPlace = new Uint8Array(CELL_COUNT);
-const roundElim = new Uint16Array(CELL_COUNT);
-const techCounts = new Uint16Array(TECHNIQUE_IDS.length);
 
 const tmpElimCell = new Uint8Array(CELL_COUNT);
 const tmpElimMask = new Uint16Array(CELL_COUNT);
@@ -178,13 +174,12 @@ const trivalueList = new Uint8Array(CELL_COUNT);
 const emptyCells = new Uint8Array(9);
 const digitPosMask = new Uint16Array(10);
 const erCellList = new Uint8Array(9);
-const t1SeenScratch = new Uint8Array(CELL_COUNT);
 
 // Mutable capture state object (never reassigned export let).
 const stepCapture = {
-  active: false,
   best: null,
-  batchElims: 0,
+  batchPlace: null,
+  batchElim: null,
 };
 
 export function derivedValidMask(grid, idx, mode = 'classic') {
@@ -298,21 +293,11 @@ function buildStep(technique, houses, proofCells, placements, eliminations) {
   };
 }
 
-// Unified zero-alloc batch / structured single-step emitter for elimination techniques.
+// Unified single-step / build-bridge emitter for elimination & placement techniques.
 function emitElims(tech, nElims, housesFn, proofFn) {
   if (nElims === 0) return;
-  if (!stepCapture.active) {
-    let hit = 0;
-    for (let i = 0; i < nElims; i++) {
-      const c = tmpElimCell[i];
-      const added = tmpElimMask[i] & ~roundElim[c];
-      if (added !== 0) {
-        roundElim[c] |= added;
-        stepCapture.batchElims += POPCOUNT[added];
-        hit++;
-      }
-    }
-    if (hit > 0) techCounts[TECH_IDX[tech]]++;
+  if (stepCapture.batchElim) {
+    stepCapture.batchElim(tech, tmpElimCell, tmpElimMask, nElims);
     return;
   }
   const elims = [];
@@ -325,12 +310,8 @@ function emitElims(tech, nElims, housesFn, proofFn) {
 }
 
 function emitPlacement(tech, cell, digit, housesFn, proofFn) {
-  if (!stepCapture.active) {
-    if (roundPlace[cell] === 0) {
-      roundPlace[cell] = digit;
-      stepCapture.batchElims++;
-      techCounts[TECH_IDX[tech]]++;
-    }
+  if (stepCapture.batchPlace) {
+    stepCapture.batchPlace(tech, cell, digit);
     return;
   }
   const step = buildStep(tech, housesFn(), proofFn(), [{ cell, digit }], []);
@@ -360,7 +341,7 @@ function collectT1Classic() {
       }
     }
   }
-  if (stepCapture.active && stepCapture.best) return;
+  if (stepCapture.best) return;
 
   for (let h = 0; h < CLASSIC_HOUSE_COUNT; h++) {
     const cells = HOUSES[h].cells;
@@ -381,7 +362,7 @@ function collectT1Classic() {
       if (hits === 1) emitPlacement('hidden_single', hitCell, d, () => [h], () => [hitCell]);
     }
   }
-  if (stepCapture.active && stepCapture.best) return;
+  if (stepCapture.best) return;
 
   for (let c = 0; c < CELL_COUNT; c++) {
     if (workGrid[c] !== 0) continue;
@@ -415,7 +396,7 @@ function collectT1Vein() {
       emitPlacement('full_house_vein', emptyIdx, LOWEST_DIGIT[rem], () => [VEIN_HOUSE_INDEX], () => [emptyIdx]);
     }
   }
-  if (stepCapture.active && stepCapture.best) return;
+  if (stepCapture.best) return;
 
   for (let d = 1; d <= 9; d++) {
     const bit = DIGIT_BIT[d];
@@ -428,7 +409,7 @@ function collectT1Vein() {
     }
     if (hits === 1) emitPlacement('hidden_single_vein', hitCell, d, () => [VEIN_HOUSE_INDEX], () => [hitCell]);
   }
-  if (stepCapture.active && stepCapture.best) return;
+  if (stepCapture.best) return;
 
   for (let k = 0; k < 9; k++) {
     const c = M_ALPHA_CELLS_SORTED[k];
@@ -452,7 +433,7 @@ function collectT1Vein() {
       );
     }
   }
-  if (stepCapture.active && stepCapture.best) return;
+  if (stepCapture.best) return;
 
   for (let h = 0; h < CLASSIC_HOUSE_COUNT; h++) {
     const cells = HOUSES[h].cells;
@@ -1331,194 +1312,81 @@ function collectSimpleColoring(veinScope) {
 // DISPATCHERS & PUBLIC API
 // ============================================================================
 
-function runTierScope(tier, veinScope, singleStep) {
-  stepCapture.active = singleStep;
+function runTierScope(tier, veinScope) {
   stepCapture.best = null;
-  stepCapture.batchElims = 0;
 
   if (tier === 1) {
-    if (!singleStep) roundPlace.fill(0);
     if (veinScope) collectT1Vein();
     else collectT1Classic();
-    return singleStep ? stepCapture.best : stepCapture.batchElims;
+    return stepCapture.best;
   }
 
-  if (!singleStep) roundElim.fill(0);
   const hStart = veinScope ? VEIN_HOUSE_INDEX : 0;
   const hEnd = veinScope ? TOTAL_HOUSE_COUNT : CLASSIC_HOUSE_COUNT;
 
   if (tier === 2) {
     collectLockedCandidates(veinScope);
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
     collectNakedSubsets(hStart, hEnd, 2, veinScope ? 'naked_pair_vein' : 'naked_pair');
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
     collectHiddenSubsets(hStart, hEnd, 2, veinScope ? 'hidden_pair_vein' : 'hidden_pair');
-    return singleStep ? stepCapture.best : stepCapture.batchElims;
+    return stepCapture.best;
   }
 
   if (tier === 3) {
     collectNakedSubsets(hStart, hEnd, 3, veinScope ? 'naked_triple_vein' : 'naked_triple');
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
     collectHiddenSubsets(hStart, hEnd, 3, veinScope ? 'hidden_triple_vein' : 'hidden_triple');
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
     collectNakedSubsets(hStart, hEnd, 4, veinScope ? 'naked_quad_vein' : 'naked_quad');
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
     if (!veinScope) {
       collectXWing();
-      if (singleStep && stepCapture.best) return stepCapture.best;
+      if (stepCapture.best) return stepCapture.best;
       collectSkyscraper();
-      if (singleStep && stepCapture.best) return stepCapture.best;
+      if (stepCapture.best) return stepCapture.best;
       collectTwoStringKite();
     } else {
       collectVeinTurbotFish();
     }
-    return singleStep ? stepCapture.best : stepCapture.batchElims;
+    return stepCapture.best;
   }
 
   collectXYWing(veinScope);
-  if (singleStep && stepCapture.best) return stepCapture.best;
+  if (stepCapture.best) return stepCapture.best;
   collectXYZWing(veinScope);
-  if (singleStep && stepCapture.best) return stepCapture.best;
+  if (stepCapture.best) return stepCapture.best;
   collectWWing(veinScope);
-  if (singleStep && stepCapture.best) return stepCapture.best;
+  if (stepCapture.best) return stepCapture.best;
   if (!veinScope) {
     collectSwordfish();
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
     collectEmptyRectangle();
-    if (singleStep && stepCapture.best) return stepCapture.best;
+    if (stepCapture.best) return stepCapture.best;
   }
   collectSimpleColoring(veinScope);
-  return singleStep ? stepCapture.best : stepCapture.batchElims;
+  return stepCapture.best;
 }
 
-export function solveHuman(gridInput, mode = 'classic', opts = {}) {
-  const vein = isVeinMode(mode);
-  const maxAllowedTier = opts.maxTier || 4;
-  let givenCount = 0;
+// Build-only batch hooks consumed strictly by tools/human-solver-batch.mjs (tree-shaken from index.html).
+export function prepareSolverState(gridInput, elimInput, vein) {
   for (let i = 0; i < CELL_COUNT; i++) {
-    const v = gridInput[i] | 0;
-    workGrid[i] = v;
-    workElim[i] = opts.hintEliminatedMask ? (opts.hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
-    if (v !== 0) givenCount++;
+    workGrid[i] = gridInput[i] | 0;
+    workElim[i] = elimInput ? (elimInput[i] & ALL_DIGITS_MASK) : 0;
   }
-  techCounts.fill(0);
-
-  const peersTbl = vein ? PEERS_VEIN : PEERS_CLASSIC;
-  for (let i = 0; i < CELL_COUNT; i++) {
-    const v = workGrid[i];
-    if (v === 0) continue;
-    const peers = peersTbl[i];
-    for (let k = 0; k < peers.length; k++) {
-      if (workGrid[peers[k]] === v) {
-        return {
-          solved: false,
-          mode: vein ? 'vein' : 'classic',
-          givenCount,
-          filledCount: givenCount,
-          maxTier: 0,
-          maxVeinTier: 0,
-          veinSteps: 0,
-          turn1Singles: 0,
-          postCruxSingles: CELL_COUNT - givenCount,
-          cruxProgress: 0,
-          rounds: 0,
-          techniquesUsed: {},
-          solution: null,
-        };
-      }
-    }
-  }
-
   recomputeWorkCandidates(vein);
-  let turn1Singles = 0;
-  t1SeenScratch.fill(0);
-  runTierScope(1, false, false);
-  for (let i = 0; i < CELL_COUNT; i++) {
-    if (roundPlace[i] !== 0) { t1SeenScratch[i] = 1; turn1Singles++; }
+  return workCand;
+}
+
+export function runSolverBatchScope(tier, veinScope, onPlace, onElim) {
+  stepCapture.batchPlace = onPlace;
+  stepCapture.batchElim = onElim;
+  try {
+    runTierScope(tier, veinScope);
+  } finally {
+    stepCapture.batchPlace = null;
+    stepCapture.batchElim = null;
   }
-  if (vein) {
-    runTierScope(1, true, false);
-    for (let i = 0; i < CELL_COUNT; i++) {
-      if (roundPlace[i] !== 0 && t1SeenScratch[i] === 0) { t1SeenScratch[i] = 1; turn1Singles++; }
-    }
-  }
-  techCounts.fill(0);
-
-  let filled = givenCount;
-  let maxTier = 0;
-  let maxVeinTier = 0;
-  let veinSteps = 0;
-  let rounds = 0;
-  let lastNonT1Filled = givenCount;
-  let lastMaxTierFilled = givenCount;
-  let sawNonT1 = false;
-
-  while (filled < CELL_COUNT) {
-    recomputeWorkCandidates(vein);
-    let dead = false;
-    for (let i = 0; i < CELL_COUNT; i++) {
-      if (workGrid[i] === 0 && workCand[i] === 0) { dead = true; break; }
-    }
-    if (dead) break;
-
-    let applied = false;
-    for (let tier = 1; !applied && tier <= maxAllowedTier; tier++) {
-      const scopes = vein ? 2 : 1;
-      for (let sc = 0; sc < scopes; sc++) {
-        const veinScope = sc === 1;
-        const count = runTierScope(tier, veinScope, false);
-        if (count > 0) {
-          if (tier === 1) {
-            for (let i = 0; i < CELL_COUNT; i++) {
-              if (roundPlace[i] !== 0 && workGrid[i] === 0) {
-                workGrid[i] = roundPlace[i];
-                workElim[i] = 0;
-                filled++;
-              }
-            }
-          } else {
-            for (let i = 0; i < CELL_COUNT; i++) workElim[i] |= roundElim[i];
-            if (tier > maxTier) lastMaxTierFilled = filled;
-            else if (tier === maxTier) lastMaxTierFilled = filled;
-            lastNonT1Filled = filled;
-            sawNonT1 = true;
-          }
-          if (tier > maxTier) maxTier = tier;
-          if (veinScope) {
-            if (tier > maxVeinTier) maxVeinTier = tier;
-            veinSteps++;
-          }
-          rounds++;
-          applied = true;
-          break;
-        }
-      }
-    }
-    if (!applied) break;
-  }
-
-  const solved = filled === CELL_COUNT;
-  const totalBlanks = CELL_COUNT - givenCount;
-  const techniquesUsed = {};
-  for (let i = 0; i < TECHNIQUE_IDS.length; i++) {
-    if (techCounts[i] > 0) techniquesUsed[TECHNIQUE_IDS[i]] = techCounts[i];
-  }
-
-  return {
-    solved,
-    mode: vein ? 'vein' : 'classic',
-    givenCount,
-    filledCount: filled,
-    maxTier,
-    maxVeinTier,
-    veinSteps,
-    turn1Singles,
-    postCruxSingles: solved ? (sawNonT1 ? (CELL_COUNT - lastNonT1Filled) : 0) : (CELL_COUNT - filled),
-    cruxProgress: totalBlanks > 0 && sawNonT1 ? (lastMaxTierFilled - givenCount) / totalBlanks : 0,
-    rounds,
-    techniquesUsed,
-    solution: solved ? Uint8Array.from(workGrid) : null,
-  };
 }
 
 export function findNextStep(gridInput, mode = 'classic', hintEliminatedMask = null, maxAllowedTier = 4) {
@@ -1528,12 +1396,14 @@ export function findNextStep(gridInput, mode = 'classic', hintEliminatedMask = n
     workElim[i] = hintEliminatedMask ? (hintEliminatedMask[i] & ALL_DIGITS_MASK) : 0;
   }
   recomputeWorkCandidates(vein);
+  stepCapture.batchPlace = null;
+  stepCapture.batchElim = null;
 
   for (let tier = 1; tier <= maxAllowedTier; tier++) {
-    const cStep = runTierScope(tier, false, true);
+    const cStep = runTierScope(tier, false);
     if (cStep) return cStep;
     if (vein) {
-      const vStep = runTierScope(tier, true, true);
+      const vStep = runTierScope(tier, true);
       if (vStep) return vStep;
     }
   }
