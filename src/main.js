@@ -444,6 +444,7 @@ const ACTS = {
     return { ok: true, idleElapsedMs, whisperFired: fired, whisper: ui.getOnboardingWhisper() };
   },
   playCue: (pl) => au.playCue(pl?.id || pl, typeof pl === 'object' ? pl : {}),
+  markClippingRead: (id) => gs.markClippingRead(id),
 };
 
 const tryMount = (res) => { if (!res?.needsConfirmation) mountOpenedEdition(); else ui.render(currentScreen); };

@@ -49,22 +49,72 @@ export function formatTimerClock(ms) {
 }
 
 export function getSealSummaryLabel(state) {
+  if (state.lastCompletion?.practiceReplay) return 'Practice Replay';
   if (state.relaxedTouched) return 'Relaxed Edition';
-  if (state.pureNewsprintEligible && !state.restarted) return 'Pure Newsprint';
-  if (state.cleanInkEligible && !state.restarted) return 'Clean Ink';
+  if (state.restarted) return 'Restarted Edition';
+  if (state.pureNewsprintEligible) return 'Pure Newsprint';
+  if (state.cleanInkEligible) return 'Clean Ink';
   return 'Press Edition';
 }
 
+export function encodePressProofGrid(boxEvents = null, mode = 'classic') {
+  const vein = isVeinMode(mode);
+  const evs = Array.isArray(boxEvents) || ArrayBuffer.isView(boxEvents) ? boxEvents : null;
+  const rows = [];
+  for (let r = 0; r < 3; r++) {
+    const cells = [];
+    for (let c = 0; c < 3; c++) {
+      const idx = r * 3 + c;
+      const ev = evs ? (Number(evs[idx]) | 0) : 0;
+      if (ev >= 2) cells.push('◪');
+      else if (ev === 1) cells.push('◩');
+      else if (vein) cells.push(idx === 4 ? '◈' : '◆');
+      else cells.push('■');
+    }
+    rows.push(cells.join(' '));
+  }
+  return rows;
+}
+
+export function formatLockedMorgueStub(clip, beatMeta = null) {
+  const beat = beatMeta || getBeatMeta(clip?.beat || 1);
+  return `${clip?.eraStamp || beat.shortTitle} · ${beat.title} — Complete any fresh edition to clip this story.`;
+}
+
+export function getCompletedBeatSeals(unlockedIds = []) {
+  const set = new Set(unlockedIds || []);
+  const seals = [];
+  for (const beat of CLIPPING_BEATS) {
+    let all = true;
+    for (let id = beat.rangeStart; id <= beat.rangeEnd; id++) {
+      if (!set.has(id)) { all = false; break; }
+    }
+    if (all) seals.push({ id: beat.id, sealName: beat.sealName, shortTitle: beat.shortTitle });
+  }
+  return seals;
+}
+
 export function buildOfflineShareCard(state) {
-  const modeTitle = isVeinMode(state.mode) ? 'Thermal Vein' : 'Classic';
+  const vein = isVeinMode(state.mode);
+  const modeTitle = vein ? 'Thermal Vein' : 'Classic';
   const tierTitle = TIER_LABELS[state.tier] || state.tier;
-  const dateLabel = state.dateKey ? formatDateShort(state.dateKey) : 'Free Issue';
+  const dateLabel = state.isIntroSeed ? 'Alpha Fault Primer' : (state.dateKey ? formatDateShort(state.dateKey) : 'Free Issue');
   const timeLabel = state.relaxedTouched ? 'Relaxed' : formatTimerClock(state.elapsedMs);
-  const v = isVeinMode(state.mode) ? '◆' : '■';
+  const boxEvents = state.lastCompletion?.boxEvents || state.boxEvents || null;
+  const gridRows = encodePressProofGrid(boxEvents, state.mode);
+  const assistParts = [];
+  if ((state.nudgesUsed | 0) > 0) assistParts.push(`Nudges: ${state.nudgesUsed | 0}`);
+  if ((state.hintsUsed | 0) > 0) assistParts.push(`Hints: ${state.hintsUsed | 0}`);
+  if ((state.proofreadCount | 0) > 0) assistParts.push(`Proofread: ${state.proofreadCount | 0}`);
+  const metaLine = `${modeTitle} (${tierTitle}) · ${timeLabel} · ${getSealSummaryLabel(state)}${assistParts.length ? ` · ${assistParts.join(' · ')}` : ''}`;
+  const legend = vein
+    ? 'Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted'
+    : 'Key: ■ Clean · ◩ Rubbed · ◪ Assisted';
   return [
     `The Central Avenue Press · ${dateLabel}`,
-    `${modeTitle} (${tierTitle}) · ${timeLabel} · ${getSealSummaryLabel(state)}`,
-    `${v} ■ ■`, `■ ${v} ■`, `■ ■ ${v}`,
+    metaLine,
+    ...gridRows,
+    legend,
     'Central Avenue Sudoku · Hot Springs, Ark.',
   ].join('\n');
 }
@@ -305,11 +355,6 @@ export function createLiveAnnouncer({
   return { announce, reset, getStats, dispose: reset };
 }
 
-const getBeatForClipping = (id) => {
-  const clip = getClippingById(id);
-  const meta = getBeatMeta(clip ? clip.beat : 1);
-  return { beat: meta.id, name: meta.title, era: clip ? clip.eraStamp : meta.shortTitle, clip };
-};
 const getFocusableIn = (root) => (root
   ? Array.from(root.querySelectorAll('button:not([disabled]):not([hidden]),input:not([disabled]):not([hidden]),textarea:not([hidden]),[tabindex="0"]'))
     .filter((node) => !node.closest('[hidden]') && !node.closest('[inert]'))
@@ -799,13 +844,26 @@ export function createBroadsheetUi(deps = {}) {
       if (seals) {
         seals.textContent = ''; seals.appendChild(makeEl('span', 'seal-pill', getSealSummaryLabel(state)));
         if (isVeinMode(state.mode)) seals.appendChild(makeEl('span', 'seal-pill is-vein', 'Alpha Fault 9/9'));
+        if (state.activeClipCount >= PRESS_CLIPPINGS.length) seals.appendChild(makeEl('span', 'seal-pill', 'Complete Press Morgue · 28/28'));
         const ledger = isVeinMode(state.mode) ? state.ledgers?.vein : state.ledgers?.classic;
         if (ledger?.currentStreak > 0) seals.appendChild(makeEl('span', 'seal-pill', `${ledger.currentStreak}-Day Streak`));
       }
       const clip = state.lastCompletion?.newlyUnlockedClipping ?? null;
       const clipRec = clip !== null ? getClippingById(clip) : null;
-      setText('keepsake-clip-kicker', clipRec ? `NEW PRESS CLIPPING #${String(clip).padStart(2, '0')} SNIPPED` : `PRESS CLIPPINGS · ${state.activeClipCount}/${PRESS_CLIPPINGS.length} COLLECTED`);
-      setText('keepsake-clip-title', clipRec ? clipRec.headline : 'View Scrapbook & Edition Ledger');
+      const isPracticeReplay = Boolean(state.lastCompletion?.practiceReplay);
+      if (isPracticeReplay) {
+        setText('keepsake-clip-kicker', 'PRACTICE REPLAY · RECORD PRESERVED');
+        setText('keepsake-clip-title', 'Practice Replay · Official Record Preserved — View Edition Ledger');
+      } else if (clipRec) {
+        setText('keepsake-clip-kicker', `NEW PRESS CLIPPING #${String(clip).padStart(2, '0')} · ${clipRec.eraStamp}`);
+        setText('keepsake-clip-title', clipRec.headline);
+      } else if (state.activeClipCount >= PRESS_CLIPPINGS.length) {
+        setText('keepsake-clip-kicker', 'COMPLETE PRESS MORGUE · 28/28');
+        setText('keepsake-clip-title', 'Complete Press Morgue · 28/28 — Master Archivist');
+      } else {
+        setText('keepsake-clip-kicker', `PRESS CLIPPINGS · ${state.activeClipCount}/${PRESS_CLIPPINGS.length} COLLECTED`);
+        setText('keepsake-clip-title', 'Open Press Clippings Morgue & Edition Ledger');
+      }
       const nextIsVein = !isVeinMode(state.mode);
       setText('keepsake-next-label', nextIsVein ? (veinSolvesOf(state) === 0 ? 'Try Alpha Primer' : 'Try Thermal Vein') : "Today's Classic");
       const nextIcon = byId('keepsake-next-btn')?.querySelector('svg');
@@ -875,18 +933,36 @@ export function createBroadsheetUi(deps = {}) {
   function renderScrapbookReader(state) {
     const reader = byId('scrapbook-reader'); if (!reader) return;
     if (!selectedClippingId) { reader.hidden = true; return; }
-    const unlocked = (state.unlockedClippings || []).includes(selectedClippingId), beat = getBeatForClipping(selectedClippingId);
+    const unlocked = (state.unlockedClippings || []).includes(selectedClippingId);
+    const clipRec = getClippingById(selectedClippingId);
+    const beatMeta = getBeatMeta(clipRec ? clipRec.beat : 1);
     reader.hidden = false; reader.textContent = '';
-    if (unlocked && beat.clip) {
-      artLoader?.mountBeatWoodcut?.(reader, beat.beat, { label: '' });
+    if (unlocked && clipRec) {
+      artLoader?.mountBeatWoodcut?.(reader, clipRec.beat, {
+        label: '', cropPos: clipRec.cropPos, cropScale: clipRec.cropScale, floatSide: clipRec.floatSide,
+      });
+      const head = makeEl('div', 'clip-reader-head');
+      head.appendChild(makeEl('span', 'clip-era', `#${String(clipRec.id).padStart(2, '0')} · ${clipRec.eraStamp}`));
+      if (clipRec.isLegend) head.appendChild(makeEl('span', 'legend-stamp', '[LOCAL LEGEND]'));
       reader.append(
-        makeEl('strong', '', `#${String(selectedClippingId).padStart(2, '0')} · ${beat.clip.headline}`),
-        makeEl('p', 'field-hint', beat.clip.body),
+        head,
+        makeEl('h4', 'clip-reader-title', clipRec.headline),
+        makeEl('p', 'clip-reader-body', clipRec.body),
+        makeEl('p', 'clip-reader-source', `Source: ${clipRec.sourceLabel}`),
       );
-    } else {
+    } else if (clipRec) {
+      const head = makeEl('div', 'clip-reader-head');
+      head.appendChild(makeEl('span', 'clip-era', `Morgue #${String(clipRec.id).padStart(2, '0')} · ${clipRec.eraStamp}`));
+      if (clipRec.isLegend) head.appendChild(makeEl('span', 'legend-stamp', '[LOCAL LEGEND]'));
+      const actionsRow = makeEl('div', 'slip-actions');
+      const backBtn = makeEl('button', 'keycap keycap-sm', 'Return to Desk');
+      backBtn.type = 'button';
+      backBtn.dataset.act = 'closeDrawer';
+      actionsRow.appendChild(backBtn);
       reader.append(
-        makeEl('strong', '', `Unclipped Silhouette #${String(selectedClippingId).padStart(2, '0')} (${beat.era})`),
-        makeEl('p', 'field-hint', 'Solve another Daily or Free Edition to shear this clipping into your scrapbook.'),
+        head,
+        makeEl('p', 'clip-morgue-stub', formatLockedMorgueStub(clipRec, beatMeta)),
+        actionsRow,
       );
     }
   }
@@ -929,23 +1005,59 @@ export function createBroadsheetUi(deps = {}) {
 
     if (activePressroomTab === 'scrapbook') {
       setHidden('scrapbook-back-row', !(screen === 'solved' || state.solved));
-      setText('scrapbook-count-badge', `${state.activeClipCount} / 28`);
-      for (const fBtn of byId('scrapbook-filters')?.querySelectorAll('.chip-filter') || []) setPressed(fBtn, fBtn.dataset.beat === activeScrapbookBeat);
+      setText('scrapbook-count-badge', `${state.activeClipCount} / ${PRESS_CLIPPINGS.length}`);
+      for (const fBtn of byId('scrapbook-filters')?.querySelectorAll('.chip-filter') || []) {
+        const isSel = fBtn.dataset.beat === activeScrapbookBeat;
+        fBtn.setAttribute('aria-selected', String(isSel));
+        fBtn.tabIndex = isSel ? 0 : -1;
+      }
+      const sbPanel = byId('scrapbook-panel');
+      if (sbPanel) sbPanel.setAttribute('aria-labelledby', `sb-tab-${activeScrapbookBeat}`);
+      const sealsEl = byId('scrapbook-beat-seals');
+      if (sealsEl) {
+        const beatSeals = getCompletedBeatSeals(state.unlockedClippings);
+        const allComplete = state.activeClipCount >= PRESS_CLIPPINGS.length;
+        sealsEl.textContent = '';
+        sealsEl.hidden = !beatSeals.length && !allComplete;
+        for (const s of beatSeals) sealsEl.appendChild(makeEl('span', 'beat-seal-chip', s.sealName));
+        if (allComplete) sealsEl.appendChild(makeEl('span', 'beat-seal-chip is-complete', 'Complete Press Morgue · 28/28'));
+      }
       const gridEl = byId('scrapbook-grid');
       if (gridEl) {
         const unlockedSet = new Set(state.unlockedClippings || []);
+        const readSet = new Set(state.readClippings || []);
         gridEl.textContent = '';
         for (const clipRec of PRESS_CLIPPINGS) {
           const id = clipRec.id;
           const beatMeta = CLIPPING_BEATS[clipRec.beat - 1];
           if (activeScrapbookBeat !== 'all' && String(clipRec.beat) !== activeScrapbookBeat) continue;
-          const ok = unlockedSet.has(id), card = makeEl('button', `keycap clip-card ${ok ? 'is-unlocked' : 'is-locked'}`);
-          card.type = 'button'; card.dataset.clipId = String(id);
-          card.append(
-            makeEl('span', 'clip-era', ok ? `#${String(id).padStart(2, '0')} · ${clipRec.eraStamp}` : clipRec.eraStamp),
-            makeEl('span', 'clip-headline', ok ? clipRec.headline : `${beatMeta.shortTitle} · #${String(id).padStart(2, '0')}`),
-          );
-          card.addEventListener('click', () => { selectedClippingId = id; renderScrapbookReader(state); });
+          const ok = unlockedSet.has(id);
+          const unread = ok && !readSet.has(id);
+          const card = makeEl('button', `keycap clip-card ${ok ? 'is-unlocked' : 'is-locked'}${selectedClippingId === id ? ' is-selected' : ''}`);
+          card.type = 'button';
+          card.dataset.clipId = String(id);
+          card.dataset.deckle = String(clipRec.deckleIdx);
+          card.dataset.cant = String(clipRec.cantDeg);
+          card.style.setProperty('--clip-cant', `${clipRec.cantDeg}deg`);
+          const paper = makeEl('span', `clip-card-paper clip-deckle-${clipRec.deckleIdx}${clipRec.deckleMirror ? ' is-mirrored' : ''}`);
+          const eraRow = makeEl('span', 'clip-era-row');
+          eraRow.appendChild(makeEl('span', 'clip-era', ok ? `#${String(id).padStart(2, '0')} · ${clipRec.eraStamp}` : clipRec.eraStamp));
+          if (unread) eraRow.appendChild(makeEl('span', 'clip-unread-tag', 'NEW'));
+          paper.appendChild(eraRow);
+          paper.appendChild(makeEl('span', 'clip-headline', ok ? clipRec.headline : `${beatMeta.shortTitle} · #${String(id).padStart(2, '0')}`));
+          if (ok && clipRec.isLegend) paper.appendChild(makeEl('span', 'legend-stamp', '[LOCAL LEGEND]'));
+          card.appendChild(paper);
+          card.addEventListener('click', () => {
+            selectedClippingId = id;
+            for (const other of gridEl.querySelectorAll('.clip-card.is-selected')) other.classList.remove('is-selected');
+            card.classList.add('is-selected');
+            if (ok && !readSet.has(id)) {
+              readSet.add(id);
+              card.querySelector('.clip-unread-tag')?.remove();
+              actions.markClippingRead?.(id);
+            }
+            renderScrapbookReader(gs.getState());
+          });
           gridEl.appendChild(card);
         }
       }
@@ -960,7 +1072,10 @@ export function createBroadsheetUi(deps = {}) {
           ...DAILY_TIERS.map((t) => [`Best ${TIER_LABELS[t]}`, ledger.bestTimesMs?.[t] ? formatTimerClock(ledger.bestTimesMs[t]) : '—']),
         ]) dl.append(makeEl('dt', '', k), makeEl('dd', 'tabular', v));
       }
-    } else if (activePressroomTab === 'colophon') renderFieldNote();
+    } else if (activePressroomTab === 'colophon') {
+      renderFieldNote();
+      setHidden('colophon-archivist-seal', state.activeClipCount < PRESS_CLIPPINGS.length);
+    }
   }
 
   function openDrawerUi(name, opener = null) {
@@ -1046,7 +1161,15 @@ export function createBroadsheetUi(deps = {}) {
       dismissSwap: () => { if (onboardingWhisper && gs.getState().consultDock?.kind === 'IDLE') { onboardingWhisper = null; render(); } else actions.dismissConsult?.(); },
       showEl: () => setHidden(arg, false), hideEl: () => setHidden(arg, true),
       confirmRestart: () => { setHidden('pause-restart-confirm', true); setHidden('set-restart-confirm', true); actions.closeDrawer?.(); actions.restart?.(); },
-      keepsakeClip: () => guardKeepsake(() => actions.openDrawer?.('scrapbook', target)),
+      keepsakeClip: () => guardKeepsake(() => {
+        const clip = gs.getState().lastCompletion?.newlyUnlockedClipping ?? null;
+        if (clip !== null) {
+          selectedClippingId = clip;
+          activeScrapbookBeat = 'all';
+          actions.markClippingRead?.(clip);
+        }
+        actions.openDrawer?.('scrapbook', target);
+      }),
       keepsakeNext: () => guardKeepsake(() => actions.startNextFromKeepsake?.()),
       keepsakeNew: () => guardKeepsake(() => actions.openDrawer?.('editions', target)),
       keepsakeShare: () => guardKeepsake(() => { const s = byId('keepsake-share-slip'), tx = byId('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) s.hidden = !s.hidden; }),
@@ -1071,9 +1194,26 @@ export function createBroadsheetUi(deps = {}) {
       toggleKbd: () => { const open = target.getAttribute('aria-expanded') === 'true'; target.setAttribute('aria-expanded', String(!open)); setHidden('kbd-settings-body', open); },
       clearStep1: () => { setHidden('set-clear-step1', false); setHidden('set-clear-step2', true); },
       clearStep2: () => { setHidden('set-clear-step1', true); setHidden('set-clear-step2', false); },
-      confirmClearAll: () => { setHidden('set-clear-step2', true); actions.clearAllData?.(); },
+      confirmClearAll: () => { selectedClippingId = null; activeScrapbookBeat = 'all'; setHidden('set-clear-step2', true); actions.clearAllData?.(); },
     };
     map[act]?.();
+  });
+
+  on(byId('scrapbook-filters'), 'keydown', (ev) => {
+    const tabs = Array.from(byId('scrapbook-filters')?.querySelectorAll('[role="tab"]') || []);
+    const idx = tabs.indexOf(doc.activeElement);
+    if (idx < 0 || !tabs.length) return;
+    let nextIdx = -1;
+    if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx >= 0) {
+      ev.preventDefault();
+      activeScrapbookBeat = tabs[nextIdx].dataset.beat || 'all';
+      render();
+      tryFocus(tabs[nextIdx]);
+    }
   });
 
   on(byId('qs-sfx-slider'), 'input', () => {

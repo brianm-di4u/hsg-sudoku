@@ -1696,6 +1696,19 @@ export function createGameState(options = {}) {
     return { ok: true, choice };
   }
 
+  function markClippingRead(clippingId) {
+    const id = Number(clippingId) | 0;
+    if (id < 1 || id > 28) return { ok: false, reason: 'invalid_id' };
+    if (!save.clippings.unlocked.includes(id)) return { ok: false, reason: 'locked' };
+    if (!save.clippings.read.includes(id)) {
+      save.clippings.read.push(id);
+      save.clippings.read.sort((a, b) => a - b);
+      persistNow();
+      return { ok: true, id, changed: true };
+    }
+    return { ok: true, id, changed: false };
+  }
+
   function clearAllData() {
     stopTimerAndFlush();
     const res = saveManager.clearAllData();
@@ -1836,6 +1849,7 @@ export function createGameState(options = {}) {
       hintsUsed: slot ? slot.hintsUsed : 0,
       nudgesUsed: slot ? slot.nudgesUsed : 0,
       proofreadCount: slot ? slot.proofreadCount : 0,
+      boxEvents: slot ? slot.boxEvents.slice() : new Array(9).fill(0),
       dailyFirstFinishLocked: Boolean(
         slot && slot.dateKey && save.ledgers[slot.mode].dailyFirstFinishLock[`${slot.dateKey}|${slot.tier}`],
       ),
@@ -1856,6 +1870,7 @@ export function createGameState(options = {}) {
       saveStatus,
       activeClipCount: save.clippings.unlocked.length,
       unlockedClippings: save.clippings.unlocked.slice(),
+      readClippings: save.clippings.read.slice(),
       veinProgress: veinProgressDetail.validFilledCount,
       veinProgressDetail,
     };
@@ -1895,6 +1910,7 @@ export function createGameState(options = {}) {
     persistNow,
     handleStorageEvent,
     resolveTabConflict,
+    markClippingRead,
     clearAllData,
     solveActiveDirectlyForTest,
     saveManager,

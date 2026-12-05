@@ -214,7 +214,7 @@
 </div>
 <div id="keepsake-share-slip" class="inline-slip" hidden>
 <div class="share-slip-head"><span class="consult-kicker">OFFLINE PRESS PROOF CARD</span><button id="keepsake-share-close" type="button" class="keycap keycap-sm" aria-label="Close share card" data-act="hideEl" data-arg="keepsake-share-slip">✕</button></div>
-<textarea id="keepsake-share-text" class="share-textarea" readonly rows="5" aria-label="Spoiler-free share card text"></textarea>
+<textarea id="keepsake-share-text" class="share-textarea" readonly rows="7" aria-label="Spoiler-free share card text"></textarea>
 <div class="slip-actions"><button id="keepsake-share-select" type="button" class="keycap keycap-sm" data-act="selectShare">Select All</button><button id="keepsake-share-copy" type="button" class="keycap keycap-sm btn-primary-sm" data-act="copyShare">Copy Text</button></div>
 </div>
 </section>
@@ -281,15 +281,18 @@
 <div id="scrapbook-back-row" hidden><button id="btn-back-solved" type="button" class="keycap full-width-btn" data-act="closeDrawer">← Back to Solved Board</button></div>
 <section class="drawer-section">
 <div class="scrapbook-head-row"><h3 class="section-heading">Press Clippings Morgue</h3><span id="scrapbook-count-badge" class="tabular section-count">0 / 28</span></div>
-<div id="scrapbook-filters" class="chip-filter-row" role="group" aria-label="Filter Press Clippings">
-<button type="button" class="keycap chip-filter" data-beat="all" aria-pressed="true">All 28</button>
-<button type="button" class="keycap chip-filter" data-beat="1" aria-pressed="false">Beat 1: Geology</button>
-<button type="button" class="keycap chip-filter" data-beat="2" aria-pressed="false">Beat 2: Landmarks</button>
-<button type="button" class="keycap chip-filter" data-beat="3" aria-pressed="false">Beat 3: Civic</button>
-<button type="button" class="keycap chip-filter" data-beat="4" aria-pressed="false">Beat 4: Folklore</button>
+<div id="scrapbook-filters" class="chip-filter-row" role="tablist" aria-label="Scrapbook beats">
+<button id="sb-tab-all" type="button" class="keycap chip-filter" role="tab" data-beat="all" aria-selected="true" aria-controls="scrapbook-panel" tabindex="0">All 28</button>
+<button id="sb-tab-1" type="button" class="keycap chip-filter" role="tab" data-beat="1" aria-selected="false" aria-controls="scrapbook-panel" tabindex="-1">Thermal Waters</button>
+<button id="sb-tab-2" type="button" class="keycap chip-filter" role="tab" data-beat="2" aria-selected="false" aria-controls="scrapbook-panel" tabindex="-1">Central Ave.</button>
+<button id="sb-tab-3" type="button" class="keycap chip-filter" role="tab" data-beat="3" aria-selected="false" aria-controls="scrapbook-panel" tabindex="-1">Civic &amp; Sports</button>
+<button id="sb-tab-4" type="button" class="keycap chip-filter" role="tab" data-beat="4" aria-selected="false" aria-controls="scrapbook-panel" tabindex="-1">Legends</button>
 </div>
+<div id="scrapbook-beat-seals" class="scrapbook-beat-seals" aria-label="Completed beat press seals" hidden></div>
+<div id="scrapbook-panel" class="scrapbook-panel" role="tabpanel" aria-labelledby="sb-tab-all">
 <div id="scrapbook-reader" class="scrapbook-reader" hidden></div>
 <div id="scrapbook-grid" class="scrapbook-grid"></div>
+</div>
 </section>
 <section class="drawer-section">
 <h3 class="section-heading">Separated Edition Ledgers</h3>
@@ -336,6 +339,7 @@
 <h3 class="section-heading">Colophon &amp; Credits</h3>
 <p><strong>The Central Avenue Press · Est. 1924 · Heritage Print Edition</strong> is an original Hot Springs Games title set in Hot Springs, Arkansas (Garland County), MIT-licensed and playable completely offline.</p>
 <p>Original woodcut and desk illustrations were created with AI image tools.</p>
+<div id="colophon-archivist-seal" class="colophon-archivist-seal" hidden><svg class="icon" aria-hidden="true"><use href="#ic-stamp-seal"/></svg><span>Master Archivist · Complete Press Morgue (28/28)</span></div>
 </section>
 </div>
 </div>

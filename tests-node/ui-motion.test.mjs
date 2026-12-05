@@ -190,10 +190,12 @@ test('W6-S4-09: Single-mount M-09 controls order, timer formatting & spoiler-fre
   const card = buildOfflineShareCard({
     mode: 'vein', tier: 'medium', dateKey: '2026-12-04', elapsedMs: 185000,
     relaxedTouched: false, cleanInkEligible: true, pureNewsprintEligible: false, restarted: false,
+    boxEvents: [0, 0, 0, 0, 0, 0, 0, 0, 0],
   });
   assert.match(card, /The Central Avenue Press · Dec 4/);
   assert.match(card, /Thermal Vein \(Medium\) · 3:05 · Clean Ink/);
-  assert.match(card, /◆ ■ ■/);
+  assert.match(card, /◆ ◆ ◆\n◆ ◈ ◆\n◆ ◆ ◆/);
+  assert.match(card, /Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted/);
   assert.equal(/[1-9]{9}/.test(card), false, 'Share card must never leak board digits');
 });
 

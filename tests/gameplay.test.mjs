@@ -441,17 +441,42 @@ export const tests = [
       t.equal(/[1-9]{9}/.test(shareClassic), false, 'Classic Share Card leaks zero solution digits');
       await t.page.click('#keepsake-share-close');
 
-      // Scrapbook: 1/28 unlocked card decodes lazy Beat-1 woodcut; locked card opens concise stub; separated ledgers
+      // Scrapbook: 1/28 unlocked card shows real clipping #01 + Beat-1 focal-cropped woodcut; locked card opens concise stub + Return to Desk; separated ledgers
+      const clipTitle1 = (await t.page.textContent('#keepsake-clip-title')).trim();
+      t.equal(clipTitle1, 'The Alpha Fault Beneath Central Ave.', 'Keepsake Tray displays real Clipping #01 headline (zero placeholder typo)');
       await t.page.click('#keepsake-clipping-btn');
       t.equal((await t.page.textContent('#scrapbook-count-badge')).trim(), '1 / 28', 'Scrapbook shows 1 / 28');
-      await t.page.click('[data-clip-id="1"]');
       await t.page.waitForFunction(() => {
         const img = document.querySelector('#scrapbook-reader .clip-woodcut-img');
         return Boolean(img && img.complete && img.naturalWidth === 480);
       }, { timeout: 3000 });
+      const reader1 = await t.page.evaluate(() => ({
+        title: document.querySelector('#scrapbook-reader .clip-reader-title')?.textContent?.trim() || '',
+        body: document.querySelector('#scrapbook-reader .clip-reader-body')?.textContent?.trim() || '',
+        source: document.querySelector('#scrapbook-reader .clip-reader-source')?.textContent?.trim() || '',
+        cropped: document.querySelector('#scrapbook-reader .clip-woodcut-img')?.classList.contains('is-cropped') || false,
+        readClippings: window.__game.getState().readClippings,
+        tablistRole: document.getElementById('scrapbook-filters')?.getAttribute('role'),
+        tabCount: document.querySelectorAll('#scrapbook-filters [role="tab"]').length,
+      }));
+      t.equal(reader1.title, 'The Alpha Fault Beneath Central Ave.', 'Clicking Keepsake clipping opens straight to real Clipping #01');
+      t.expect(reader1.body.includes('Two thrust faults'), 'Scrapbook reader displays full curated Clipping #01 body');
+      t.expect(reader1.source.includes('NPS Display Spring'), 'Scrapbook reader displays source attribution');
+      t.equal(reader1.cropped, true, 'Scrapbook woodcut applies 7:1 focal crop recombination');
+      t.equal(reader1.readClippings.includes(1), true, 'Opening Clipping #01 marks it read');
+      t.equal(reader1.tablistRole, 'tablist', 'W6-S2-05: Scrapbook Beat filter uses WAI-ARIA role="tablist"');
+      t.equal(reader1.tabCount, 5, 'Scrapbook tablist has All 28 + 4 Beat tabs');
+
       await t.page.click('[data-clip-id="10"]');
-      const lockedText = await t.page.textContent('#scrapbook-reader');
-      t.expect(/Unclipped Silhouette #10/i.test(lockedText), `Locked card opens concise morgue stub ("${lockedText}")`);
+      const lockedInfo = await t.page.evaluate(() => ({
+        text: document.getElementById('scrapbook-reader')?.textContent?.trim() || '',
+        hasReturnBtn: Array.from(document.querySelectorAll('#scrapbook-reader button')).some((b) => b.textContent.trim() === 'Return to Desk'),
+      }));
+      t.expect(
+        lockedInfo.text.includes('Central Avenue & Landmarks — Complete any fresh edition to clip this story.'),
+        `Locked card opens concise morgue stub ("${lockedInfo.text}")`,
+      );
+      t.equal(lockedInfo.hasReturnBtn, true, 'Locked morgue stub includes [Return to Desk] CTA');
       const ledgerTexts = await t.page.evaluate(() => ({
         classic: document.getElementById('ledger-classic-stats').textContent,
         vein: document.getElementById('ledger-vein-stats').textContent,
@@ -461,8 +486,20 @@ export const tests = [
       if (t.viewport === 'desktop') await t.shot('gameplay-scrapbook-ledgers-desktop');
       await t.page.click('#btn-close-pressroom');
 
-      // Solve fresh Thermal Vein Easy Daily -> Clipping #02 unlocked, Vein Clean Ink=1, Share Card uses ◆
+      // Solve fresh Thermal Vein Easy Daily -> Clipping #02 unlocked, Vein Clean Ink=1, Share Card uses real boxEvents (◆, ◈ hub, ◩ Rubbed)
       await t.game('newGame', { mode: 'vein', tier: 'easy', dateKey: FIXED_DATE });
+      const box0Pick = await t.page.evaluate(() => {
+        const st = window.__game.getState();
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 3; c++) {
+            const idx = r * 9 + c;
+            if ((st.givens[idx] | 0) === 0) return idx;
+          }
+        }
+        return -1;
+      });
+      await t.game('act', 'placeDigit', { cell: box0Pick, digit: 1 });
+      await t.game('act', 'erase', box0Pick);
       await t.game('act', 'triggerVictory');
       await t.game('act', 'animAt', (await t.state()).animClockMs + 1600);
       await t.game('act', 'animAt', null);
@@ -470,20 +507,35 @@ export const tests = [
       t.equal(solved2.ledgers.vein.totalSolves, 1, 'Thermal Vein totalSolves=1');
       t.equal(solved2.ledgers.vein.cleanInkSolves, 1, 'Clean Thermal Vein solve increments cleanInkSolves');
       t.equal(solved2.unlockedClippings, [1, 2], 'First Thermal Vein solve unlocks Beat-1 Clipping #02');
+      t.equal(solved2.boxEvents[0], 1, 'getState().boxEvents records Box 0 erase event');
       await t.page.click('#keepsake-share-btn');
       const shareVein = await t.page.inputValue('#keepsake-share-text');
-      t.expect(shareVein.includes('◆') && shareVein.includes('Thermal Vein'), 'Thermal Vein Share Card renders ◆ glyphs');
+      t.expect(
+        shareVein.includes('◩ ◆ ◆') && shareVein.includes('◆ ◈ ◆') && shareVein.includes('Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted'),
+        `Thermal Vein Share Card renders real boxEvents 3x3 Press Proof Grid + legend ("${shareVein}")`,
+      );
       await t.page.click('#keepsake-share-close');
 
-      // Replay already-claimed Classic Daily -> 0 extra clippings farmed, dailyFirstFinishLocked preserved
+      // Replay already-claimed Classic Daily -> 0 extra clippings farmed, R10 Practice Replay keepsake copy, 0 scissor audio
       await t.game('newGame', { mode: 'classic', tier: 'easy', dateKey: FIXED_DATE });
       await t.game('act', 'restart');
+      const traceBeforeReplay = await t.page.evaluate(() => window.__game.audioTrace().length);
       await t.game('act', 'triggerVictory');
       await t.game('act', 'animAt', (await t.state()).animClockMs + 1600);
       await t.game('act', 'animAt', null);
       const replaySt = await t.state();
       t.equal(replaySt.activeClipCount, 2, 'Replay of claimed seed awards 0 extra Press Clippings');
       t.equal(replaySt.dailyFirstFinishLocked, true, 'dailyFirstFinishLock protects finished Daily record');
+      const replayUi = await t.page.evaluate((prevLen) => ({
+        title: document.getElementById('keepsake-clip-title')?.textContent?.trim() || '',
+        shearPlayed: window.__game.audioTrace().slice(prevLen).some((e) => e.cueId === 'sfx_clipping_shear' && !e.suppressed),
+      }), traceBeforeReplay);
+      t.equal(
+        replayUi.title,
+        'Practice Replay · Official Record Preserved — View Edition Ledger',
+        'R10 Practice Replay shows exact keepsake label',
+      );
+      t.equal(replayUi.shearPlayed, false, 'R10 Practice Replay fires 0 scissor shear audio');
 
       // Reload persistence: Free Issue draft + note + Night Lamp + ledgers + clippings + attemptFlags survive t.reload()
       await t.game('newGame', { free: true, mode: 'classic', tier: 'easy' });
@@ -507,6 +559,148 @@ export const tests = [
       t.equal(afterReload.activeSlotIndex, 2, 'Active Slot 3 Free Issue restored after reload');
       t.equal(afterReload.grid[freePick.cell], freePick.legal[0], 'Placed digit in Slot 3 survives reload');
       t.expect((afterReload.manualNotes[freePick.cell] & (1 << (freePick.legal[1] - 1))) !== 0, 'Hidden own-cell note survives reload');
+    },
+  },
+  {
+    name: 'W6-S2-05: 0/28 locked stub, 28/28 Complete Press Morgue + Colophon Master Archivist seal, Beat-4 [LOCAL LEGEND] & clipboard fallback',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle();
+
+      // 1. 0/28 Cover -> Scrapbook: 0 unlocked, 4-Beat role="tablist" ArrowRight navigation, locked stub + [Return to Desk]
+      await t.page.click('#cover-link-scrapbook');
+      const zeroCheck = await t.page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll('#scrapbook-grid .clip-card'));
+        const padlocks = document.querySelectorAll('#panel-scrapbook [href*="lock"], #panel-scrapbook .padlock').length;
+        return {
+          badge: document.getElementById('scrapbook-count-badge')?.textContent?.trim(),
+          cardCount: cards.length,
+          allLocked: cards.every((c) => c.classList.contains('is-locked')),
+          decklesUsed: new Set(cards.map((c) => c.dataset.deckle)).size,
+          padlocks,
+          sealsHidden: document.getElementById('scrapbook-beat-seals')?.hidden,
+        };
+      });
+      t.equal(zeroCheck.badge, '0 / 28', '0/28 Scrapbook starts empty');
+      t.equal(zeroCheck.cardCount, 28, 'All 28 deckled silhouette cards rendered');
+      t.equal(zeroCheck.allLocked, true, 'All 28 cards locked at 0/28');
+      t.equal(zeroCheck.decklesUsed, 3, 'All 3 scissor-cut deckle variants applied');
+      t.equal(zeroCheck.padlocks, 0, 'CD-WF2-11: zero padlock icons in Scrapbook');
+      t.equal(zeroCheck.sealsHidden, true, '0/28 hides Beat-completion seal strip');
+
+      // Keyboard ArrowRight inside Scrapbook tablist switches to Beat 1 (7 cards)
+      await t.page.focus('#sb-tab-all');
+      await t.page.keyboard.press('ArrowRight');
+      const beat1Tab = await t.page.evaluate(() => ({
+        selected: document.getElementById('sb-tab-1')?.getAttribute('aria-selected'),
+        count: document.querySelectorAll('#scrapbook-grid .clip-card').length,
+      }));
+      t.equal(beat1Tab.selected, 'true', 'ArrowRight in role="tablist" selects Beat 1 tab');
+      t.equal(beat1Tab.count, 7, 'Beat 1 tab filters to exact 7 Geology clippings');
+
+      await t.page.click('[data-clip-id="1"]');
+      const stub0 = await t.page.textContent('#scrapbook-reader');
+      t.expect(stub0.includes('Complete any fresh edition to clip this story.'), 'Locked #01 displays exact morgue stub');
+      await t.page.click('#scrapbook-reader [data-act="closeDrawer"]');
+      t.equal((await t.state()).activeDrawer, null, '[Return to Desk] inside morgue stub closes Scrapbook cleanly');
+
+      // 2. Seed 28/28 unlocked clippings into save:v1 -> reload -> verify Beat-4 [LOCAL LEGEND], 4 Beat seals, 28/28 keepsake seal, Colophon Master Archivist stamp & 0 scissor audio
+      await t.page.evaluate(() => {
+        const all28 = Array.from({ length: 28 }, (_, i) => i + 1);
+        const doc = {
+          schemaVersion: 1,
+          revision: 5,
+          tabId: 'test-28',
+          updatedAt: Date.now(),
+          activeSlotIndex: 0,
+          slots: [null, null, null],
+          attemptFlags: {},
+          ledgers: {
+            classic: { currentStreak: 2, bestStreak: 2, lastCompletedDateKey: '2026-12-04', totalSolves: 20, cleanInkSolves: 10, pureNewsprintSolves: 2, bestTimesMs: { easy: 120000, medium: null, hard: null, expert: null }, dailyCompleted: {}, dailyFirstFinishLock: {} },
+            vein: { currentStreak: 1, bestStreak: 1, lastCompletedDateKey: '2026-12-04', totalSolves: 8, veinSolves: 8, cleanInkSolves: 4, pureNewsprintSolves: 0, bestTimesMs: { easy: 150000, medium: null, hard: null, expert: null }, dailyCompleted: {}, dailyFirstFinishLock: {} },
+          },
+          clippings: { unlocked: all28, read: all28.slice(0, 27), claimedInstanceIds: [] },
+          freeShuffleBags: {},
+          freeIssueCounters: {},
+          prefs: { theme: 'daylight', sfxEnabled: true, musicEnabled: false },
+        };
+        localStorage.setItem('hsg-sudoku:save:v1', JSON.stringify(doc));
+      });
+      await t.page.reload({ waitUntil: 'load' });
+      await t.waitIdle();
+
+      await t.game('newGame', { free: true, mode: 'classic', tier: 'easy' });
+      const traceBefore28 = await t.page.evaluate(() => window.__game.audioTrace().length);
+      await t.game('act', 'triggerVictory');
+      await t.game('act', 'animAt', (await t.state()).animClockMs + 1600);
+      await t.game('act', 'animAt', null);
+
+      const solved28 = await t.page.evaluate((prevLen) => ({
+        sealsText: document.getElementById('keepsake-seals-row')?.textContent || '',
+        clipKicker: document.getElementById('keepsake-clip-kicker')?.textContent?.trim() || '',
+        clipTitle: document.getElementById('keepsake-clip-title')?.textContent?.trim() || '',
+        shearPlayed: window.__game.audioTrace().slice(prevLen).some((e) => e.cueId === 'sfx_clipping_shear' && !e.suppressed),
+      }), traceBefore28);
+      t.expect(solved28.sealsText.includes('Complete Press Morgue · 28/28'), '28/28 Keepsake Tray displays Complete Press Morgue seal');
+      t.expect(solved28.clipTitle.includes('Complete Press Morgue · 28/28'), '28/28 Keepsake card promotes Master Archivist');
+      t.equal(solved28.shearPlayed, false, '28/28 solve fires 0 scissor shear audio');
+
+      // Test clipboard-unavailable <textarea readonly> fallback
+      await t.page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      });
+      await t.page.click('#keepsake-share-btn');
+      await t.page.click('#keepsake-share-copy');
+      const fallbackShare = await t.page.evaluate(() => {
+        const ta = document.getElementById('keepsake-share-text');
+        return {
+          readOnly: ta.readOnly,
+          selectedLen: ta.selectionEnd - ta.selectionStart,
+          value: ta.value,
+          toast: document.getElementById('ui-toast')?.textContent?.trim() || '',
+        };
+      });
+      t.equal(fallbackShare.readOnly, true, 'Share fallback keeps <textarea readonly>');
+      t.expect(fallbackShare.selectedLen > 20, 'Clipboard-unavailable fallback auto-selects share card text');
+      t.expect(fallbackShare.value.includes('Key: ■ Clean · ◩ Rubbed · ◪ Assisted'), 'Classic Share Card includes exact 1-line legend');
+      t.expect(/copy/i.test(fallbackShare.toast), 'Clipboard-unavailable fallback shows copy guidance toast');
+      await t.page.click('#keepsake-share-close');
+
+      // Open Scrapbook: 4 Beat seals + Beat-4 [LOCAL LEGEND] neutral Press-Ink stamp + Colophon Master Archivist stamp
+      await t.page.click('#keepsake-clipping-btn');
+      await t.page.click('#sb-tab-4');
+      await t.page.click('[data-clip-id="26"]');
+      const fullMorgue = await t.page.evaluate(() => {
+        const seals = Array.from(document.querySelectorAll('#scrapbook-beat-seals .beat-seal-chip')).map((e) => e.textContent.trim());
+        const legEl = document.querySelector('#scrapbook-reader .legend-stamp');
+        const legBg = legEl ? getComputedStyle(legEl).backgroundColor : '';
+        return {
+          seals,
+          legText: legEl?.textContent?.trim() || '',
+          legBg,
+          c26Body: document.querySelector('#scrapbook-reader .clip-reader-body')?.textContent?.trim() || '',
+        };
+      });
+      t.expect(
+        fullMorgue.seals.includes('Thermal Survey') && fullMorgue.seals.includes('Central Ave Beat')
+        && fullMorgue.seals.includes('Civic Desk') && fullMorgue.seals.includes('Folklore File')
+        && fullMorgue.seals.includes('Complete Press Morgue · 28/28'),
+        `All 4 Beat Press Seals + 28/28 seal rendered (${fullMorgue.seals.join(', ')})`,
+      );
+      t.equal(fullMorgue.legText, '[LOCAL LEGEND]', 'Beat-4 Clipping #26 renders visible [LOCAL LEGEND] stamp');
+      t.equal(fullMorgue.legBg, 'rgb(31, 47, 92)', 'CD-WF5-03: [LOCAL LEGEND] uses Neutral Press-Ink (#1F2F5C), never Brick-Red');
+      t.expect(fullMorgue.c26Body.includes('443') && fullMorgue.c26Body.includes('442'), 'Beat-4 #26 renders setting-only open-town lore');
+      if (t.viewport === 'desktop') await t.shot('w6s205-scrapbook-28-desktop');
+
+      // Colophon Master Archivist stamp visible at 28/28
+      await t.page.click('#tab-colophon');
+      const archivist = await t.page.evaluate(() => {
+        const el = document.getElementById('colophon-archivist-seal');
+        return { visible: Boolean(el && !el.hidden), text: el?.textContent?.trim() || '' };
+      });
+      t.equal(archivist.visible, true, '28/28 unlocks Colophon Master Archivist stamp');
+      t.expect(archivist.text.includes('Master Archivist'), `Colophon displays Master Archivist seal ("${archivist.text}")`);
+      if (t.viewport === 'desktop') await t.shot('w6s205-colophon-archivist-desktop');
     },
   },
 ];

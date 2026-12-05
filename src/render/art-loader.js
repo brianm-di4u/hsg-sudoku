@@ -154,12 +154,22 @@ export function createArtLoader({
 
   const isLoaded = (key) => cache.get(key)?.status === 'loaded';
 
-  function mountBeatWoodcut(containerEl, beatNum, { label = '' } = {}) {
+  function mountBeatWoodcut(containerEl, beatNum, { label = '', cropPos = '', cropScale = 1, floatSide = '' } = {}) {
     if (!containerEl || !doc) return null;
     const key = BEAT_WOODCUT_KEYS[beatNum] || BEAT_WOODCUT_KEYS[1];
     const wrap = doc.createElement('div');
-    wrap.className = 'clip-woodcut-wrap'; wrap.dataset.beatKey = key; wrap.setAttribute('aria-hidden', 'true');
-    const showImg = (src) => { wrap.textContent = ''; wrap.appendChild(makeImg('woodcut-img clip-woodcut-img', src, '', label)); };
+    const cropped = Boolean(cropPos);
+    wrap.className = `clip-woodcut-wrap${cropped ? ' is-cropped' : ''}${floatSide ? ` float-${floatSide}` : ''}`;
+    wrap.dataset.beatKey = key;
+    if (cropPos) wrap.dataset.cropPos = cropPos;
+    wrap.setAttribute('aria-hidden', 'true');
+    const showImg = (src) => {
+      wrap.textContent = '';
+      const img = makeImg(`woodcut-img clip-woodcut-img${cropped ? ' is-cropped' : ''}`, src, '', label);
+      if (cropPos && img.style) img.style.setProperty('--crop-pos', cropPos);
+      if (cropped && Number(cropScale) > 0 && img.style) img.style.setProperty('--crop-scale', String(cropScale));
+      wrap.appendChild(img);
+    };
     if (!artDisabled && isLoaded(key)) showImg(cache.get(key).src);
     else {
       wrap.innerHTML = buildBeatFallbackSvg(beatNum);

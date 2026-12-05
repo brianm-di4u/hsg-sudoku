@@ -14,6 +14,13 @@ import {
   getClippingsForAudit,
 } from '../src/data/clippings.js';
 import { checkFacts, countSentences } from '../tools/check-facts.mjs';
+import { createGameState, pickNextClippingId } from '../src/core/state.js';
+import {
+  buildOfflineShareCard,
+  encodePressProofGrid,
+  formatLockedMorgueStub,
+  getCompletedBeatSeals,
+} from '../src/ui/broadsheet-ui.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -245,4 +252,128 @@ test('W3-S3-16: checkFacts negative mutation guards catch every forbidden patter
   assert.equal(countSentences('Locals called it \u201Cthe row.\u201D Springs ran hot.'), 2);
   assert.equal(countSentences('He wrote \u2018143 degrees.\u2019 Then it steamed.'), 2);
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'tools', 'check-facts.mjs'), 'utf8'), /â€/);
+});
+
+test('W6-S2-05: real boxEvents 3x3 Unicode Press Proof Grid, offline Share Card, locked morgue stubs, Beat seals & read tracking', () => {
+  // 1. Deterministic 3x3 Unicode Press Proof Grid encoding across Classic & Thermal Vein
+  assert.deepEqual(encodePressProofGrid([0, 0, 0, 0, 0, 0, 0, 0, 0], 'classic'), [
+    '■ ■ ■',
+    '■ ■ ■',
+    '■ ■ ■',
+  ]);
+  assert.deepEqual(encodePressProofGrid([0, 0, 0, 0, 0, 0, 0, 0, 0], 'vein'), [
+    '◆ ◆ ◆',
+    '◆ ◈ ◆',
+    '◆ ◆ ◆',
+  ]);
+  assert.deepEqual(encodePressProofGrid([1, 0, 2, 0, 0, 1, 2, 0, 0], 'classic'), [
+    '◩ ■ ◪',
+    '■ ■ ◩',
+    '◪ ■ ■',
+  ]);
+  assert.deepEqual(encodePressProofGrid([1, 0, 2, 0, 1, 0, 0, 2, 0], 'vein'), [
+    '◩ ◆ ◪',
+    '◆ ◩ ◆',
+    '◆ ◪ ◆',
+  ]);
+
+  // 2. Real boxEvents exposure in state.js + Share Card reflection (Clean -> Rubbed -> Assisted -> Practice Replay)
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  let clock = 1764806400000;
+  const gs = createGameState({ storage, dateKey: '2026-12-04', nowFn: () => clock });
+  gs.openDaily({ mode: 'vein', tier: 'easy', dateKey: '2026-12-04', confirmed: true });
+
+  const st0 = gs.getState();
+  assert.deepEqual(st0.boxEvents, [0, 0, 0, 0, 0, 0, 0, 0, 0], 'getState() exposes clean boxEvents[9]');
+  assert.deepEqual(st0.readClippings, [], 'getState() exposes readClippings[]');
+
+  // Erase a placed digit in Box 0 -> boxEvents[0] becomes 1 (◩ Rubbed)
+  let box0Cell = -1;
+  for (let r = 0; r < 3 && box0Cell < 0; r++) {
+    for (let c = 0; c < 3 && box0Cell < 0; c++) {
+      const idx = r * 9 + c;
+      if (st0.givens[idx] === 0) box0Cell = idx;
+    }
+  }
+  assert.ok(box0Cell >= 0, 'found mutable cell in Box 0');
+  gs.placeDigit(box0Cell, 1);
+  gs.eraseCell(box0Cell);
+  assert.equal(gs.getState().boxEvents[0], 1, 'eraseCell sets boxEvents[0]=1 (Rubbed)');
+
+  // Hint Stage 2 marks target box as 2 (◪ Assisted)
+  gs.requestHint();
+  const h2 = gs.advanceHintToExplain();
+  assert.equal(h2.ok, true);
+  const targetCell = h2.hint.stage2.targetCells[0];
+  const targetBox = Math.floor(Math.floor(targetCell / 9) / 3) * 3 + Math.floor((targetCell % 9) / 3);
+  assert.equal(gs.getState().boxEvents[targetBox], 2, 'Hint Stage 2 sets target boxEvent=2 (Assisted)');
+
+  const comp = gs.solveActiveDirectlyForTest();
+  assert.equal(comp.newlyUnlockedClipping, 1, 'First overall solve unlocks #01 Alpha Fault');
+  const solvedSt = gs.getState();
+  assert.equal(solvedSt.boxEvents[targetBox], 2, 'Solved getState().boxEvents retains real box events');
+
+  const card = buildOfflineShareCard(solvedSt);
+  assert.match(card, /Thermal Vein \(Easy\)/);
+  assert.match(card, /Nudges: 1 · Hints: 1/);
+  assert.match(card, /◪/);
+  assert.match(card, /Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted/);
+  assert.equal(/[1-9]{9}/.test(card), false, 'Share card leaks zero board digits');
+  // Zero emoji in Unicode Press Proof Grid
+  assert.equal(/\p{Extended_Pictographic}/u.test(card), false, 'Share card uses pure Unicode geometry, zero emoji');
+
+  // 3. markClippingRead: rejects locked IDs, persists unlocked IDs once
+  assert.equal(gs.markClippingRead(10).ok, false, 'Cannot mark locked clipping as read');
+  const r1 = gs.markClippingRead(1);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.changed, true);
+  assert.deepEqual(gs.getState().readClippings, [1]);
+  assert.equal(gs.markClippingRead(1).changed, false, 'Repeated markClippingRead is idempotent');
+
+  // 4. Locked morgue stub copy & Beat completion seals (0/28 -> 7/28 -> 28/28)
+  const clip10 = getClippingById(10);
+  const stub10 = formatLockedMorgueStub(clip10, getBeatMeta(clip10.beat));
+  assert.equal(
+    stub10,
+    `${clip10.eraStamp} · Central Avenue & Landmarks — Complete any fresh edition to clip this story.`,
+  );
+
+  assert.deepEqual(getCompletedBeatSeals([]), []);
+  assert.deepEqual(getCompletedBeatSeals([1, 2, 3, 4, 5, 6]), [], '6/7 in Beat 1 earns 0 seals');
+  assert.deepEqual(
+    getCompletedBeatSeals([1, 2, 3, 4, 5, 6, 7]).map((s) => s.sealName),
+    ['Thermal Survey'],
+  );
+  const all28 = Array.from({ length: 28 }, (_, i) => i + 1);
+  assert.deepEqual(
+    getCompletedBeatSeals(all28).map((s) => s.sealName),
+    ['Thermal Survey', 'Central Ave Beat', 'Civic Desk', 'Folklore File'],
+  );
+
+  // 5. Full 0/28 -> 28/28 deterministic unlock cadence terminates cleanly at null
+  const unlocked = [];
+  for (let i = 0; i < 28; i++) {
+    const next = pickNextClippingId(unlocked, {
+      mode: i === 1 ? 'vein' : 'classic',
+      totalSolvesBefore: i,
+      veinSolvesBefore: i <= 1 ? 0 : 1,
+    });
+    assert.ok(next >= 1 && next <= 28 && !unlocked.includes(next), `Step ${i} unlocked valid unique clipping ${next}`);
+    unlocked.push(next);
+  }
+  assert.equal(unlocked[0], 1, 'Solve #1 guarantees #01 Alpha Fault');
+  assert.equal(unlocked[1], 2, 'First Vein solve guarantees #02 Display Spring');
+  assert.equal(unlocked.length, 28);
+  assert.equal(pickNextClippingId(unlocked, { mode: 'classic', totalSolvesBefore: 28, veinSolvesBefore: 5 }), null, '28/28 returns null (0 extra unlocks)');
+
+  // 6. Zero Wave-3 B01 placeholder typo anywhere in src/ui/broadsheet-ui.js
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'ui', 'broadsheet-ui.js'), 'utf8');
+  assert.equal(uiSrc.includes('Dispatches Dispatch'), false);
+  assert.equal(uiSrc.includes('Press Dispatch #'), false);
+  assert.equal(uiSrc.includes('Unclipped Silhouette'), false);
 });

@@ -384,7 +384,7 @@ html[data-wide="true"] .keepsake-next-btn{grid-column:span 2}
 html[data-bp="tablet_portrait"] .keepsake-tray{display:grid;grid-template-columns:1.15fr 1fr;gap:4px 8px;padding-top:2px;align-items:center}
 html[data-bp="tablet_portrait"] .keepsake-seals-row,html[data-bp="tablet_portrait"] #keepsake-share-slip{grid-column:1 / -1}
 .share-slip-head{display:flex;align-items:center;justify-content:space-between}
-.share-textarea{width:100%;font:12px/1.3 ui-monospace,'Cascadia Mono','Consolas',monospace;background:var(--cell);color:var(--ink);border:1px solid var(--bd);padding:6px;resize:none}
+.share-textarea{width:100%;font:12px/1.3 ui-monospace,'Cascadia Mono','Consolas',monospace;background:var(--cell);color:var(--ink);border:1px solid var(--bd);padding:6px;resize:none;user-select:text}
 
 /* Drawers, Switches, Scrapbook & Field Note */
 .drawer-backdrop{position:fixed;inset:0;z-index:40;background:var(--scr)}
@@ -448,14 +448,39 @@ html[data-bp="tablet_portrait"] .keepsake-seals-row,html[data-bp="tablet_portrai
 .section-count{font-weight:800;font-size:13px;color:var(--inm)}
 .chip-filter-row{display:flex;flex-wrap:wrap;gap:6px}
 .chip-filter{padding:4px 8px;font-size:12px}
-.clip-card{width:100%;min-height:64px;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;padding:8px;border-style:dashed}
-.clip-card.is-locked{background:var(--krb);color:var(--inm)}
-.clip-era{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}
-.clip-headline{font:700 12.5px var(--fb)}
+.scrapbook-beat-seals{display:flex;flex-wrap:wrap;gap:4px}
+.beat-seal-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1.5px solid var(--rs);background:var(--kb);color:var(--ink);font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.beat-seal-chip.is-complete{background:var(--cta);color:var(--ctf);border-color:var(--rs)}
+.scrapbook-panel{display:flex;flex-direction:column;gap:8px}
+.clip-card{width:100%;min-height:68px;padding:0;border:0;background:transparent;box-shadow:none;transform:rotate(var(--clip-cant,0deg))}
+.clip-card:hover,.clip-card:active{background:transparent;box-shadow:none}
+html[data-motion="reduced"] .clip-card{transform:none!important}
+.clip-card-paper{width:100%;min-height:68px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:4px;text-align:left;padding:8px 9px;background:var(--kb);color:var(--ink);border:1.5px dashed var(--bd)}
+.clip-card:hover .clip-card-paper{background:var(--kh)}
+.clip-card.is-locked .clip-card-paper{background:var(--krb);color:var(--inm)}
+.clip-card.is-selected .clip-card-paper{border-style:solid;border-color:var(--cta)}
+.clip-deckle-0{clip-path:polygon(0 2px,14% 0,30% 2px,49% 0,68% 2px,86% 0,100% 2px,100% calc(100% - 2px),84% 100%,65% calc(100% - 2px),46% 100%,27% calc(100% - 2px),10% 100%,0 calc(100% - 2px))}
+.clip-deckle-1{clip-path:polygon(0 0,19% 2px,38% 0,58% 2px,79% 0,100% 2px,100% 100%,81% calc(100% - 2px),61% 100%,41% calc(100% - 2px),20% 100%,0 calc(100% - 2px))}
+.clip-deckle-2{clip-path:polygon(2px 0,24% 2px,48% 0,72% 2px,calc(100% - 2px) 0,100% 22%,calc(100% - 2px) 52%,100% 82%,calc(100% - 2px) 100%,74% calc(100% - 2px),50% 100%,26% calc(100% - 2px),2px 100%,0 78%,2px 48%,0 18%)}
+.clip-deckle-0.is-mirrored{clip-path:polygon(0 2px,16% 0,35% 2px,54% 0,73% 2px,90% 0,100% 2px,100% calc(100% - 2px),86% 100%,70% calc(100% - 2px),51% 100%,32% calc(100% - 2px),14% 100%,0 calc(100% - 2px))}
+.clip-deckle-1.is-mirrored{clip-path:polygon(0 2px,21% 0,42% 2px,62% 0,81% 2px,100% 0,100% calc(100% - 2px),80% 100%,59% calc(100% - 2px),39% 100%,19% calc(100% - 2px),0 100%)}
+.clip-deckle-2.is-mirrored{clip-path:polygon(2px 0,26% 2px,50% 0,74% 2px,calc(100% - 2px) 0,100% 18%,calc(100% - 2px) 48%,100% 78%,calc(100% - 2px) 100%,72% calc(100% - 2px),48% 100%,24% calc(100% - 2px),2px 100%,0 82%,2px 52%,0 22%)}
+.clip-era-row{display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%}
+.clip-era{font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.clip-headline{font:700 12.5px/1.25 var(--fb)}
+.legend-stamp{display:inline-block;padding:1px 5px;background:var(--cta);color:var(--ctf);font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.clip-unread-tag{display:inline-block;padding:1px 4px;border:1px solid var(--bd);font-size:11px;font-weight:800;color:var(--inp)}
 .scrapbook-reader{padding:10px;border:1.5px solid var(--rs);background:var(--cell);gap:6px}
+.clip-reader-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.clip-reader-title{margin:0;font:800 calc(15px * var(--fs))/1.25 var(--fd);color:var(--ink)}
+.clip-reader-body,.clip-morgue-stub{margin:0;font-family:var(--fb);font-size:calc(13px * var(--fs));line-height:1.45;color:var(--ink);user-select:text}
+.clip-reader-source{margin:0;font-size:11px;color:var(--inm)}
 .clip-woodcut-wrap{width:100%;aspect-ratio:16/9;max-height:140px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-bottom:1px solid var(--rh);padding-bottom:6px}
+.clip-woodcut-wrap.is-cropped{padding-bottom:0;margin-bottom:2px}
 .clip-woodcut-img{max-width:100%;max-height:100%;width:auto;height:100%;object-fit:contain;display:block}
+.clip-woodcut-img.is-cropped{width:100%;height:100%;max-height:none;object-fit:cover;object-position:var(--crop-pos,50% 50%);transform:scale(var(--crop-scale,1))}
 .clip-fallback-svg{width:40px;height:40px;color:var(--inm)}
+.colophon-archivist-seal{display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:6px 10px;border:2px double var(--rs);background:var(--kb);color:var(--ink);font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 .ledger-card{border:1.5px solid var(--bd);background:var(--cell);padding:8px 10px}
 .ledger-card-vein{border-color:var(--vn);background:var(--vnb)}
 .ledger-card-title{margin:0 0 6px;font:800 14px var(--fd)}
@@ -476,7 +501,7 @@ html[data-bp="tablet_portrait"] .keepsake-seals-row,html[data-bp="tablet_portrai
 
 @media (forced-colors:active){
   .veranda-table-img{display:none!important}
-  .keycap,.btn-primary,.press-switch,.broadsheet-drawer,.pause-curtain,.consult-dock{border:2px solid ButtonBorder;forced-color-adjust:auto}
+  .keycap,.btn-primary,.press-switch,.broadsheet-drawer,.pause-curtain,.consult-dock,.clip-card-paper,.colophon-archivist-seal{border:2px solid ButtonBorder;forced-color-adjust:auto}
   .keycap[aria-pressed="true"],.keycap[aria-selected="true"],.keycap-digit[data-locked="true"],.btn-primary{border:3px solid Highlight}
   :focus-visible,.grid-cell:focus-visible{outline:3px solid Highlight}
 }
