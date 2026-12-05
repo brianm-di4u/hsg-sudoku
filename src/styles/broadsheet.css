@@ -134,17 +134,6 @@ html[data-masthead-font="fraktur"] :is(.solved-stamp,.victory-flip-stamp,.drawer
 .wire-banner-text,.slip-text{margin:0;font-size:calc(12.5px * var(--fs));line-height:1.3;color:var(--ink)}
 .slip-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 
-@media (max-height:540px) and (min-aspect-ratio:6/5){
-  .front-cover{padding:4px 8px}
-  .cover-sheet{max-width:760px;flex-direction:row;align-items:center;gap:12px;padding:8px 12px;border-width:2px 0}
-  .cover-col-brand{flex:1 1 46%;min-width:0;gap:4px}
-  .cover-col-actions{flex:1 1 54%;min-width:0;gap:6px}
-  .masthead-title{font-size:clamp(18px,3.2vw,26px)}
-  .cover-engraving{min-height:28px;max-height:36px}
-  .cover-skyline-svg{height:32px}
-  .wire-banner{padding:6px 8px;gap:4px}
-  .wire-banner-text{font-size:11.5px;line-height:1.22}
-}
 html[data-bp="mobile_landscape"] .front-cover{padding:4px 8px}
 html[data-bp="mobile_landscape"] .cover-sheet{max-width:760px;flex-direction:row;align-items:center;gap:12px;padding:8px 12px;border-width:2px 0}
 html[data-bp="mobile_landscape"] .cover-col-brand{flex:1 1 46%;min-width:0;gap:4px}
@@ -162,7 +151,7 @@ html[data-bp="mobile_landscape"] .wire-banner-text{font-size:11.5px;line-height:
   html:not([data-bp="mobile_landscape"]) .cover-col-brand,
   html:not([data-bp="mobile_landscape"]) .cover-col-actions{gap:5px}
   html:not([data-bp="mobile_landscape"]) .masthead-title{font-size:clamp(17px,5.4vw,24px)}
-  html:not([data-bp="mobile_landscape"]) .cover-almanac{padding:2px 0;font-size:10px}
+  html:not([data-bp="mobile_landscape"]) .cover-almanac{padding:2px 0;font-size:11px}
   html:not([data-bp="mobile_landscape"]) .cover-subhead{padding-bottom:3px;font-size:12px}
   html:not([data-bp="mobile_landscape"]) .cover-engraving{min-height:26px;max-height:36px}
   html:not([data-bp="mobile_landscape"]) .cover-skyline-svg{height:32px}
@@ -172,18 +161,13 @@ html[data-bp="mobile_landscape"] .wire-banner-text{font-size:11.5px;line-height:
   html:not([data-bp="mobile_landscape"]) .wire-banner-text{font-size:11.5px;line-height:1.22}
   html:not([data-bp="mobile_landscape"]) .cover-links{padding-top:4px;gap:4px}
 }
-@media (max-width:355px),(max-width:719px) and (max-height:540px){
-  .chip-label-full{display:none}
-  .chip-label-short{display:inline}
-  .cover-chips{flex-wrap:nowrap;gap:4px}
-  .cover-chip{padding:4px 6px;font-size:12px;min-width:44px}
-}
 html[data-narrow-header="true"] .chip-label-full,
 html[data-compact-land-cover="true"] .chip-label-full{display:none}
 html[data-narrow-header="true"] .chip-label-short,
 html[data-compact-land-cover="true"] .chip-label-short{display:inline}
 html[data-narrow-header="true"] .cover-chips,
 html[data-compact-land-cover="true"] .cover-chips{flex-wrap:nowrap;gap:4px}
+html[data-narrow-header="true"] .cover-chip,
 html[data-compact-land-cover="true"] .cover-chip{padding:4px 6px;font-size:12px;min-width:44px}
 html[data-scroll-fallback="true"] .app-shell{overflow-y:auto}
 
@@ -195,7 +179,7 @@ html[data-bp="desktop_wide"] .desk-folio{width:min(1080px,calc(100vw - 32px));pa
 html[data-bp="desktop_two_col"] .desk-folio{width:min(980px,calc(100vw - 24px));padding:0 16px 12px}
 html[data-bp="tablet_portrait"] .desk-folio{width:min(748px,calc(100vw - 24px));padding:0 12px 10px}
 html[data-bp="mobile_portrait"] .desk-folio{padding:0 2px 2px}
-html[data-bp="mobile_landscape"] .desk-folio{padding:2px 4px;min-height:100vh;min-height:100dvh;justify-content:center}
+html[data-bp="mobile_landscape"] .desk-folio{padding:2px 4px;flex:1 0 auto;justify-content:center}
 html[data-wide="true"][data-compact-desktop="true"] .desk-folio,
 html[data-bp="tablet_portrait"][data-compact-veranda="true"] .desk-folio{padding-bottom:4px}
 
@@ -398,6 +382,8 @@ html[data-zoom-tier="text_only"] .kbd-hint{display:none}
 html[data-wide="true"] .keepsake-beat3-row{grid-template-columns:1fr 1fr}
 html[data-wide="true"] .keepsake-next-btn{grid-column:span 2}
 .keepsake-beat3-row .keycap{width:100%;padding:4px 6px;font-size:12px}
+html[data-bp="tablet_portrait"] .keepsake-tray{display:grid;grid-template-columns:1.15fr 1fr;gap:4px 8px;padding-top:2px;align-items:center}
+html[data-bp="tablet_portrait"] .keepsake-seals-row,html[data-bp="tablet_portrait"] #keepsake-share-slip{grid-column:1 / -1}
 .share-slip-head{display:flex;align-items:center;justify-content:space-between}
 .share-textarea{width:100%;font:12px/1.3 ui-monospace,'Cascadia Mono','Consolas',monospace;background:var(--cell);color:var(--ink);border:1px solid var(--bd);padding:6px;resize:none}
 

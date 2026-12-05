@@ -429,15 +429,17 @@ export const tests = [
       await t.page.setViewportSize({ width: 320, height: 568 });
       const c320 = await t.page.evaluate(() => {
         const titleSize = parseFloat(getComputedStyle(document.getElementById('cover-masthead')).fontSize);
+        const almanacFontPx = parseFloat(getComputedStyle(document.getElementById('cover-almanac')).fontSize);
         const woodH = document.getElementById('cover-engraving-slot').getBoundingClientRect().height;
         const sheetH = document.querySelector('.cover-sheet').getBoundingClientRect().height;
         return {
-          titleSize, woodH, sheetH,
+          titleSize, almanacFontPx, woodH, sheetH,
           scrollY: document.documentElement.scrollHeight - window.innerHeight,
           overflowX: document.documentElement.scrollWidth - window.innerWidth,
         };
       });
       t.expect(c320.titleSize >= 17 && c320.titleSize <= 24.5, `320x568 T-01 title clamped 17..24px (${c320.titleSize.toFixed(1)}px)`);
+      t.expect(c320.almanacFontPx >= 11, `CD-WF5-03: 320x568 .cover-almanac >= 11px (${c320.almanacFontPx}px)`);
       t.expect(c320.woodH <= 36.5, `320x568 Cover woodcut <= 36px (${c320.woodH.toFixed(1)}px)`);
       t.expect(c320.scrollY <= 1 && c320.overflowX <= 0, `320x568 Cover fits with 0px scroll (sy=${c320.scrollY}, ox=${c320.overflowX})`);
 
