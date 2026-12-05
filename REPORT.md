@@ -1,0 +1,223 @@
+# Central Avenue Sudoku (`hsg-sudoku`) — Empirical Release & Quality Report
+
+> **Build Verified:** `pipeline/wave-4` (`10ca41b` + `W4-B03` release docs, 2026-12-05) · **Profile:** `hsar-web` · **Master Charter:** `WF-6 CONTRACT.md` (`WF-6 > WF-5 > WF-4 > WF-3 > WF-2 > WF-1`, `72` Closed Doors `CD-WF1-01..CD-WF6-12`) · **Ratified Owner Decisions:** `OQ-WF1-01..03`, `OQ-WF2-01`, `OQ-WF3-01`, `OQ-WF4-01`, `OD-007`, `OD-W1-01..03`, `OD-W2-01..02`, `OD-W3-01..04`
+
+---
+
+## 1. What Was Built
+
+**Central Avenue Sudoku** (`hsg-sudoku`, *The Central Avenue Press · Est. 1924 · Heritage Print Edition*) is an original, zero-network heritage broadsheet Sudoku game set in Hot Springs, Arkansas, built for the MIT-licensed **Hot Springs Games** collection.
+
+- **Self-Contained Offline Delivery (`OD-W3-01`, `CD-WF6-09`):** Ships as one self-contained `index.html` (`557,853 B` / **`544.78 KB` raw** · `164,984 B` / **`161.12 KB` level-9 gzip** via 100% verbatim `shared/tools/inline.mjs` SHA-256 `2d4788cdd4e4` matching `repos/hsg-word-grid`, `21` downward-only acyclic ES modules `L0..L7`, `allSrcWired: true`, `source: 'exact-inline'`), `6` HABS dry-matte WebPs in `assets/` (**`151.56 KB`** total `<= 220 KB`, `opaquePaperInteriorPx === 0` across all `5` woodcuts), and `1` SIL OFL 1.1 masthead font stylesheet in `vendor/masthead-font.css` (**`11.87 KB`** `Grenze Gotisch 700` + `vendor/OFL.txt`, `0` raw `vendor/*.woff2`). Zero runtime network calls, zero `fetch()` calls, zero `https://` URLs in `index.html`, `0 B` binary audio, and pixel-identical `file://` parity.
+- **Fixed-Point Human Solver, `M_alpha` Alpha Fault & 513-Seed Bank (`W6-S3-04`, `W6-S3-01`, `W6-S6-08`, `W1-S4-03`):** Zero-heap `Uint16Array(81)` fixed-point human solver covering `35` pure forward techniques (`T1..T4`, Classic-before-Vein precedence, `9!` invariance, zero UR/BUG+1/guessing) driving both build-time grading (`tools/human-solver-batch.mjs`) and runtime `4`-stage Smart Hints (`hintEliminatedMask[81]`, observable-only 3-way Stage-0, targeted `2–4`-cell proof notes). Backed by `src/data/seeds-packed.js` (`26.30 KB <= 27 KB`, `513/513` unique canonical solved grids, `minHamming = 25`, `ladder = 0`, `256` Classic + `256` Thermal Vein + `#513` Slot-3 *Alpha Fault Primer*) and isolated Classic vs. 2-automorphism `M_alpha` transforms.
+- **Canonical `hsg-sudoku:save:v1`, Daily & `R5b` Integrity (`W6-S6-01`, `W6-P-N02`, `W6-S3-02`, `W6-S5-09`):** `getSafeStorage()` stateless fallback, Owner Decision 1 `schemaVersion > 1` read-only locks (boot, pre-write, pre-delete), two-tab monotonic union-merge + conflict slip, `QuotaExceeded` compaction, `Date.now()` `visibilitychange`/`blur`/`pagehide` flushes, DST-safe UTC streaks, non-repeating 64-day permutation cycles, 3 lossless checkpoint slots + inline cross-tier/stale-date overwrite confirmations, monotonic `attemptFlags` anti-laundering, hidden own-cell note preservation + Pure Newsprint note-bake, `lastCleanBoardSnapshot` (`> 200` moves), `R5b` visible-state sensory firewall (`>= 1500 ms` house sweep cooldown, `> 9` badge, `BOARD_FULL_CONFLICT`).
+- **Render-on-Demand 2-Buffer Canvas & Four-Layer FSM (`W6-S4-01`, `W6-S4-03`, `W6-S4-10`, `W4-S2-01`, `W6-S5-02`):** Strict `2` full-board Canvas buffers (`boardCanvas` + `settledBoardCache`), `0 Hz` idle rAF sleep, `0` `ctx.shadowBlur`, `<= 35` peak active draws, `27` tapered single-polygon `#2` graphite skeletons (`1`-stroke `'7'`, `2`-stroke `'4'`/`'5'`), `18` open-bowl `3×3` micro-notes, binary `smudgeState: 0 | 1` decals, `0.0px` overlap across every `c ∈ [33..62]`, calibrated `#786F5D/#8E8475` HC hairlines, upgraded Night `#38312B` + `1.5px` press-lock bar RM refusal, `0 ms` input lockout, M-08 oldest-active auto-bake eviction, `selectionSource` auto-focus promotion, Same-Digit Truth Table, global retirement of destructive selected-cell `280 ms` double-tap, and two-thumb pointer isolation.
+- **16-Surface Broadsheet UI, Accessibility & 28 Press Clippings (`W6-S4-09`, `W6-S2-12`, `W6-P-N04`, `W6-S2-01`, `W5-S5-01`, `W6-P-N03`, `W5-S5-03`, `W3-S3-04`, `W3-S3-16`, `W6-S2-05`, `OD-W3-04`):** Single-mount M-09 grid across `22` verified viewports (`0px` scroll, `0.0px` solved shift, `>= 44×44px` external controls, `48/44/56px` Post-Solve ribbons, diagonal Landscape FLIP, `320×568` header, 6-state Consult Dock, custom dry-matte `.pica-slider`), 1-stop WAI-ARIA roving grid (`<= 0.5px` Voronoi sync), `inert` focus traps, complete Standard / `Arrows+Numpad` / `WASD` presets + WCAG 2.1.4 `Single-Key OFF`, live dark/light `forced-colors: active` Canvas+DOM woodcut polarity sync, `125–200%` zoom reflow, `28` dual-provenance Hot Springs Press Clippings (`ownerReviewed: false` preserved per `OD-W3-03` / Ruling 17), `0/28 -> 28/28` deckled Scrapbook (`7:1` focal crops, 4 Beat seals, Colophon Master Archivist stamp, R10 Practice Replay), and real `boxEvents[9]` `3×3` Unicode Press Proof Share Card + `<textarea readonly>` fallback.
+- **0 B Procedural WebAudio (`W6-S5-01`, `W6-P-N01`, `W6-S5-04`, `W4-S4-04`):** Sample-rate-agnostic 4-tap `DelayNode` room glue (`0` `ConvolverNode`), `C = 0.851` `2x` WaveShaper limiter (`0%` THD `<= 0.70`, worst full-volume peak `0.7898 < 0.95`, `0` clips), iOS `'interrupted'` recovery + `suspendEpoch` guards, partitioned `S5a`/`S5b`/`S5c` states with unmuffled slider auditioning, `24` canonical Broadsheet-Desk Foley IDs + `2` stress mixes + `4 × 64 s` parlor chamber-jazz tracks + `3 × 30 s` ambience beds (including `sfx_foley_reel`), and `M` dual SFX+Music muting.
+
+---
+
+## 2. Acceptance Criteria & Five-Principles Status (`PRD.md` & `WF-6 CONTRACT.md`)
+
+| Area / Principle | Status | Empirical Evidence |
+|---|---|---|
+| **Vision (`G11-P01`)** | **Met** *(Owner Decision 52 28-clipping flip pending)* | Living *The Central Avenue Press · Est. 1924 · Heritage Print Edition* materiality, `0` arcade/gamification leaks, `0` real-newspaper or sibling drift, HABS-accurate 6-WebP suite visually approved (`OD-W3-02`), `Grenze Gotisch 700` approved (`OD-W1-01`). |
+| **Agency (`G11-P02`)** | **Met** *(physical mobile spot-check queued)* | Two-State Broadsheet Fold (`1`-tap launch, Visit-1 Easy linear start + veteran bypass, optional `openDirectToDesk`), `<= 2`-tap action economy, lossless 3-slot switching + inline same-day cross-tier confirm, 4-level `Esc` cascade, complete keyboard/touch/one-button parity. |
+| **Game Feel (`G11-P03`)** | **Met** *(human-ear WAV audition & handset check queued)* | `0 ms` lockout, `0.0px` board recoil/solved shift, `2/3`-power-law graphite LUTs synced to `ctx.currentTime`, `t = 275 ms` platen contact sync, `0.13–0.18 ms` steady `taskMs`, `0 Hz` idle rAF, full-volume peak `0.7898 < 0.95` (`0` clips), custom dry-matte `.pica-slider`. |
+| **Systems (`G11-P04`)** | **Met** | `513/513` unique solved seeds (`minHamming = 25`), `100%` DLX & `solveMvr` parity, `100%` True Vein Necessity, `100%` zero-note Stage-3 Hint convergence, `13/13` M4 showcases + `500`-date Daily sweep (`4,000` editions, `0` 64-day repeats), `R5b` sensory firewall, `attemptFlags` anti-laundering. |
+| **Discovery (`G11-P05`)** | **Met** *(Owner Decision 52 sign-off queued)* | Visit-1 `t=22s` whisper, Rung-1/2/4 whispers in 6th Consult Dock state, Slot-3 `#513` *Alpha Fault Primer*, progressive Cover chips, `0/28 -> 28/28` deckled Scrapbook (`4` Beat seals + Colophon Master Archivist stamp), deterministic `3×3` Unicode Press Proof Share Card. |
+| **Offline, Storage & Zero-Network (`hsar-web`)** | **Met** | `544.78 KB` raw / `161.12 KB` gz (`OD-W3-01`), `0` external URLs, `0` `fetch()`, `0 B` binary audio, `1:1` `file://` parity (pixel-identical to HTTP in `generic-file-url`), OD1 `schemaVersion > 1` boot/pre-write/pre-delete locks, `SecurityError` & `QuotaExceeded` resilience. |
+| **72 Closed Doors (`CD-WF1-01..CD-WF6-12`)** | **Met (`0` active violations)** | Full 72-row audit table in §6 below; enforced by `tools/check-pipeline.mjs`, `tools/check-facts.mjs`, `tools/verify-puzzles.mjs`, `109/109` Node tests, and `53/53` Playwright tests. |
+
+---
+
+## 3. `M4-TOOLBOX-SWEET-SPOT` Verification (`node tools/verify-puzzles.mjs --m4`)
+
+Measured on `pipeline/wave-4` (`10ca41b`, runtime `1.64 s`, `0` failures):
+
+### A. 13 Representative Showcase Puzzles (`>= 12` Required, `100%` DLX Unique, `100%` 10-Perm Invariant, `0` UR/Guessing)
+
+| # | Showcase Label | Mode | Tier | Givens | Turn-1 Singles | Post-Crux Singles (`<= 22`) | Vein Steps | Classic Sols | Zero-Note Hint Steps | Verified Technique Highlights |
+|---:|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| 1 | `intro#513-alpha-primer` | Vein | Easy | `36` | `17` | `0` | `1` (T1) | `>= 2` | `45` | `(4,4)` non-Classic single & immediate Vein Turn-1 single (`full_house_vein`, `hidden_single_vein_peer`) |
+| 2 | `classic-easy#0` | Classic | Easy | `25` | `8` | `0` | `0` | `1` | `56` | `full_house`, `hidden_single`, `naked_single` |
+| 3 | `classic-medium#0` | Classic | Medium | `29` | `8` | `22` | `0` | `1` | `53` | `locked_candidates_pointing`, `naked_pair` |
+| 4 | `classic-hard#0` | Classic | Hard | `28` | `8` | `21` | `0` | `1` | `55` | `locked_candidates_claiming`, `skyscraper`, `two_string_kite` |
+| 5 | `classic-expert#0` | Classic | Expert | `26` | `8` | `20` | `0` | `1` | `56` | `xy_wing`, `w_wing` |
+| 6 | `vein-easy#0` | Vein | Easy | `27` | `4` | `0` | `3` (T1) | `>= 2` | `54` | `full_house_vein`, `hidden_single_vein`, `naked_single_vein`, `hidden_single_vein_peer` |
+| 7 | `vein-medium#0` | Vein | Medium | `30` | `4` | `20` | `3` (T2) | `>= 2` | `55` | `locked_candidates_vein_pointing`, `locked_candidates_vein_claiming`, `naked_pair` |
+| 8 | `vein-hard#0` | Vein | Hard | `23` | `2` | `18` | `8` (T3) | `>= 2` | `74` | `locked_candidates_vein_pointing`, `vein_skyscraper`, `vein_two_string_kite`, `hidden_pair` |
+| 9 | `vein-expert#1` | Vein | Expert | `25` | `4` | `20` | `3` (T4) | `>= 2` | `60` | `vein_xy_wing`, `vein_xyz_wing`, `vein_w_wing`, `vein_simple_coloring` |
+| 10 | `daily-dst-spring-2026-03-08` | Classic | Expert | `27` | `9` | `21` | `0` | `1` | `63` | DST spring-forward date; `x_wing`, `skyscraper`, `two_string_kite`, `xy_wing` |
+| 11 | `daily-dst-fall-2026-11-01` | Vein | Expert | `25` | `3` | `22` | `8` (T4) | `>= 2` | `66` | DST fall-back date; `vein_skyscraper`, `vein_two_string_kite`, `empty_rectangle`, `vein_simple_coloring` |
+| 12 | `daily-year-rollover-2027-01-01` | Classic | Hard | `27` | `10` | `20` | `0` | `1` | `55` | Year rollover; `skyscraper` |
+| 13 | `daily-leap-day-2028-02-29` | Vein | Medium | `32` | `11` | `12` | `2` (T2) | `>= 2` | `50` | Leap day; `locked_candidates_vein_pointing`, `locked_candidates_vein_claiming` |
+
+### B. 500-Consecutive-Date Daily Sweep (`2026-10-19` .. `2028-03-01`)
+
+- **Resolved Editions Across All 8 `(mode × tier)` Buckets:** **`4,000`** (`500` consecutive local calendar dates × `2` modes × `4` tiers; Featured Mon–Sun counts: `72` Easy, `144` Medium, `213` Hard, `71` Expert).
+- **64-Day Non-Repeating Epoch Integrity:** **`3,496 / 3,496`** sliding 64-day windows verified with **`0` repeated structural seed indices**.
+- **Materialized Featured Boards Verified:** **`1,000 / 1,000`** (`500` Featured Classic + `500` Featured Thermal Vein) — `100%` DLX unique, `100%` True Vein Necessity (`classicSolutions >= 2`), `100%` zero-note Stage-3 Hint convergence, `maxPostCrux = 22 <= 22`, UTC streak = **`500d`** across DST transitions, year rollovers, and `2028-02-29` leap day, Node Hint latency **`p95 = 0.038 ms / max = 1.489–1.642 ms`**.
+
+---
+
+## 4. Measured Telemetry: Bundle Budgets, Assets, Performance, VRAM & `file://` Parity
+
+Measured directly on `pipeline/wave-4` (`10ca41b`) via `tools/check-pipeline.mjs`, `tests/perf-offline.test.mjs` (`5×` standalone runs), `run-probe.mjs --generic`, and `run-probe.mjs probes/play.test.mjs`:
+
+| Budget / Metric | Measured (`pipeline/wave-4`) | Ceiling / Target | Headroom / Status |
+|---|---:|---:|---|
+| Compiled `index.html` Raw (`OD-W3-01`, verbatim `inline.mjs`) | **`544.78 KB`** (`557,853 B`) | `560 KB` soft / `600 KB` hard | **`+15.22 KB` soft / `+55.22 KB` hard** PASS |
+| Compiled `index.html` Gzip level-9 (`OD-W3-01`) | **`161.12 KB`** (`164,984 B`) | `175.00 KB` (`179,200 B`) | **`+13.88 KB`** PASS *(JS `487.0 KB`, CSS `39.2 KB`, HTML `30.9 KB`, manifest `0.7 KB`)* |
+| Acyclic ES Module DAG (`allSrcWired`, `exact-inline`) | **`21` modules (`L0..L7`)** | `0` cycles / `0` orphan src | Exact PASS (`audio 36.9`, `core 222.9`, `data 47.7`, `render 196.6`, `root 34.9`, `styles 39.6`, `ui 102.1 KB`) |
+| Packed HABS WebP Assets (`6` files, `assets/*.webp`) | **`151.56 KB`** (`155,194 B`) | `220.00 KB` (`225,280 B`) | **`+68.44 KB`** PASS (`opaquePaperInteriorPx = 0` on all `5` woodcuts) |
+| Masthead Display Font (`vendor/masthead-font.css` + `OFL.txt`) | **`11.87 KB`** CSS (`8.45 KB` WOFF2 in `art-src/fonts/`) | `<= 48 KB` CSS / `<= 35 KB` WOFF2 | **`+36.13 KB`** PASS (`0` raw `vendor/*.woff2`) |
+| Packed 513-Seed Bank (`src/data/seeds-packed.js`) | **`26.30 KB`** (`26,931 B`) | `<= 27.00 KB` | **`+0.70 KB`** PASS (`513/513` unique solved grids, `minHamming = 25`) |
+| Binary Audio / `https://` URLs / `fetch()` Calls | **`0 B` / `0` / `0`** | `0` / `0` / `0` | Exact PASS |
+| Cold Boot (`generic-first-load`) Desktop / Mobile | **Desktop `195 ms` (`612 KB`) · Mobile `99 ms` (`600 KB`)** | snappy phone boot | PASS (`59.8 fps`, `p95 16.7 ms`, `0` console msgs) |
+| Steady Active Desk `taskMs` (`perf-offline` & `play`) | **Desktop `0.14–0.18 ms` · `4×`-CPU Mobile `0.13–0.14 ms`** | `<= 3.5 ms` D / `<= 6.0 ms` M | `> 19×` PASS (`59.6–61.4 fps`, `over20ms = 0`, `heap = 9.5 MB`) |
+| `4×`-CPU Smart Hint Latency (`n=20`, Classic+Vein Expert) | **`p50 = 1.5–1.7 ms` · `p95 = max = 5.4–6.2 ms`** | `<= 8.0 ms` p95 / `<= 16.0 ms` max | PASS (`5/5` standalone runs = `30/30` PASS) |
+| Canvas Buffers, `ctx.shadowBlur`, Idle rAF & Peak Draws | **`2` buffers · `0` `shadowBlur` · `0 Hz` sleep · `<= 35` draws** | `<= 2` / `0` / `0 Hz` / `<= 45` | Exact PASS (`rAFActive === false` on Cover, Desk, Pause, Solved) |
+| GPU / Canvas VRAM Ceilings (`perf-offline.test.mjs`) | **`9.38 MiB`** (`360@3x`) · **`12.29 MiB`** (`414@3x`) · **`15.65 MiB`** (`1440@2.5x`) | `<= 10.5` / `<= 13.5` / `<= 16.5 MiB` | PASS (DPR caps `3.0` mobile / `2.5` desktop enforced) |
+| `file://` Offline Parity (`generic-file-url` & `perf-offline`) | **`96 ms` load, `0` fetch/CORS/taint, `6/6` WebPs, `Grenze Gotisch 700`** | `1:1` HTTP parity | PASS (pixel-identical `mean=111.1 / stddev=71.9 / colors=98`) |
+
+> **Idle-Machine Timing Notice (`WAVE-STANDARDS.md` §6):** Final release-grade idle-machine timing verdicts run externally via `python _game_pipeline/tools/wave_clerk_checks.py hsg-sudoku 4` after all wave agents stop.
+
+---
+
+## 5. 0 B Procedural WebAudio, Full-Volume & 7-WAV Preview Measurements
+
+Per `WAVE-STANDARDS.md` §7, `window.__game.audioRender()` routes every cue, ambience bed, music piece, and simultaneous stress mix through the exact shared post-volume, post-limiter DSP graph (`sfx 0.62 / ui 0.45 / music 0.30 / roomReturn 0.20` + 4-tap sample-rate-agnostic `DelayNode` room glue -> `DynamicsCompressor [-6 dB, 8:1, 3ms/90ms]` -> `preScaleGain(0.25)` -> `4096`-pt `2x` `WaveShaperNode` exact linear `|x| <= 0.70`, asymptotic `C = 0.851 = -1.4 dBFS`, worst 2x Gibbs `<= 0.927 < 0.95`).
+
+### A. Full-Volume Stress Probe (`wf-7/wave-4-suites/W4-B02-probes/full-volume.json`, `head: 10ca41b`, `patched: false`, `errors: []`)
+
+- **Default Levels (`sfx: 0.75, music: 0.40`, `31` cues × `6` repeats + `4` mixes):** Worst peak = **`0.6427`** (`mix:victory_cascade (night_lamp)`; loudest single cue `sfx_foley_reel = 0.4693`, `sfx_stamp_victory = 0.4224`, **`0` clipped samples**).
+- **Full Maximum Volume (`sfx: 1.00, music: 1.00`, `31` cues × `6` repeats + `4` mixes):** Worst peak = **`0.7898`** (`mix:victory_cascade (night_lamp)`; margin **`-0.1602`** below `0.95` HSAR clipping gate; loudest single cue `sfx_foley_reel = 0.6257`, `sfx_stamp_victory = 0.5632`, `mix:rapid_notes_music = 0.6169`, **`0` clipped samples**).
+- **Live Playthrough Probe (`play-desktop.json` / `play-mobile.json`):** `72` source starts, `0` starts while suspended, live destination peak **`0.258`** desktop / **`0.244`** mobile, **`0` clipped samples**.
+
+### B. Staged Wave-4 Owner-Audition WAV Previews (`_game_pipeline/runs/hsg-sudoku/wf-7/wave-4-suites/W4-B02-probes/audio/`)
+
+| WAV Preview File | Kind | Duration | Peak (Linear / dBFS) | RMS dBFS | Max Silence | Musical Form / Notes |
+|---|---|---:|---:|---:|---:|---|
+| `music-veranda_day.wav` | Music (Day D Maj) | `64 s` | `0.2101` (`-13.6 dB`) | `-35.7 dB` | `1 s` | `19/19` distinct bars, `25` pitches, `215` notes |
+| `music-study_night.wav` | Music (Night G Maj) | `64 s` | `0.2240` (`-13.0 dB`) | `-36.0 dB` | `1 s` | `18/18` distinct bars, `25` pitches, `203` notes |
+| `music-crux_focus.wav` | Music (Midgame) | `64 s` | `0.2020` (`-13.9 dB`) | `-35.5 dB` | `0 s` | `20/20` distinct bars, `25` pitches, `231` notes |
+| `music-victory_suite.wav` | Music (Post-Solve) | `64 s` | `0.2410` (`-12.4 dB`) | `-36.1 dB` | `1 s` | `18/18` distinct bars, `20` pitches, `202` notes |
+| `ambience-veranda_breeze.wav` | Ambience (Day) | `30 s` | `0.0183` (`-34.8 dB`) | `-48.8 dB` | `0 s` | Quiet veranda air bed (`0%` birdsong/water) |
+| `ambience-lamp_hum.wav` | Ambience (Night) | `30 s` | `0.0181` (`-34.9 dB`) | `-42.5 dB` | `0 s` | Quiet study lamp air bed (`0%` rumble) |
+| `ambience-sfx_foley_reel.wav` | Foley Showcase | `30 s` | `0.4620` (`-6.7 dB`) | `-37.1 dB` | `1 s` | All signature Broadsheet-Desk Foley cues paced at `~1.1 s` |
+
+---
+
+## 6. Complete 72 Closed Doors Audit Table (`closed_doors.json`)
+
+Every single one of the `72` Closed Doors (`CD-WF1-01..12` through `CD-WF6-01..12`) is verified honored on `pipeline/wave-4` (`0` active violations; `CD-WF6-09` reflects ratified Owner amendment `OD-W3-01`):
+
+| Closed Door | Workflow | Locked Boundary (Short Topic) | Status | Verification Proof |
+|---|---|---|---|---|
+| `CD-WF1-01` | WF-1 | No punitive 3-strike lockouts, fail timers, XP/coins, or confetti | **PASS** | `state.js`, `broadsheet-canvas.js`, `gameplay.test.mjs` |
+| `CD-WF1-02` | WF-1 | No active-board narrative, mid-solve trivia, or Scrapbook mode gating | **PASS** | `broadsheet-ui.js`, `gameplay.test.mjs` (post-solve Scrapbook only) |
+| `CD-WF1-03` | WF-1 | No blank-count grading, guessing, bifurcation, or Unique Rectangles | **PASS** | `human-solver.js`, `solver.test.mjs`, `verify-puzzles --m4` |
+| `CD-WF1-04` | WF-1 | Fixed 180°-symmetric bridged `M_alpha` + True Vein Necessity only | **PASS** | `houses.js`, `core-houses.test.mjs`, `verify-puzzles` (`257/257`) |
+| `CD-WF1-05` | WF-1 | No crossed-cell fault lines, interior corner icons, or Thermal Blocks drift | **PASS** | `broadsheet-canvas.js`, `canvas-radial.test.mjs`, `VISUAL-REPORT.md` |
+| `CD-WF1-06` | WF-1 | Non-spoiling Conflict-First, Auto-Check default OFF, distinct ochre Proofread | **PASS** | `state.js`, `config.js`, `save-state.test.mjs`, `gameplay.test.mjs` |
+| `CD-WF1-07` | WF-1 | No Dog-Ear manual branching save-scum buttons | **PASS** | `index.html`, `broadsheet-ui.js` (Derived-Mask + Rewind Clean + Undo) |
+| `CD-WF1-08` | WF-1 | Non-numeral ghost smudges (`<= 8%/10%`) & no double-rub buffing | **PASS** | `offscreen-cache.js`, `canvas-radial.test.mjs` (`smudgeState: 0\|1`) |
+| `CD-WF1-09` | WF-1 | Living *Est. 1924 · Heritage Print Edition*; zero real-newspaper imitation | **PASS** | `check-facts.mjs`, `clippings-facts.test.mjs` (bans Sentinel-Record/New Era) |
+| `CD-WF1-10` | WF-1 | Offline 513-seed bank, no Web Workers, no Auto-Complete endgame | **PASS** | `seeds-packed.js`, `transforms.js`, `perf-offline.test.mjs` (`file://`) |
+| `CD-WF1-11` | WF-1 | `0 ms` animation lockout, no modal launch walls, disciplined v1 cut-line | **PASS** | `motion-fsm.js`, `fsm-input.test.mjs`, `broadsheet-ui.test.mjs` |
+| `CD-WF1-12` | WF-1 | Separated Classic/Vein ledgers, monotonic R10 latches, Clipping dedup | **PASS** | `state.js`, `save.js`, `save-state.test.mjs`, `gameplay.test.mjs` |
+| `CD-WF2-01` | WF-2 | No raw P6 text, pure `#000/#FFF`, or foreground-washing Hint dimming | **PASS** | `config.js`, `check-pipeline.mjs` (`544/544` CVD), `ui-motion.test.mjs` |
+| `CD-WF2-02` | WF-2 | Matte Mineral-Sage `M_alpha` (`#216343/#7BCE9F`) & 5 orthogonal channels | **PASS** | `config.js`, `check-pipeline.mjs`, `VISUAL-REPORT.md` §3 |
+| `CD-WF2-03` | WF-2 | Tick-free chamfered `M_alpha` rims & outward-flush Focus Ring | **PASS** | `broadsheet-canvas.js`, `canvas-radial.test.mjs`, `monochrome-proxy` |
+| `CD-WF2-04` | WF-2 | 100% dry-matte paper/ink, slate-sage veranda (`<= 220 KB` WebPs) | **PASS** | `art-pack.mjs`, `art-manifest.test.mjs`, `broadsheet-canvas.js` |
+| `CD-WF2-05` | WF-2 | No Pirata One / ALL-CAPS Fraktur; Owner-approved `<= 35 KB` font | **PASS** | `OD-W1-01` (`Grenze Gotisch 700`, `8.45 KB` WOFF2, `glyphs-metrics.test.mjs`) |
+| `CD-WF2-06` | WF-2 | 90° flat-lay camera, integer `BoardLayoutMetrics`, flush Voronoi grid | **PASS** | `layout-metrics.js`, `visual-matrix.test.mjs` (`<= 0.5px` sync) |
+| `CD-WF2-07` | WF-2 | `5+5` mobile pad + 5-verb Action Bar (w/ Redo) + 2-col Landscape | **PASS** | `broadsheet-ui.js`, `visual-matrix.test.mjs` (22 viewports, `>= 44px`) |
+| `CD-WF2-08` | WF-2 | Zero board occlusion, Two-State Mobile Hint Sheet, 100% opaque Pause | **PASS** | `broadsheet-ui.js`, `broadsheet-ui.test.mjs`, `play.test.mjs` |
+| `CD-WF2-09` | WF-2 | Two-State Front-Page Fold, Visit-1 Easy start, opt-in `openDirectToDesk` | **PASS** | `broadsheet-ui.js`, `main.js`, `broadsheet-ui.test.mjs` |
+| `CD-WF2-10` | WF-2 | Two-Tier open-rule inert metadata vs. 4-sided raised keycaps (`>= 4.5:1`) | **PASS** | `broadsheet.css`, `visual-matrix.test.mjs`, `play.test.mjs` |
+| `CD-WF2-11` | WF-2 | Active-header Scrapbook quarantine, deckled silhouettes (no padlocks) | **PASS** | `index.html`, `broadsheet-ui.js`, `gameplay.test.mjs` |
+| `CD-WF2-12` | WF-2 | Benign Given taps silent/no-shake; inline confirm on Free overwrite | **PASS** | `motion-fsm.js`, `state.js`, `fsm-input.test.mjs`, `save-state.test.mjs` |
+| `CD-WF3-01` | WF-3 | 27 tapered Bezier ribbons (`1`-stroke `'7'`), 18 open-bowl `lod_note`s | **PASS** | `glyph-rigs.js`, `glyphs-metrics.test.mjs`, `monochrome-proxy.test.mjs` |
+| `CD-WF3-02` | WF-3 | Outward-flush Focus, `(4,4)` outer miters, fixed `~42°` gliding nib | **PASS** | `broadsheet-canvas.js`, `canvas-radial.test.mjs` |
+| `CD-WF3-03` | WF-3 | Hybrid CVD grain (`0.0` `hint_dim`), binary smudge, `0%` Layer-2 fold | **PASS** | `config.js`, `offscreen-cache.js`, `check-pipeline.mjs` |
+| `CD-WF3-04` | WF-3 | Global `keyPaperLuma`, sRGB `<feColorMatrix>`, `0 B` Night/mobile veranda | **PASS** | `art-pack.mjs`, `art-loader.js`, `art-manifest.test.mjs`, `art-loader.test.mjs` |
+| `CD-WF3-05` | WF-3 | HABS accuracy (flat Medical Arts, gray tufa, no weapons/clutter) | **PASS** | `art-src/PROMPTS.md`, `art-src/sheet.png` (`OD-W3-02`) |
+| `CD-WF3-06` | WF-3 | `1 cell = 15–16 mm` scale (`<= 41.6px` passive pencil `>= 1180px`, `0 B` gauge) | **PASS** | `broadsheet.css`, `layout-metrics.js`, `visual-matrix.test.mjs` |
+| `CD-WF3-07` | WF-3 | `0 Hz` idle rAF, `2` full-board buffers, `18`-glyph strip, DPR caps | **PASS** | `broadsheet-canvas.js`, `perf-offline.test.mjs` (VRAM & rAF) |
+| `CD-WF3-08` | WF-3 | `7:1` Beat woodcut crops, single-mount M-09 DOM, zero-GC pools | **PASS** | `art-loader.js`, `broadsheet-ui.js`, `broadsheet-canvas.js` |
+| `CD-WF3-09` | WF-3 | Pure Canvas 2D, verbatim `inline.mjs`, 270-bit 513 seeds, isolated Vein xform | **PASS** | `inline.mjs` (`2d4788cdd4e4`), `seeds-packed.js`, `transforms.js` |
+| `CD-WF3-10` | WF-3 | Dynamic font CSS injection, `0` raw `vendor/*.woff2`, `vendor/OFL.txt`, `@inline` | **PASS** | `art-loader.js`, `check-pipeline.mjs`, `pipeline-gates.test.mjs` |
+| `CD-WF3-11` | WF-3 | Verbatim harness `window.__game` hooks & `<= 1500 ms` `isIdle()` settle | **PASS** | `main.js`, `perf-offline.test.mjs` |
+| `CD-WF3-12` | WF-3 | Dual-provenance facts, `2013` brewery, Decision 52 gating, plain AI credit | **PASS** | `check-facts.mjs`, `clippings-facts.test.mjs`, `art-manifest.test.mjs` |
+| `CD-WF4-01` | WF-4 | `2/3`-power-law LUTs, `1`-polygon `ctx.fill('nonzero')`, stateless `evalPose` | **PASS** | `glyph-rigs.js`, `broadsheet-canvas.js`, `glyphs-metrics.test.mjs` |
+| `CD-WF4-02` | WF-4 | `0.0px` board shift, `0 ms` nib re-anchor, exact `t = 275 ms` stamp sync | **PASS** | `motion-fsm.js`, `broadsheet-canvas.js`, `canvas-audio.test.mjs` |
+| `CD-WF4-03` | WF-4 | Four-Layer FSM, M-08 oldest-active eviction, `> 3`-cell bulk fold, L0 flush | **PASS** | `motion-fsm.js`, `fsm-input.test.mjs` |
+| `CD-WF4-04` | WF-4 | Two-thumb pointers, safe double-tap, Hint State-A 1-tap, live RM listener | **PASS** | `motion-fsm.js`, `broadsheet-ui.js`, `fsm-input.test.mjs` |
+| `CD-WF4-05` | WF-4 | Planar-friction eraser crumbs ONLY (`<= 18/24`, Night `0.78` alpha) | **PASS** | `broadsheet-canvas.js`, `canvas-radial.test.mjs` |
+| `CD-WF4-06` | WF-4 | `1`-draw Zone-D sweeps, `1` composite Vein `Path2D`, 32-pair arcs, RM tint | **PASS** | `broadsheet-canvas.js`, `canvas-radial.test.mjs` |
+| `CD-WF4-07` | WF-4 | `0 B` native WebAudio, LUT automation on `ctx.currentTime`, `±0.28` pan | **PASS** | `webaudio-engine.js`, `audio-dsp.test.mjs` |
+| `CD-WF4-08` | WF-4 | Sample-rate-agnostic 4-tap `DelayNode`, iOS `'interrupted'`, `suspendEpoch`, probes | **PASS** | `webaudio-engine.js`, `audio-dsp.test.mjs`, `fullvol-settings.mjs` |
+| `CD-WF4-09` | WF-4 | Pre-scaled `2x` `WaveShaperNode` (`C = 0.851` per `CD-WF6-09`) `< 0.95` peak | **PASS** | `webaudio-engine.js`, `full-volume.mjs` (`0.7898 < 0.95`, `0` clips) |
+| `CD-WF4-10` | WF-4 | Broadsheet Foley motifs, orthogonal R4/R5/R6, neutral Given whisper, RM ADSR | **PASS** | `webaudio-engine.js`, `audio-dsp.test.mjs`, `ambience-sfx_foley_reel.wav` |
+| `CD-WF4-11` | WF-4 | Shared polarity key registry (D Maj/G Maj), `<= 4+6` voices, voice collapse | **PASS** | `webaudio-engine.js`, `audio-dsp.test.mjs` |
+| `CD-WF4-12` | WF-4 | Zero percussion/water/birdsong, `setTimeout` lookahead (`0` rAF), no Relaxed S3 | **PASS** | `webaudio-engine.js`, `audio-dsp.test.mjs`, `measurements.json` |
+| `CD-WF5-01` | WF-5 | 2 flat drawers (Edition + 3-Tab Pressroom), 1-step `drawerAutoPause`, `scene()` | **PASS** | `broadsheet-ui.js`, `main.js`, `perf-offline.test.mjs` |
+| `CD-WF5-02` | WF-5 | Zero `alert/confirm/prompt`, custom dry-matte switches & `.pica-slider` | **PASS** | `broadsheet.css`, `ui-motion.test.mjs`, `broadsheet-ui.test.mjs` (`OD-W3-04`) |
+| `CD-WF5-03` | WF-5 | Channel-pure UI, clickable `9/9` retired keys, `>= 11px` floor, linear CVD | **PASS** | `broadsheet.css`, `broadsheet-ui.test.mjs`, `check-pipeline.mjs` |
+| `CD-WF5-04` | WF-5 | Timer in inert Center Ledger, zero mobile mini-masthead/`143°F` slug, `Notes`/`Check` | **PASS** | `index.html`, `broadsheet-ui.js`, `broadsheet-ui.test.mjs` |
+| `CD-WF5-05` | WF-5 | Zero-saccade in-place Digit-Pad states & centered `<= 1080px` broadsheet | **PASS** | `broadsheet.css`, `visual-matrix.test.mjs` |
+| `CD-WF5-06` | WF-5 | `142px` Combined Hint State A, live `spareH >= 68px` gate, 2-col Landscape Cover | **PASS** | `layout-metrics.js`, `broadsheet.css`, `visual-matrix.test.mjs` |
+| `CD-WF5-07` | WF-5 | `48/44/56px` Post-Solve ribbons, `<= 142px` Keepsake Tray, Cover-only OD1 notice | **PASS** | `broadsheet.css`, `broadsheet-ui.test.mjs`, `visual-matrix.test.mjs` |
+| `CD-WF5-08` | WF-5 | `0 ms` atomic `applyTheme()`, GPU-only mograph, `html[data-motion]` | **PASS** | `ui-motion.js`, `broadsheet.css`, `ui-motion.test.mjs` |
+| `CD-WF5-09` | WF-5 | Clipped nib bleed, `250 ms` Victory-skip arm guard, paused-WAAPI ceremonies | **PASS** | `broadsheet.css`, `ui-motion.js`, `broadsheet-ui.test.mjs` |
+| `CD-WF5-10` | WF-5 | 1-stop roving tabindex, strict `inert` traps, synced M-09 Tab order, `#sr-polite` | **PASS** | `broadsheet-ui.js`, `accessibility.test.mjs` |
+| `CD-WF5-11` | WF-5 | Zero-timing Digit-First, `event.code` Shift+1-9, modifier/IME guards, `pinch-zoom` | **PASS** | `broadsheet-ui.js`, `keyboard-a11y.test.mjs`, `accessibility.test.mjs` |
+| `CD-WF5-12` | WF-5 | Live dark/light HCM Canvas sync, AAA HC notes, scoped Large Print, `file://` Share | **PASS** | `broadsheet-ui.js`, `accessibility.test.mjs`, `cross-browser.test.mjs` |
+| `CD-WF6-01` | WF-6 | Observable-only free Stage 0, immediate Stage-1 Clean-Ink latch, `attemptFlags` | **PASS** | `state.js`, `save-state.test.mjs`, `gameplay.test.mjs` |
+| `CD-WF6-02` | WF-6 | Same-day Daily tier overwrite confirm & `hintEliminatedMask[81]` 2–4 proof notes | **PASS** | `state.js`, `human-solver.js`, `save-state.test.mjs`, `solver.test.mjs` |
+| `CD-WF6-03` | WF-6 | `R5b` visible-state sensory firewall (`>= 1500 ms` cooldown) & `BOARD_FULL_CONFLICT` | **PASS** | `state.js`, `save-state.test.mjs`, `gameplay.test.mjs` |
+| `CD-WF6-04` | WF-6 | Intact `M_alpha` walls, P-F01 outer-right Caret, `#786F5D/#8E8475` HC hairlines | **PASS** | `broadsheet-canvas.js`, `check-pipeline.mjs`, `canvas-radial.test.mjs` |
+| `CD-WF6-05` | WF-6 | `#FFFFFF` prompts, `chroma<=36 && Y>=230`, RGB defringe, `opaquePaper=0`, HCM sync | **PASS** | `art-pack.mjs`, `art-manifest.test.mjs`, `check-pipeline.mjs`, `accessibility` |
+| `CD-WF6-06` | WF-6 | `48/44/56px` ribbons, `<= 312px` `320×568` header, Cover+Banner & Band-3 clamps | **PASS** | `broadsheet.css`, `broadsheet-ui.test.mjs`, `visual-matrix.test.mjs` |
+| `CD-WF6-07` | WF-6 | `S5a/b/c` unmuffled audition, `ambience: ['sfx_foley_reel']`, nominal `audioRender`, 64 s `victory_suite` | **PASS** | `webaudio-engine.js`, `audio-dsp.test.mjs`, `render-audio.mjs` |
+| `CD-WF6-08` | WF-6 | `selectionSource`, global double-tap ban, `Arrows+Numpad`/`WASD`, Night `#38312B` RM detent | **PASS** | `motion-fsm.js`, `broadsheet-ui.js`, `fsm-input.test.mjs`, `accessibility` |
+| `CD-WF6-09` | WF-6 | Canonical vendor provenance, `C = 0.851` limiter & ratified **`OD-W3-01`** `<= 560/600 KB` / `<= 175 KB gz` | **PASS** *(amended `OD-W3-01`)* | `inline.mjs` (`2d4788cdd4e4`), `check-pipeline.mjs` (`544.78 / 161.12 KB`), `full-volume` (`0.7898`) |
+| `CD-WF6-10` | WF-6 | Two-mode `build-font.mjs`, canonical `save:v1` union-merge & `Date.now()` flush, acyclic DAG | **PASS** | `build-font.mjs`, `save.js`, `check-pipeline.mjs`, `save-state.test.mjs` |
+| `CD-WF6-11` | WF-6 | Slot-3 `#513` Primer (Slot-2 Daily intact), restored Rung-2 pulse, `ONBOARDING_WHISPER` | **PASS** | `state.js`, `broadsheet-ui.js`, `broadsheet-ui.test.mjs`, `gameplay.test.mjs` |
+| `CD-WF6-12` | WF-6 | `WF-6 > WF-5 > .. > WF-1` precedence & pre-WF-7 ratified 6-item ballot | **PASS** | `OWNER-DECISIONS.json` (`OQ-WF1-01..OD-W3-04`), `STANDARDS.md` |
+
+---
+
+## 7. Automated Test Suite & Cross-Browser Verification Summary
+
+Full inventory, mutation proofs, and Wave 1–4 progression live in [`TEST-CAMPAIGN.md`](TEST-CAMPAIGN.md):
+
+- **Node Unit Suites (`npm.cmd run test:node`):** **`109/109` PASS** across `13` files (`6.08 s`).
+- **Build, Fact, Pipeline & M4 CLIs:** `npm.cmd run build` (`599.7 ms`), `npm.cmd run facts` (`28/28` verified w/ `HSG_WORKSPACE="C:\HSAR Games"`, `--release` safely exits `1` on `28/28 ownerReviewed: false`), `npm.cmd run sim` (`513/513`), and `node tools/verify-puzzles.mjs --m4` (`13` showcases + `500`-day sweep) all **PASS**.
+- **Playwright Browser Suites (`after-W4-B02`, `10ca41b`):** **`53/53` PASS** across `10` files (`EXIT_CODE=0`, `0` failures, `0` `cut_off`, `70 s` serial wall time, `under_load: false`, `dirty = 0`).
+- **Cross-Browser Portability (`tests/cross-browser.test.mjs`):** Chromium (`desktop`, `mobile`, `file://`) **PASS**; locally installed WebKit (`desktop`, `mobile`, `file://`, graceful WinCairo no-WebAudio fallback, `0` console errors) **PASS (`3/3`)**; Firefox binary not installed on this Windows machine and gracefully reported as `SKIPPED`.
+
+---
+
+## 8. Mandatory 5-Part Pre-Release Human & Owner Sign-Off Packet (`wf-6/CONTRACT.md` §6)
+
+Per `wf-6/CONTRACT.md` §6 and `OWNER-DECISIONS.json`, final pre-publish clearance covers 5 human/Owner checkpoints (**Parts 3a–3c already ratified** during Waves 1 & 3; **Parts 1, 2, 4, and 5 queued for final Pre-Publish Sign-Off**):
+
+| Part | Sign-Off Domain | Current Status | Exact Artifacts / Paths & Required Action |
+|---:|---|---|---|
+| **1** | **Human-Ear & Phone-Speaker Audio Audition (`W6-S5-01`, `W6-P-N01`, `W6-S5-04`, `OQ-WF4-01`)** | **PENDING HUMAN CHECK** *(deferred to Wave 4 per `OD-W2-02`)* | Audition all `7` stereo 44.1 kHz WAV previews in `_game_pipeline/runs/hsg-sudoku/wf-7/wave-4-suites/W4-B02-probes/audio/` (`music-veranda_day.wav`, `music-study_night.wav`, `music-crux_focus.wav`, `music-victory_suite.wav`, `ambience-veranda_breeze.wav`, `ambience-lamp_hum.wav`, `ambience-sfx_foley_reel.wav`) on headphones and physical phone speakers (including `100%` volume; automated peak `0.7898 < 0.95`, `0` clips), test live `S5a -> S5b` unmuffled slider auditioning, and confirm keeping `musicEnabled: false` (`OQ-WF4-01`) or enabling opt-in music default. |
+| **2** | **Physical Mobile Touch & Two-Thumb Ergonomics (`OQ-WF1-01`, `W6-S5-02`)** | **PENDING HUMAN CHECK** | Playtest live `index.html` on physical handsets matching `360×580` Android Chrome, `375×553` iPhone SE Safari, `320×568` small portrait, and `844×335` Landscape Safari: confirm `33–43px` Voronoi hit comfort, `12px` glide/cancel slop, two-thumb simultaneous tapping, Digit-First long-press lock, Two-State Mobile Hint Sheet (`[Try It Myself]`), and safe-area notch clearance. |
+| **3** | **Visual Art, Font Proof & 1-Bit Monochrome Proxy (`W3-S1-03`, `W6-S5-12`, `W3-S3-02`)** | **OWNER-APPROVED (`OD-W1-01`, `OD-W1-02`, `OD-W3-02`)** | Already signed off across Waves 1 & 3: (a) **`Grenze Gotisch 700`** (`OD-W1-01`, `vendor/masthead-font.css` `11.87 KB` + `vendor/OFL.txt`); (b) Wave-1 `33/37/62px` monochrome proxies (`OD-W1-02`); (c) all `6` HABS matte WebPs (`151.6 KB`, `opaquePaperInteriorPx = 0`) & dual-pane contact sheet `art-src/sheet.png` (`OD-W3-02`; regenerable via `npm.cmd run pack:art`, archived in `.worktrees/hsg-sudoku-pipeline-wave-3/art-src/sheet.png`, verbatim prompts in [`art-src/PROMPTS.md`](art-src/PROMPTS.md)). |
+| **4** | **Screen-Reader, Physical Windows HCM & `200%` Zoom (`W5-S5-01`, `W5-S5-03`)** | **PENDING HUMAN CHECK** | Verify live `index.html` with **NVDA / JAWS** (Windows) and **VoiceOver** (macOS/iOS): 1-stop `9×9` `role="grid"` navigation, `>= 250 ms` live-region clarity without `1 Hz` timer speech spam, strict `inert` Pause/Drawer focus traps, real Windows High Contrast Dark & Light Canvas+DOM woodcut polarity, and OS `125%–200%` text scaling + Large Print `1.25×`. |
+| **5** | **Verbatim Historical Facts — Owner Decisions 52 & 64 (`W3-S3-04`, `W3-S3-16`, `OD-W3-03`)** | **PENDING OWNER SIGN-OFF** *(`ownerReviewed: false` preserved on all `28/28` entries per Ruling 17)* | Review all `28` Hot Springs Press Clippings (`4 Beats × 7`, `2013` Superior Bathhouse Brewery per Decision 64, setting-only Beat-4 `#26` per `OQ-WF3-01`, `[LOCAL LEGEND]` on `#22–#28`) verbatim in **[`docs/PRESS-CLIPPINGS-REVIEW.md`](docs/PRESS-CLIPPINGS-REVIEW.md)**. One-pass Owner sign-off authorizes flipping `ownerReviewed: true` in `src/data/clippings.js`, unlocking `node tools/check-facts.mjs --release` (exit `0`). |
+
+---
+
+## 9. V1 Scope Cut-Line (`R14`), Known Notes & Re-Audit Handoff
+
+- **Intentional V1 Deferrals (`R14`, `CD-WF1-07`, `CD-WF1-11`):** Dog-Ear branching bookmarks, multi-constellation Vein banks, 30-day archive calendar browser UI, hold-to-magnify mobile loupe, double-rub smudge buffing, and custom gamepad glyph chrome remain intentionally excluded from v1.
+- **Cross-Browser Note:** Playwright Chromium and WebKit engines executed and passed (`3/3` WebKit desktop/mobile/`file://` with graceful WinCairo no-WebAudio fallback); Playwright's local Firefox binary is not installed on this workstation (install via `npx playwright install firefox` in `shared/test-harness` if a local Firefox rerun is desired).
+- **Local-Midnight Daily Binding (`R11`):** Daily seeds bind the player's local calendar date (`YYYY-MM-DD`) at issue start (matching *Bathhouse Letters*, *Quartz Scramble*, and *Spa City Solitaire*), keeping active issues pinned across midnight without resetting mid-solve.
+- **Next Pipeline Steps:** After `W4-B03` lands cleanly on `pipeline/wave-4`, the pipeline executes the external full `npm test` run, independent Wave 4 verification, idle-machine clerk checks (`python _game_pipeline/tools/wave_clerk_checks.py hsg-sudoku 4`), and the empirical **WF-6 Holistic Playtest Re-Audit** (`>= 7.5`, `0` criticals) prior to Owner Pre-Publish Sign-Off (§8) and portal integration. Keep `repos/hsg-sudoku` strictly local (`main` untouched at `33cdb52`) until explicit Owner publish approval.
