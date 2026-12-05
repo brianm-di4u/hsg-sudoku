@@ -389,6 +389,24 @@ export const tests = [
           const actions = Array.from(document.querySelectorAll('#desk-controls .keycap-action'));
           const icons = actions.map((b) => b.querySelector('.icon'));
           const labels = actions.map((b) => Array.from(b.querySelectorAll('.act-label')).find((s) => getComputedStyle(s).display !== 'none'));
+          // W6-S4-02: check zero intra-word splits (single-word labels stay single-line) & >=6px horizontal bezel clearance
+          const labelGeom = actions.map((btn, idx) => {
+            const sp = labels[idx];
+            if (!sp) return { text: '', wrappedSingleWord: false, minInsetX: 99 };
+            const br = btn.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(sp);
+            const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+            const txt = sp.textContent.trim();
+            const isSingleWord = !/\s/.test(txt);
+            const minLeft = rects.length ? Math.min(...rects.map((r) => r.left)) : br.left + 8;
+            const maxRight = rects.length ? Math.max(...rects.map((r) => r.right)) : br.right - 8;
+            return {
+              text: txt,
+              wrappedSingleWord: isSingleWord && rects.length > 1,
+              minInsetX: Number(Math.min(minLeft - br.left, br.right - maxRight).toFixed(1)),
+            };
+          });
           return {
             zoomTier: document.documentElement.dataset.zoomTier,
             iconWidth: icons[0] ? Math.round(icons[0].getBoundingClientRect().width) : 0,
@@ -396,6 +414,7 @@ export const tests = [
             labelFontPx: labels[0] ? parseFloat(getComputedStyle(labels[0]).fontSize) : 0,
             minBtnH: Math.min(...actions.map((b) => b.getBoundingClientRect().height)),
             overflowX: document.documentElement.scrollWidth - window.innerWidth,
+            labelGeom,
           };
         });
         t.equal(zm.zoomTier, z.tier, `${z.pct}% font zoom (${z.rootPx}px rem) sets data-zoom-tier="${z.tier}"`);
@@ -407,7 +426,13 @@ export const tests = [
         }
         t.expect(zm.minBtnH >= 43.5, `${z.pct}% zoom preserves >=44px Action Bar buttons (${zm.minBtnH.toFixed(1)}px)`);
         t.expect(zm.overflowX <= 0, `${z.pct}% font zoom produces zero horizontal overflow (ox=${zm.overflowX})`);
-        if (z.pct === 200) await t.shot(`w5s503-zoom-200-${t.viewport}`);
+        if (z.pct === 200) {
+          const splitWords = zm.labelGeom.filter((g) => g.wrappedSingleWord);
+          const clippedBezels = zm.labelGeom.filter((g) => g.minInsetX < 6);
+          t.equal(splitWords.length, 0, `W6-S4-02: 200% zoom has zero mid-word label splits (${JSON.stringify(splitWords)})`);
+          t.equal(clippedBezels.length, 0, `W6-S4-02: 200% zoom preserves >=6px bezel clearance (${JSON.stringify(clippedBezels)})`);
+          await t.shot(`w5s503-zoom-200-${t.viewport}`);
+        }
       }
 
       // Reset root fontSize cleanly

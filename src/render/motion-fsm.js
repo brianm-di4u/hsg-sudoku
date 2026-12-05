@@ -29,7 +29,7 @@ export const FSM_TIMING = Object.freeze({
   givenRefusalStdMs: 70, givenRefusalRmMs: MATERIAL_CONFIG.rmRefusalDurationMs,
   coverFoldMs: 200, coverBufferMs: 220, pauseFoldMs: 140, hintStage3DebounceMs: 350,
   veinResonanceMs: 90, veinResonanceVelocitySnapCps: 8, rung4PulseMs: 460, digitRetireSlashMs: 130,
-  houseSweepMs: 300, veinSweepMs: 360, cleanProofreadMs: 240, conflictLoopMs: 120,
+  houseSweepMs: 300, veinSweepMs: 460, cleanProofreadMs: 240, conflictLoopMs: 120,
   proofreadCaretMs: 70, proofreadStaggerMs: 20, proofreadStaggerCapMs: 160,
   cascadeInterInputMs: 350, undoAudioMinIntervalMs: 1000 / 12, undoBurstFoldCount: 4,
   victoryStrokeEndMs: 160, victoryBreathStartMs: 175, victoryDropStartMs: 220,
@@ -105,6 +105,8 @@ export function createMotionFsm(o = {}) {
   const onAnnounce = typeof o.onAnnounce === 'function' ? o.onAnnounce : null;
   const onPhaseChange = typeof o.onPhaseChange === 'function' ? o.onPhaseChange : null;
   const onRmChange = typeof o.onReducedMotionChange === 'function' ? o.onReducedMotionChange : null;
+  const onDismissBoardFullConflict = typeof o.onDismissBoardFullConflict === 'function' ? o.onDismissBoardFullConflict : null;
+  const attachWinHideDefault = o.attachWindowHide !== undefined ? Boolean(o.attachWindowHide) : true;
   const hasCustomWallNow = typeof o.wallNowFn === 'function';
   const readWallNow = hasCustomWallNow
     ? o.wallNowFn
@@ -127,7 +129,7 @@ export function createMotionFsm(o = {}) {
   const coverBuf = [], aLog = [];
   const bGrid = new Uint8Array(CELL_COUNT), bGiv = new Uint8Array(CELL_COUNT);
   const cst = new Uint8Array(CELL_COUNT), cUntil = new Float64Array(CELL_COUNT);
-  const bPtr = { active: false, id: null, type: 'touch', sx: 0, sy: 0, sCell: -1, lCell: -1, glide: false, cancel: false, hitA: false };
+  const bPtr = { active: false, id: null, type: 'touch', sx: 0, sy: 0, sCell: -1, lCell: -1, glide: false, cancel: false, hitA: false, dismissedConflict: false };
   const cPtr = { active: false, id: null, type: 'touch', cid: null, d: 0, sx: 0, sy: 0, t0: 0, cancel: false, lpFired: false };
   const lastTap = { d: 0, t: -Infinity, c: -1, match: false, unsel: false, boardAct: false };
   const sPool = makePool(T.strokePoolSize, () => ({ active: false, cell: -1, digit: 0, variant: 0, startMs: 0, durationMs: 190, isFinal81st: false, seq: 0, onComplete: null }));
@@ -195,7 +197,7 @@ export function createMotionFsm(o = {}) {
     ov.rung4Active = false; ov.rung4UntilMs = ov.digitRetireUntilMs = ov.bulkSettleUntilMs = 0;
   }
 
-  function clearBPtr() { bPtr.active = bPtr.glide = bPtr.cancel = bPtr.hitA = false; bPtr.id = null; bPtr.sCell = bPtr.lCell = -1; }
+  function clearBPtr() { bPtr.active = bPtr.glide = bPtr.cancel = bPtr.hitA = bPtr.dismissedConflict = false; bPtr.id = null; bPtr.sCell = bPtr.lCell = -1; }
   function clearCPtr() { clearLpTimer(); cPtr.active = cPtr.cancel = cPtr.lpFired = false; cPtr.id = cPtr.cid = null; cPtr.d = 0; depCtrl = null; }
   function resetPointers() { clearBPtr(); clearCPtr(); }
   function resetLastTap() { setTap(0, -Infinity, -1, false, false); }
@@ -480,27 +482,40 @@ export function createMotionFsm(o = {}) {
     const t = now();
     for (const c of cells) {
       for (const s of sPool) if (s.active && s.cell === c) { s.active = false; s.onComplete = null; choke(c, 'stroke'); }
+      for (const n of nPool) if (n.active && n.cell === c) { n.active = false; n.onComplete = null; choke(c, 'note'); }
       cst[c] = rig.reducedMotion ? C.IDLE_EMPTY : C.ERASING;
       cUntil[c] = rig.reducedMotion ? 0 : t + T.eraserDurationMs;
     }
     if (rig.reducedMotion) hand.mode = H.HAND_HIDDEN;
     else Object.assign(hand, { mode: H.ERASER_RUBBING, cell: cells[0], digit: 0, startMs: t, endMs: t + T.eraserDurationMs, flickEndMs: t + T.eraserDurationMs, eraseCount: cells.length });
-    cv?.triggerErase?.(cells, t, ns());
+    const eraseOpts = { ...ns() };
+    if (opts.prevDigit !== undefined) eraseOpts.prevDigit = opts.prevDigit;
+    if (opts.prevDigits !== undefined) eraseOpts.prevDigits = opts.prevDigits;
+    if (opts.noteOnly !== undefined) eraseOpts.noteOnly = Boolean(opts.noteOnly);
+    cv?.triggerErase?.(cells, t, eraseOpts);
     emit('sfx_eraser_rub', { cells: cells.slice(), col: CELL_COL[cells[0]], durationMs: rig.reducedMotion ? 70 : T.eraserDurationMs, shortAdsr: rig.reducedMotion });
     return ok({ folded: false, cellCount: cells.length, handMode: hand.mode, durationMs: rig.reducedMotion ? 0 : T.eraserDurationMs });
   }
 
   function commitUndoRedo({ cells = [], burstDepth = 1, isRedo = false } = {}) {
     clearHintOnMutation();
+    const cellList = Array.isArray(cells) ? cells : [];
     const t = now(), allow = (t - lastUndoMs) >= T.undoAudioMinIntervalMs;
-    if (cells.length > T.bulkFoldThreshold || burstDepth > T.undoBurstFoldCount) {
-      const res = commitBulkMutation(cells, { kind: isRedo ? 'redo_burst' : 'undo_burst', playBroadRub: allow });
+    if (cellList.length > T.bulkFoldThreshold || burstDepth > T.undoBurstFoldCount) {
+      const res = commitBulkMutation(cellList, { kind: isRedo ? 'redo_burst' : 'undo_burst', playBroadRub: allow });
       if (allow) lastUndoMs = t;
       return { ...res, isRedo, audioThrottled: !allow };
     }
-    if (cells.length > 0) cv?.repaintCells?.(cells);
-    if (allow) { lastUndoMs = t; emit('sfx_undo_redo', { isRedo, cellCount: cells.length }); }
-    return ok({ folded: false, isRedo, audioThrottled: !allow });
+    if (cellList.length > 0) {
+      const set = new Set(cellList);
+      for (const s of sPool) if (s.active && set.has(s.cell)) { s.active = false; s.onComplete = null; choke(s.cell, 'stroke'); }
+      for (const n of nPool) if (n.active && set.has(n.cell)) { n.active = false; n.onComplete = null; choke(n.cell, 'note'); }
+      if (hand.mode !== H.HAND_HIDDEN && set.has(hand.cell)) { hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0; }
+      for (const c of cellList) if (!badCell(c)) { cst[c] = C.IDLE_EMPTY; cUntil[c] = 0; }
+      cv?.repaintCells?.(cellList);
+    }
+    if (allow) { lastUndoMs = t; emit('sfx_undo_redo', { isRedo, cellCount: cellList.length }); }
+    return ok({ folded: false, isRedo, audioThrottled: !allow, cellCount: cellList.length });
   }
 
   function notifyPencilModeChanged(pencilOn, { viaShift = false } = {}) {
@@ -702,6 +717,7 @@ export function createMotionFsm(o = {}) {
     detachMediaListeners();
     const win = env.window || (typeof window !== 'undefined' ? window : null);
     const doc = env.document || (typeof document !== 'undefined' ? document : null);
+    const bindHide = env.attachWindowHide !== undefined ? Boolean(env.attachWindowHide) : attachWinHideDefault;
     const clean = [];
     const on = (el, ev, fn) => { el.addEventListener(ev, fn); clean.push(() => el.removeEventListener(ev, fn)); };
     const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -711,8 +727,10 @@ export function createMotionFsm(o = {}) {
       if (typeof mql.addEventListener === 'function') on(mql, 'change', onCh);
       else if (typeof mql.addListener === 'function') { mql.addListener(onCh); clean.push(() => mql.removeListener?.(onCh)); }
     }
-    if (doc?.addEventListener) on(doc, 'visibilitychange', () => { if (doc.visibilityState === 'hidden' || doc.hidden) runSystemBarrier('visibilitychange'); });
-    if (win?.addEventListener) { on(win, 'blur', () => runSystemBarrier('blur')); on(win, 'pagehide', () => runSystemBarrier('pagehide')); }
+    if (bindHide) {
+      if (doc?.addEventListener) on(doc, 'visibilitychange', () => { if (doc.visibilityState === 'hidden' || doc.hidden) runSystemBarrier('visibilitychange'); });
+      if (win?.addEventListener) { on(win, 'blur', () => runSystemBarrier('blur')); on(win, 'pagehide', () => runSystemBarrier('pagehide')); }
+    }
     unsubMedia = () => { for (const fn of clean) fn(); unsubMedia = null; };
     return { attached: clean.length > 0 };
   }
@@ -805,7 +823,7 @@ export function createMotionFsm(o = {}) {
       const r = runGs('eraseCell', cell);
       if (r?.ok === false) return { ...r, ...base };
       if (!gs) bGrid[cell] = 0;
-      commitErase([cell]); return ok({ ...base, stateResult: r });
+      commitErase([cell], { prevDigit: cur }); return ok({ ...base, stateResult: r });
     }
     if (plan.action === 'place_digit') {
       const r = runGs('placeDigit', cell, digit);
@@ -878,9 +896,16 @@ export function createMotionFsm(o = {}) {
     if (hit < 0) return fail('out_of_bounds');
     ov.rung4Active = false;
     const collapsedHintA = phase === P.HINT_INSPECT_A ? (collapseHintToLivePad(), true) : false;
-    Object.assign(bPtr, { active: true, id: pointerId, type: pointerType, sx: x, sy: y, sCell: hit, lCell: hit, glide: false, cancel: false, hitA: collapsedHintA });
+    let dismissedBoardFullConflict = false;
+    if (readBoard()?.consultDock?.kind === 'BOARD_FULL_CONFLICT') {
+      gs?.dismissConsultDock?.();
+      onAction?.onDismissBoardFullConflict?.(hit);
+      onDismissBoardFullConflict?.(hit);
+      dismissedBoardFullConflict = true;
+    }
+    Object.assign(bPtr, { active: true, id: pointerId, type: pointerType, sx: x, sy: y, sCell: hit, lCell: hit, glide: false, cancel: false, hitA: collapsedHintA, dismissedConflict: dismissedBoardFullConflict });
     const selectRes = (pointerType === 'mouse' && dfLock === 0) ? selectCell(hit, { source: S.USER, toggleDeselect: false }) : null;
-    return ok({ boardPointerId: pointerId, cell: hit, collapsedHintA, selectRes, controlsPointerId: cPtr.id });
+    return ok({ boardPointerId: pointerId, cell: hit, collapsedHintA, dismissedBoardFullConflict, selectRes, controlsPointerId: cPtr.id });
   }
 
   function boardPointerMove({ pointerId, x = 0, y = 0, cell, metrics = null } = {}) {
@@ -896,25 +921,25 @@ export function createMotionFsm(o = {}) {
 
   function boardPointerUp({ pointerId, x = 0, y = 0, cell, metrics = null } = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
-    const { type, glide, cancel, sCell, lCell, hitA } = bPtr;
+    const { type, glide, cancel, sCell, lCell, hitA, dismissedConflict } = bPtr;
     clearBPtr();
     if (type === 'touch') lastTouchMs = inputNowMs();
-    if (cancel) return ok({ cancelledBySlop: true, inscribed: false, collapsedHintA: hitA });
+    if (cancel) return ok({ cancelledBySlop: true, inscribed: false, collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict });
     const hit = hitCell(cell, x, y, metrics), fin = hit >= 0 ? hit : (glide ? lCell : sCell);
     if (glide) {
       if (fin >= 0) selectCell(fin, { source: S.USER, toggleDeselect: false });
-      return ok({ glidedToCell: fin, inscribed: false, collapsedHintA: hitA, selectedCell: sel, selectionSource: selSrc });
+      return ok({ glidedToCell: fin, inscribed: false, collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict, selectedCell: sel, selectionSource: selSrc });
     }
     if (dfLock > 0) {
       lastTap.boardAct = true;
       if (!badCell(fin) && (readBoard().givens?.[fin] | 0) === 0) {
         sel = fin; selSrc = S.USER; ov.focusCell = fin;
       }
-      return { ...executeDigitOnCell(fin, dfLock), collapsedHintA: hitA, cell: fin, selectedCell: sel, selectionSource: selSrc, digitFirstLocked: dfLock };
+      return { ...executeDigitOnCell(fin, dfLock), collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict, cell: fin, selectedCell: sel, selectionSource: selSrc, digitFirstLocked: dfLock };
     }
     return type === 'mouse'
-      ? ok({ collapsedHintA: hitA, selectedCell: sel, selectionSource: selSrc, committedOnDown: true })
-      : { ...selectCell(fin, { source: S.USER, toggleDeselect: true }), collapsedHintA: hitA };
+      ? ok({ collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict, selectedCell: sel, selectionSource: selSrc, committedOnDown: true })
+      : { ...selectCell(fin, { source: S.USER, toggleDeselect: true }), collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict };
   }
 
   const boardPointerCancel = ({ pointerId } = {}) => cancelPtr(bPtr, clearBPtr, { controlsPointerId: cPtr.id }, pointerId);

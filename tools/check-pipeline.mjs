@@ -3,13 +3,16 @@
 // Verifies:
 //   (1) 8-layer downward-only acyclic ES import DAG across src/**/*.js, L4 audio isolation,
 //       zero inline.mjs forbidden exports, src/index.html & package.json hygiene;
-//   (2) Compiled index.html <= 560 KB soft / <= 600 KB hard (<= 175 KB gzipped, OD-W3-01) + projected telemetry;
-//   (3) assets/manifest.json parity, WebP <= 220 KB, opaquePaperInteriorPx === 0, zero vendor/*.woff2;
+//   (2) Compiled index.html <= 650 KB soft / <= 750 KB hard (<= 210 KB gzipped, OD-W5-01) + projected telemetry;
+//   (3) assets/manifest.json parity, WebP <= 3,584 KB, transparent woodcut opaquePaperInteriorPx === 0,
+//       HABS clip-geology hue guardrail, art.json src schema, PROMPTS.md parity, <= 200 KB font CSS & zero vendor/*.woff2;
 //   (4) 544-pair linear-RGB Machado 2009 CVD contrast >= 4.50:1 (clean + bipolar grain),
-//       calibrated HC hairlines (#786F5D/#8E8475), HC digit hierarchy, Night RM refusal (#38312B);
+//       calibrated HC hairlines (#786F5D/#8E8475), HC digit hierarchy, Night RM refusal (#38312B),
+//       plus Wave-6 CSS/chrome invariants (>=24px Grenze Gotisch, open-rule .inert-ledger, no art=1 opacity keycap dimming, no active-desk Press Morgue);
 //   (5) Exact 33-62px WF-6 Section 3.1 sub-cell radial clearance math (0.0px overlap);
 //   (6) Strict LF line endings & zero external https:// / http:// URLs in built index.html.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -831,12 +834,18 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       const assetKeys = [];
       const artSpecPath = path.join(rootDir, 'art-src', 'art.json');
       const woodcutNamesFromSpec = new Set();
+      const specByName = new Map();
       let artSpec = null;
       if (fs.existsSync(artSpecPath)) {
         try {
           artSpec = JSON.parse(fs.readFileSync(artSpecPath, 'utf8'));
           for (const item of artSpec.items || []) {
-            if (item && item.keyPaperLuma) woodcutNamesFromSpec.add(item.name);
+            if (!item || !item.name) continue;
+            specByName.set(item.name, item);
+            if (item.keyPaperLuma || item.woodcut || item.auditWoodcut) woodcutNamesFromSpec.add(item.name);
+            if (typeof item.src !== 'string' || !item.src.trim()) {
+              failures.push(`W6-S6-01: art-src/art.json item "${item.name}" is missing required non-empty "src" path`);
+            }
           }
         } catch (err) {
           failures.push(`art-src/art.json invalid JSON: ${err.message}`);
@@ -853,11 +862,23 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
           failures.push(`assets/manifest.json references missing file assets/${entry.file}`);
           continue;
         }
-        const actualBytes = fs.statSync(assetPath).size;
+        const diskBuf = fs.readFileSync(assetPath);
+        const actualBytes = diskBuf.length;
         if (typeof entry.bytes === 'number' && entry.bytes !== actualBytes) {
           failures.push(`assets/manifest.json byte mismatch for ${entry.file}: manifest=${entry.bytes} disk=${actualBytes}`);
         }
-        const isWoodcut = woodcutNamesFromSpec.has(key) || key === 'masthead-engraving' || key.startsWith('clip-');
+        if (typeof entry.sha256 === 'string' && entry.sha256.length >= 12) {
+          const actualSha = crypto.createHash('sha256').update(diskBuf).digest('hex').slice(0, entry.sha256.length);
+          if (actualSha !== entry.sha256) {
+            failures.push(`assets/manifest.json sha256 mismatch for ${entry.file}: manifest=${entry.sha256} disk=${actualSha} (run npm run pack:art)`);
+          }
+        }
+        const specItem = specByName.get(key);
+        // Transparent keyed woodcuts vs full-bleed opaque painted plates (W6-S6-01):
+        // Require opaquePaperInteriorPx === 0 ONLY on transparent keyed woodcuts.
+        const isWoodcut = woodcutNamesFromSpec.has(key)
+          || key === 'masthead-engraving'
+          || key === 'masthead-engraving-night';
         if (isWoodcut) {
           woodcutCount++;
           if (typeof entry.opaquePaperInteriorPx !== 'number' || entry.opaquePaperInteriorPx !== 0) {
@@ -867,6 +888,20 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
           }
         } else if ('opaquePaperInteriorPx' in entry && entry.opaquePaperInteriorPx !== 0) {
           failures.push(`CD-WF6-05 violation: ${entry.file} has opaquePaperInteriorPx=${entry.opaquePaperInteriorPx} (must be 0)`);
+        }
+        // W6-S1-01 HABS drab-gray tufa hue guardrail for clip-geology
+        if (specItem && specItem.hueGuard === 'habs-drab-tufa') {
+          const ha = entry.hueAudit;
+          if (!ha || typeof ha.orangeSharePct !== 'number' || typeof ha.turquoiseSharePct !== 'number') {
+            failures.push(`W6-S1-01 violation: ${entry.file} missing hueAudit metadata (run npm run pack:art)`);
+          } else {
+            if (ha.orangeSharePct >= 1.0) {
+              failures.push(`W6-S1-01 violation: ${entry.file} Yellowstone-orange share ${ha.orangeSharePct}% >= 1.0% (CD-WF3-05 drab-gray tufa required)`);
+            }
+            if (ha.turquoiseSharePct >= 1.0) {
+              failures.push(`W6-S1-01 violation: ${entry.file} bright turquoise share ${ha.turquoiseSharePct}% >= 1.0% (CD-WF3-05 drab-gray tufa required)`);
+            }
+          }
         }
       }
 
@@ -887,6 +922,19 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         const manNames = assetKeys.slice().sort();
         if (JSON.stringify(specNames) !== JSON.stringify(manNames)) {
           failures.push(`art-src/art.json (${specNames.join(',')}) != assets/manifest.json (${manNames.join(',')})`);
+        }
+        // W6-S1-09: PROMPTS.md provenance parity for every painted plate in art-src/art.json
+        const promptsPath = path.join(rootDir, 'art-src', 'PROMPTS.md');
+        if (fs.existsSync(promptsPath)) {
+          const promptsText = fs.readFileSync(promptsPath, 'utf8');
+          if (/0 B`? duplicate Night WebP pack/i.test(promptsText)) {
+            failures.push('W6-S1-09: art-src/PROMPTS.md contains stale "0 B duplicate Night WebP pack" claim');
+          }
+          for (const item of artSpec.items || []) {
+            if (item && item.source === 'painted-plate' && !promptsText.includes(item.name)) {
+              failures.push(`W6-S1-09: painted plate "${item.name}" in art-src/art.json is missing from art-src/PROMPTS.md`);
+            }
+          }
         }
       }
     }
@@ -1236,7 +1284,41 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     Object.entries(radialWorst).map(([k, v]) => [k, Number(v.toFixed(3))]),
   );
 
-  // --- (6a) Strict LF Line Endings Across Repo Source/Tool/Test/Built Text Files ---
+  // --- (6a) Wave-6 CSS & Active-Desk Chrome Invariants (CD-WF6-22, OD-W5-01:172, W6-S1-07, W6-S4-03, W6-S1-03) ---
+  const broadsheetCssPath = path.join(srcDir, 'styles', 'broadsheet.css');
+  if (fs.existsSync(broadsheetCssPath)) {
+    const cssSrc = fs.readFileSync(broadsheetCssPath, 'utf8');
+    // 1. No < 24px Grenze Gotisch (--font-masthead) declarations
+    const mastheadBlocks = [...cssSrc.matchAll(/\{[^{}]*font-family\s*:\s*var\(--font-masthead\)[^{}]*\}/g)];
+    for (const mb of mastheadBlocks) {
+      const blk = mb[0];
+      const pxMatch = blk.match(/font-size\s*:\s*(?:clamp\(\s*)?(\d+(?:\.\d+)?)px/i);
+      if (pxMatch && Number(pxMatch[1]) < 24) {
+        failures.push(`W6-S1-07 / OD-W5-01:172 violation: --font-masthead (Grenze Gotisch) declared below 24px (${pxMatch[0]})`);
+      }
+    }
+    // 2. No 4-sided raised brass bezel on .inert-ledger
+    const inertMatches = [...cssSrc.matchAll(/\.inert-ledger\s*\{([^}]*)\}/g)];
+    for (const im of inertMatches) {
+      if (/border\s*:\s*[1-9][^;]*var\(--brass-rim\)/i.test(im[1])) {
+        failures.push('W6-S4-03 / CD-WF2-10 violation: .inert-ledger must not wear a 4-sided raised brass border');
+      }
+    }
+    // 3. No whole-element opacity+brightness dimming on retired Cycles digit keycaps
+    const retiredArtMatch = cssSrc.match(/\[data-art="1"\][^{]*\.keycap-digit\.keycap--retired\s*\{([^}]*)\}/);
+    if (retiredArtMatch && /opacity\s*:\s*0?\.[0-8]/i.test(retiredArtMatch[1]) && /brightness\(/i.test(retiredArtMatch[1])) {
+      failures.push('W6-S4-01 / CD-WF6-22 violation: retired art-mode digit keycaps must not stack whole-element opacity + brightness() dimming');
+    }
+  }
+  const uiJsPath = path.join(srcDir, 'ui', 'broadsheet-ui.js');
+  if (fs.existsSync(uiJsPath)) {
+    const uiSrc = fs.readFileSync(uiJsPath, 'utf8');
+    if (/['"]Press Morgue['"]/.test(uiSrc)) {
+      failures.push('W6-S1-03 / CD-WF1-02 violation: active desk UI must not display "Press Morgue" counter');
+    }
+  }
+
+  // --- (6b) Strict LF Line Endings Across Repo Source/Tool/Test/Built Text Files ---
   const lfCandidates = [
     path.join(rootDir, 'package.json'),
     path.join(rootDir, 'assets', 'manifest.json'),

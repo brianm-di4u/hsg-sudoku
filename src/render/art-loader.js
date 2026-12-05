@@ -11,9 +11,7 @@ export const DESK_PROP_BINDINGS = Object.freeze([
   Object.freeze({ id: 'prop-brass-loupe-img', key: 'prop-brass-loupe', cls: 'desk-prop-img prop-brass-loupe-img' }),
   Object.freeze({ id: 'cover-clasp-img', key: 'broadsheet-clasp', cls: 'desk-prop-img broadsheet-clasp-img' }),
   Object.freeze({ id: 'desk-clasp-img', key: 'broadsheet-clasp', cls: 'desk-prop-img broadsheet-clasp-img' }),
-  Object.freeze({ id: 'cover-pencil-img', key: 'prop-cedar-pencil', cls: 'desk-prop-img cover-pencil-img' }),
   Object.freeze({ id: 'archivist-seal-img', key: 'seal-wax-brass', cls: 'archivist-seal-img', fallbackSelector: '.archivist-seal-svg' }),
-  Object.freeze({ id: 'archivist-wax-seal-img', key: 'seal-wax-brass', cls: 'desk-prop-img archivist-wax-seal-img', fallbackSelector: '.archivist-seal-svg' }),
 ]);
 
 const BEAT_FALLBACK_ICONS = Object.freeze({
@@ -80,10 +78,10 @@ export function createArtLoader({
     root.dataset.art = artDisabled ? '0' : '1';
   }
 
-  const cache = new Map(), pendingBoot = new Set();
+  const cache = new Map(), pendingBoot = new Set(), fontReadyListeners = [];
   let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, fontHref = null;
   let verandaActive = false, nightTableActive = false, coverHeroActive = false, propsMountedCount = 0;
-  let explicitScreen = null, deskPropsRequested = false;
+  let explicitScreen = null, deskPropsRequested = false, lastAllowedPropIds = null;
   let lastTabletop = { theme: 'daylight', viewportWidth: 0, forcedColors: false, screen: null };
 
   const resolveSrc = (key) => {
@@ -129,30 +127,68 @@ export function createArtLoader({
     return rec.promise;
   }
 
-  function loadMastheadFont({ immediate = false } = {}) {
+  function loadMastheadFont(arg1, arg2) {
+    let targetDoc = doc;
+    let opts = {};
+    if (arg1 && typeof arg1 === 'object' && ('head' in arg1 || 'createElement' in arg1 || 'documentElement' in arg1)) {
+      targetDoc = arg1;
+      opts = (arg2 && typeof arg2 === 'object') ? arg2 : {};
+    } else if (arg1 && typeof arg1 === 'object') {
+      opts = arg1;
+    }
+    const immediate = Boolean(opts.immediate);
+    const onFontReady = typeof opts.onFontReady === 'function' ? opts.onFontReady : null;
+    const d = targetDoc || doc;
+    const targetRoot = d?.documentElement || root;
     const href = manifest.mastheadFontCss;
-    if (!isSafeVendorCssPath(href) || !doc?.head) return { requested: false, style: mastheadFontStyle, href: null };
-    if (fontRequested) return { requested: true, style: mastheadFontStyle, href: fontHref };
+    if (!isSafeVendorCssPath(href) || !d?.head) return { requested: false, style: mastheadFontStyle, href: null };
+
+    const flushFontReady = (cbs) => {
+      const list = cbs || fontReadyListeners.splice(0, fontReadyListeners.length);
+      const notify = () => {
+        for (let i = 0; i < list.length; i++) {
+          try { list[i](); } catch {}
+        }
+      };
+      const loadFn = d.fonts?.load;
+      if (typeof loadFn === 'function') {
+        try {
+          Promise.resolve(loadFn.call(d.fonts, '700 24px "Old Standard TT"')).then(notify, notify);
+          return;
+        } catch {}
+      }
+      notify();
+    };
+
+    if (fontRequested) {
+      if (onFontReady) {
+        if (fontLoaded) flushFontReady([onFontReady]);
+        else fontReadyListeners.push(onFontReady);
+      }
+      return { requested: true, style: mastheadFontStyle, href: fontHref };
+    }
     fontRequested = true; fontHref = href;
+    if (onFontReady) fontReadyListeners.push(onFontReady);
     const onLoad = () => {
       fontLoaded = true;
       const fam = (manifest.mastheadFontFamily || 'Grenze Gotisch').trim();
-      if (root?.style) {
+      if (targetRoot?.style) {
         if (SAFE_FONT_NAME.test(fam)) {
-          root.style.setProperty('--font-masthead', `'${fam}','CentralPressMastheadFallback','Old Standard TT','Georgia',serif`);
+          targetRoot.style.setProperty('--font-masthead', `'${fam}','CentralPressMastheadFallback','Old Standard TT','Georgia',serif`);
         }
-        root.style.setProperty('--fd', FONT_STACK_SERIF_DISPLAY);
-        root.style.setProperty('--font-serif-display', FONT_STACK_SERIF_DISPLAY);
-        root.style.setProperty('--fb', FONT_STACK_BODY);
-        root.style.setProperty('--fu', FONT_STACK_UI);
+        targetRoot.style.setProperty('--fd', FONT_STACK_SERIF_DISPLAY);
+        targetRoot.style.setProperty('--font-serif-display', FONT_STACK_SERIF_DISPLAY);
+        targetRoot.style.setProperty('--fb', FONT_STACK_BODY);
+        targetRoot.style.setProperty('--fu', FONT_STACK_UI);
       }
+      flushFontReady();
     };
     const inject = () => {
-      if (doc.querySelector?.('link[data-hsg-masthead-font]')) { onLoad(); return; }
-      const link = doc.createElement('link');
+      if (d.querySelector?.('link[data-hsg-masthead-font]')) { onLoad(); return; }
+      const link = d.createElement('link');
       link.rel = 'stylesheet'; link.href = href; link.dataset.hsgMastheadFont = 'true';
       if (link.addEventListener) link.addEventListener('load', onLoad, { once: true }); else link.onload = onLoad;
-      doc.head.appendChild(link);
+      d.head.appendChild(link);
     };
     if (immediate) inject();
     else if (win?.requestAnimationFrame) win.requestAnimationFrame(inject);
@@ -257,45 +293,72 @@ export function createArtLoader({
     propsMountedCount = 0;
   }
 
-  function loadDeskProps(targetDoc = doc, { forcedColors = lastTabletop.forcedColors } = {}) {
+  function normalizeAllowedPropIds(arg) {
+    if (arg instanceof Set) return arg;
+    if (Array.isArray(arg)) return new Set(arg);
+    return null;
+  }
+
+  function isPropElementHidden(el) {
+    if (!el) return true;
+    if (el.hidden || el.hasAttribute?.('hidden')) return true;
+    if (typeof el.closest === 'function') {
+      try { if (el.closest('[hidden]')) return true; } catch {}
+    }
+    return false;
+  }
+
+  function loadDeskProps(targetDoc = doc, allowedOrOpts) {
     const d = targetDoc || doc;
+    let allowedSet = normalizeAllowedPropIds(allowedOrOpts);
+    let forcedColors = lastTabletop.forcedColors;
+    if (!allowedSet && allowedOrOpts && typeof allowedOrOpts === 'object') {
+      if ('forcedColors' in allowedOrOpts) forcedColors = Boolean(allowedOrOpts.forcedColors);
+      if ('allowedIds' in allowedOrOpts && allowedOrOpts.allowedIds != null) {
+        allowedSet = normalizeAllowedPropIds(allowedOrOpts.allowedIds);
+      }
+    }
     deskPropsRequested = true;
+    lastAllowedPropIds = allowedSet ? new Set(allowedSet) : null;
     if (!d) return Promise.resolve({ loaded: 0, hidden: true });
     const isForced = Boolean(forcedColors) || d.documentElement?.dataset?.forcedColors === 'true';
     if (artDisabled || isForced) {
       hideDeskPropsInDoc(d);
       return Promise.resolve({ loaded: 0, hidden: true });
     }
+    if (allowedSet && allowedSet.size === 0) {
+      propsMountedCount = 0;
+      return Promise.resolve({ loaded: 0, hidden: false });
+    }
     const jobs = [];
     for (let i = 0; i < DESK_PROP_BINDINGS.length; i++) {
       const binding = DESK_PROP_BINDINGS[i];
       const { id, key, cls } = binding;
+      if (allowedSet && !allowedSet.has(id)) continue;
       const el = d.getElementById?.(id);
       if (!el) continue;
+      if (!allowedSet && isPropElementHidden(el)) continue;
       if (!resolveSrc(key)) {
-        el.hidden = true;
         setPropFallbackHidden(d, el, binding, false);
         continue;
       }
       jobs.push(decodeAsset(key, false).then((src) => {
         const nowForced = lastTabletop.forcedColors || d.documentElement?.dataset?.forcedColors === 'true';
         if (!src || artDisabled || nowForced) {
-          el.hidden = true;
           setPropFallbackHidden(d, el, binding, false);
           return false;
         }
+        // W6-S6-03: Never mutate el.hidden = false asynchronously; broadsheet-ui.js:syncDecorativeArt owns visibility
         if (el.tagName === 'IMG') {
-          el.src = src;
+          if (el.src !== src) el.src = src;
           el.decoding = 'async';
-          el.hidden = false;
           el.setAttribute?.('aria-hidden', 'true');
         } else {
           let img = el.querySelector?.('img');
           if (!img && d.createElement) img = el.appendChild(makeImg(cls, src));
-          if (img) { img.src = src; img.hidden = false; }
-          el.hidden = false;
+          if (img && img.src !== src) img.src = src;
         }
-        setPropFallbackHidden(d, el, binding, true);
+        if (!isPropElementHidden(el)) setPropFallbackHidden(d, el, binding, true);
         return true;
       }));
     }
@@ -323,8 +386,8 @@ export function createArtLoader({
       return Promise.resolve(false);
     }
 
-    if (deskPropsRequested && propsMountedCount === 0 && doc) {
-      loadDeskProps(doc, { forcedColors: false });
+    if (deskPropsRequested && propsMountedCount === 0 && doc && (!lastAllowedPropIds || lastAllowedPropIds.size > 0)) {
+      loadDeskProps(doc, { allowedIds: lastAllowedPropIds, forcedColors: false });
     }
     const coverEngImg = doc?.getElementById?.('cover-engraving-img');
     if (coverEngImg && !coverEngImg.hidden) applyCoverEngravingSrc(coverEngImg, theme);

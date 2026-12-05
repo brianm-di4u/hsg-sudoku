@@ -18,6 +18,7 @@
 // defringing rgb_ink = clamp((rgb - (1 - a) * 255) / a, 0, 255) with opaque-neighbor clamping
 // when a < 0.15 BEFORE 2:1 halving, and audits the packed WebP writing opaquePaperInteriorPx.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +46,15 @@ export const NIGHT_WOODCUT_MATRIX = Object.freeze([
 
 export function resolveKeyPaperLumaOpts(opt) {
   if (!opt) return null;
+  if (typeof opt === 'number' && Number.isFinite(opt)) {
+    const yClear = Math.max(180, Math.min(254, opt));
+    return {
+      maxChroma: KEY_PAPER_LUMA_DEFAULTS.maxChroma,
+      yClear,
+      yRampStart: Math.min(KEY_PAPER_LUMA_DEFAULTS.yRampStart, yClear - 20),
+      minAlphaForUnmatte: KEY_PAPER_LUMA_DEFAULTS.minAlphaForUnmatte,
+    };
+  }
   if (typeof opt === 'object') {
     return {
       maxChroma: Number.isFinite(opt.maxChroma) ? opt.maxChroma : KEY_PAPER_LUMA_DEFAULTS.maxChroma,
@@ -273,6 +283,44 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
     return { w: cv.width, h: cv.height, opaquePaperInteriorPx: count, maxKeyedLuma: Math.round(maxY) };
   }, { dataUrl: webpDataUrl, ao: auditOpts });
 
+  const auditHueDataUrl = async (webpDataUrl) => page.evaluate(async (dataUrl) => {
+    const im = new Image();
+    im.src = dataUrl;
+    await im.decode();
+    const cv = document.createElement('canvas');
+    cv.width = im.naturalWidth;
+    cv.height = im.naturalHeight;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(im, 0, 0);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+    const total = cv.width * cv.height;
+    let orangePx = 0;
+    let turquoisePx = 0;
+    let satSum = 0;
+    for (let i = 0; i < total; i++) {
+      const o = i * 4;
+      const r = d[o] / 255, g = d[o + 1] / 255, b = d[o + 2] / 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), df = mx - mn;
+      const s = mx > 0 ? df / mx : 0;
+      satSum += s;
+      if (df < 0.08 || s < 0.34 || mx < 0.28) continue;
+      let h = 0;
+      if (mx === r) h = 60 * (((g - b) / df) % 6);
+      else if (mx === g) h = 60 * ((b - r) / df + 2);
+      else h = 60 * ((r - g) / df + 4);
+      if (h < 0) h += 360;
+      // Yellowstone travertine golden-orange band (14..48 deg with strong saturation & warmth)
+      if (h >= 14 && h <= 48 && s >= 0.42 && mx >= 0.45) orangePx++;
+      // Bright turquoise / cyan pool band (165..215 deg with vivid saturation)
+      if (h >= 165 && h <= 215 && s >= 0.38 && mx >= 0.38) turquoisePx++;
+    }
+    return {
+      orangeSharePct: Number(((orangePx / total) * 100).toFixed(3)),
+      turquoiseSharePct: Number(((turquoisePx / total) * 100).toFixed(3)),
+      meanSat: Number((satSum / total).toFixed(3)),
+    };
+  }, webpDataUrl);
+
   const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
   const auditOpts = {
     auditAlphaMin: KEY_PAPER_LUMA_DEFAULTS.auditAlphaMin,
@@ -297,14 +345,19 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
       if (fallback && !it.crop) {
         const dim = await page.evaluate(async (u) => { const im = new Image(); im.src = u; await im.decode(); return { w: im.naturalWidth, h: im.naturalHeight }; }, url);
         if (dim.w === it.w && dim.h === it.h) {
-          const bytes = fs.statSync(file).size;
-          const entry = { file: it.name + '.webp', w: it.w, h: it.h, bytes };
-          if (lumaOpts) {
+          const rawBuf = fs.readFileSync(file);
+          const bytes = rawBuf.length;
+          const sha256 = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 16);
+          const entry = { file: it.name + '.webp', w: it.w, h: it.h, bytes, sha256 };
+          if (lumaOpts || it.auditWoodcut) {
             const audit = await auditWebpDataUrl(url, auditOpts);
             entry.opaquePaperInteriorPx = audit.opaquePaperInteriorPx;
           }
+          if (it.hueGuard) {
+            entry.hueAudit = await auditHueDataUrl(url);
+          }
           manifest[it.name] = entry;
-          const note = lumaOpts ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
+          const note = (lumaOpts || it.auditWoodcut) ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
           console.log(`  kept     ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(bytes / 1024).toFixed(1)} KB (from assets)${note}`);
           continue;
         }
@@ -483,13 +536,17 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
 
       const buf = Buffer.from(b64, 'base64');
       fs.writeFileSync(path.join(outDir, it.name + '.webp'), buf);
-      const entry = { file: it.name + '.webp', w: it.w, h: it.h, bytes: buf.length };
-      if (lumaOpts) {
+      const sha256 = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
+      const entry = { file: it.name + '.webp', w: it.w, h: it.h, bytes: buf.length, sha256 };
+      if (lumaOpts || it.auditWoodcut) {
         const audit = await auditWebpDataUrl('data:image/webp;base64,' + b64, auditOpts);
         entry.opaquePaperInteriorPx = audit.opaquePaperInteriorPx;
       }
+      if (it.hueGuard) {
+        entry.hueAudit = await auditHueDataUrl('data:image/webp;base64,' + b64);
+      }
       manifest[it.name] = entry;
-      const note = lumaOpts ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
+      const note = (lumaOpts || it.auditWoodcut) ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
       console.log(`  packed   ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(buf.length / 1024).toFixed(1)} KB${note}`);
     }
 

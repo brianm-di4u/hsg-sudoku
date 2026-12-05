@@ -10,17 +10,17 @@ All game source code, procedural graphics, solver logic, puzzle seeds, and WebAu
 
 ## Heritage Typography Bundle (SIL OFL 1.1)
 
-- **4 Bundled SIL OFL 1.1 Font Families** (`vendor/masthead-font.css`, `144.49 KB <= 200 KB`, `0` raw `.woff2` files in `vendor/`, full licenses retained in [`vendor/OFL.txt`](vendor/OFL.txt)):
-  - **Grenze Gotisch 700** (The Grenze Gotisch Project Authors / Omnibus-Type; approved under Owner Decision 3 / `OQ-WF2-01` / `OD-W1-01`) — broadsheet blackletter nameplate with CLS-matched `CentralPressMastheadFallback`.
-  - **Old Standard TT 400 / 700** (Alexey Kryukov, SIL OFL 1.1) — hot-metal serif Givens, stamps, and display headings.
-  - **Libre Caslon Text 400 / 700 / Italic** (Impallari Type, SIL OFL 1.1) — broadsheet editorial copy, hints, and Press Clippings.
+- **4 Bundled SIL OFL 1.1 Font Families (`7` Latin-subset WOFF2 faces)** (`vendor/masthead-font.css`, `168.44 KB <= 200 KB`, built deterministically from `art-src/fonts/bundle.json` via `npm run build:fonts`, `0` raw `.woff2` files in `vendor/`, full per-family licenses combined in [`vendor/OFL.txt`](vendor/OFL.txt)):
+  - **Grenze Gotisch 700** (The Grenze Gotisch Project Authors / Omnibus-Type; approved under Owner Decision 3 / `OQ-WF2-01` / `OD-W1-01`) — broadsheet blackletter nameplate (`>= 24px` Title-Case only) with CLS-matched `CentralPressMastheadFallback`.
+  - **Old Standard TT 700** (Alexey Kryukov, SIL OFL 1.1) — hot-metal serif Givens, stamps, sub-24px slim nameplates, and display headings.
+  - **Libre Caslon Text 400 / 400 Italic / 700** (Impallari Type, SIL OFL 1.1, ratified `OQ-WF6-R3-02` Option A) — broadsheet editorial copy, hints, and true-bold Press Clippings headlines (zero faux-bold synthesis).
   - **Josefin Sans 600 / 700** (Santiago Orozco, SIL OFL 1.1) — crisp tabular counters and tactile keycap labels.
 
 ## Painted Art, 3D Hardware & Procedural Audio
 
-- **25-Asset Skeuomorphic WebP Suite (`assets/*.webp`, `1,332.0 KB <= 3,584 KB`, `OD-W5-01`)**:
-  - **11 Painted Plates & Engravings**: Original Bathhouse Row cover panorama, oiled-walnut Day/Night desks, cotton-rag paper tiles, Day & hot-foil gold-leaf Night masthead engravings (`opaquePaperInteriorPx === 0`), and 4 full-color 1920s linen-postcard Scrapbook Beat plates created with AI image tools from prompts kept in [`art-src/PROMPTS.md`](art-src/PROMPTS.md) (Owner Decisions 4, 51, 136).
-  - **14 Procedural 3D Hardware Renders (`art-src/blender/press_hardware.py`)**: Original MIT-licensed Blender 5.2 Cycles procedural models (`typewriter-key-{ivory,ebony,active,gold}`, `action-key-{ivory,ebony,gold,navy}`, 9-slice `tray-frame-brass`, `broadsheet-clasp`, `prop-cedar-pencil`, `prop-bevel-eraser`, `prop-brass-loupe`, and `seal-wax-brass`).
+- **24-Asset Skeuomorphic WebP Suite (`assets/*.webp`, `1,280.8 KB <= 3,584 KB`, `OD-W5-01` + `OQ-WF6-R3-01`, reproducible via `npm run pack:art`)**:
+  - **11 Painted Plates & Engravings**: Original Bathhouse Row cover panorama, sun-washed slate-sage veranda planks (`veranda-table.webp`), emerald-lamp oiled walnut study desk (`table-walnut-night.webp`), cotton-rag Day/Night paper tiles, Day & hot-foil gold-leaf Night masthead engravings (`opaquePaperInteriorPx === 0`), and 4 full-color 1920s editorial Scrapbook Beat plates (incl. HABS drab-gray Maurice Display Spring `clip-geology.webp`, `orangeSharePct=0%` / `turquoiseSharePct=0%`) created with AI image tools from prompts kept in [`art-src/PROMPTS.md`](art-src/PROMPTS.md) (Owner Decisions 4, 51, 136).
+  - **13 Procedural 3D Hardware Renders (`art-src/blender/press_hardware.py`)**: Original MIT-licensed Blender 5.2 Cycles procedural models (`typewriter-key-{ivory,ebony,active}`, 9-slice `action-key-{ivory,ebony,gold,navy}`, 9-slice `tray-frame-brass`, `broadsheet-clasp`, `prop-cedar-pencil`, `prop-bevel-eraser`, `prop-brass-loupe`, and `seal-wax-brass`).
 - **In-Game Colophon Credit (Owner Decisions 4, 51, 136 — verified verbatim in `src/index.html`)**:
   > *"Original woodcut and desk illustrations were created with AI image tools."*
 - **Procedural Audio (`src/audio/webaudio-engine.js`)**: `0 B` external or bundled audio samples — 100% native WebAudio synthesis (`4`-tap `DelayNode` room glue, `C = 0.851` `2x` WaveShaper limiter, `24` canonical Broadsheet-Desk Foley cues, `4 × 64 s` parlor chamber-jazz tracks, and `3 × 30 s` ambience beds including `sfx_foley_reel`).

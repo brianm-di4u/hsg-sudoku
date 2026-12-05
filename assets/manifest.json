@@ -1,187 +1,190 @@
 {
-  "cover-hero": {
-    "file": "cover-hero.webp",
-    "w": 1440,
-    "h": 810,
-    "bytes": 256098,
-    "sha256": "8c6f7b4034506263"
-  },
-  "veranda-table": {
-    "file": "veranda-table.webp",
-    "w": 1440,
-    "h": 810,
-    "bytes": 148512,
-    "sha256": "12edf9d17e34e18a"
-  },
-  "table-walnut-night": {
-    "file": "table-walnut-night.webp",
-    "w": 1440,
-    "h": 810,
-    "bytes": 88068,
-    "sha256": "7f0126080d0cc4c6"
-  },
-  "paper-newsprint": {
-    "file": "paper-newsprint.webp",
-    "w": 512,
-    "h": 512,
-    "bytes": 1408,
-    "sha256": "4c34c4c804461602"
-  },
-  "paper-newsprint-night": {
-    "file": "paper-newsprint-night.webp",
-    "w": 512,
-    "h": 512,
-    "bytes": 562,
-    "sha256": "8ee110b751bd1a6d"
-  },
-  "masthead-engraving": {
-    "file": "masthead-engraving.webp",
-    "w": 1120,
-    "h": 306,
-    "bytes": 92658,
-    "sha256": "0bd11629963d488f",
-    "opaquePaperInteriorPx": 0
-  },
-  "clip-geology": {
-    "file": "clip-geology.webp",
-    "w": 768,
-    "h": 432,
-    "bytes": 132292,
-    "sha256": "1409bbb50b06533a",
-    "opaquePaperInteriorPx": 0
-  },
-  "clip-landmarks": {
-    "file": "clip-landmarks.webp",
-    "w": 768,
-    "h": 432,
-    "bytes": 123760,
-    "sha256": "73c06bb81eac76b6",
-    "opaquePaperInteriorPx": 0
-  },
-  "clip-civic": {
-    "file": "clip-civic.webp",
-    "w": 768,
-    "h": 432,
-    "bytes": 95646,
-    "sha256": "8d0066d42031544c",
-    "opaquePaperInteriorPx": 0
-  },
-  "clip-legends": {
-    "file": "clip-legends.webp",
-    "w": 768,
-    "h": 432,
-    "bytes": 65750,
-    "sha256": "bbcae5bc1bf1ee02",
-    "opaquePaperInteriorPx": 0
-  },
-  "typewriter-key-ivory": {
-    "file": "typewriter-key-ivory.webp",
-    "w": 224,
-    "h": 224,
-    "bytes": 12344,
-    "sha256": "d9aa782dc4bf2cab"
-  },
-  "typewriter-key-ebony": {
-    "file": "typewriter-key-ebony.webp",
-    "w": 224,
-    "h": 224,
-    "bytes": 12502,
-    "sha256": "cef3bb33f610f677"
-  },
-  "typewriter-key-active": {
-    "file": "typewriter-key-active.webp",
-    "w": 224,
-    "h": 224,
-    "bytes": 12558,
-    "sha256": "2359728697f2f92c"
-  },
-  "typewriter-key-gold": {
-    "file": "typewriter-key-gold.webp",
-    "w": 224,
-    "h": 224,
-    "bytes": 12804,
-    "sha256": "2927491425882f81"
-  },
-  "tray-frame-brass": {
-    "file": "tray-frame-brass.webp",
-    "w": 512,
-    "h": 512,
-    "bytes": 24908,
-    "sha256": "d6c7d33af5e74eef"
-  },
-  "broadsheet-clasp": {
-    "file": "broadsheet-clasp.webp",
-    "w": 360,
-    "h": 220,
-    "bytes": 13116,
-    "sha256": "bd834ec679b56367"
-  },
-  "prop-cedar-pencil": {
-    "file": "prop-cedar-pencil.webp",
-    "w": 960,
-    "h": 180,
-    "bytes": 24562,
-    "sha256": "fa40a34fea4e8240"
-  },
-  "prop-bevel-eraser": {
-    "file": "prop-bevel-eraser.webp",
-    "w": 320,
-    "h": 200,
-    "bytes": 10668,
-    "sha256": "cdf4b925cec88c34"
-  },
-  "prop-brass-loupe": {
-    "file": "prop-brass-loupe.webp",
-    "w": 320,
-    "h": 320,
-    "bytes": 25556,
-    "sha256": "63ab5d34efb1db58"
-  },
-  "seal-wax-brass": {
-    "file": "seal-wax-brass.webp",
-    "w": 256,
-    "h": 256,
-    "bytes": 16520,
-    "sha256": "1ca995d1946bfa78"
-  },
-  "mastheadFontStyle": "hybrid",
-  "mastheadFontFamily": "Grenze Gotisch",
-  "mastheadFontCss": "vendor/masthead-font.css",
-  "trayFrameSlice": 112,
-  "action-key-ivory": {
-    "file": "action-key-ivory.webp",
-    "w": 224,
-    "h": 140,
-    "bytes": 4236,
-    "sha256": "7ed935d8a2e7aaef"
-  },
-  "action-key-ebony": {
-    "file": "action-key-ebony.webp",
-    "w": 224,
-    "h": 140,
-    "bytes": 4404,
-    "sha256": "96927e8c7338780e"
-  },
-  "action-key-gold": {
-    "file": "action-key-gold.webp",
-    "w": 224,
-    "h": 140,
-    "bytes": 4420,
-    "sha256": "059bdd7066af03c4"
-  },
-  "action-key-navy": {
-    "file": "action-key-navy.webp",
-    "w": 224,
-    "h": 140,
-    "bytes": 5094,
-    "sha256": "dcc98e6f57026376"
-  },
-  "masthead-engraving-night": {
-    "file": "masthead-engraving-night.webp",
-    "w": 1120,
-    "h": 306,
-    "bytes": 175542,
-    "sha256": "d2d58265772661ce",
-    "opaquePaperInteriorPx": 0
+ "cover-hero": {
+  "file": "cover-hero.webp",
+  "w": 1440,
+  "h": 810,
+  "bytes": 216516,
+  "sha256": "3b9539b25a1a2f7a"
+ },
+ "veranda-table": {
+  "file": "veranda-table.webp",
+  "w": 1440,
+  "h": 810,
+  "bytes": 68600,
+  "sha256": "1cba7ae1a40d40ae"
+ },
+ "table-walnut-night": {
+  "file": "table-walnut-night.webp",
+  "w": 1440,
+  "h": 810,
+  "bytes": 80678,
+  "sha256": "f11a129532862d5e"
+ },
+ "paper-newsprint": {
+  "file": "paper-newsprint.webp",
+  "w": 512,
+  "h": 512,
+  "bytes": 1620,
+  "sha256": "e4d482951c1c8b11"
+ },
+ "paper-newsprint-night": {
+  "file": "paper-newsprint-night.webp",
+  "w": 512,
+  "h": 512,
+  "bytes": 1024,
+  "sha256": "92cb32bee3b3f9c5"
+ },
+ "masthead-engraving": {
+  "file": "masthead-engraving.webp",
+  "w": 1120,
+  "h": 306,
+  "bytes": 172210,
+  "sha256": "6920e46948b9e625",
+  "opaquePaperInteriorPx": 0
+ },
+ "clip-geology": {
+  "file": "clip-geology.webp",
+  "w": 768,
+  "h": 432,
+  "bytes": 139536,
+  "sha256": "0a91176e3b8bf149",
+  "hueAudit": {
+   "orangeSharePct": 0,
+   "turquoiseSharePct": 0,
+   "meanSat": 0.137
   }
+ },
+ "clip-landmarks": {
+  "file": "clip-landmarks.webp",
+  "w": 768,
+  "h": 432,
+  "bytes": 114986,
+  "sha256": "131cdeb5d272cdeb"
+ },
+ "clip-civic": {
+  "file": "clip-civic.webp",
+  "w": 768,
+  "h": 432,
+  "bytes": 89076,
+  "sha256": "d7b3346b62e9c82c"
+ },
+ "clip-legends": {
+  "file": "clip-legends.webp",
+  "w": 768,
+  "h": 432,
+  "bytes": 58852,
+  "sha256": "f1d1d6868af2120a"
+ },
+ "typewriter-key-ivory": {
+  "file": "typewriter-key-ivory.webp",
+  "w": 224,
+  "h": 224,
+  "bytes": 12552,
+  "sha256": "f1c81c364f4c631e"
+ },
+ "typewriter-key-ebony": {
+  "file": "typewriter-key-ebony.webp",
+  "w": 224,
+  "h": 224,
+  "bytes": 12702,
+  "sha256": "df29447116777a2a"
+ },
+ "typewriter-key-active": {
+  "file": "typewriter-key-active.webp",
+  "w": 224,
+  "h": 224,
+  "bytes": 12804,
+  "sha256": "c60a29243483b0bd"
+ },
+ "tray-frame-brass": {
+  "file": "tray-frame-brass.webp",
+  "w": 512,
+  "h": 512,
+  "bytes": 25738,
+  "sha256": "7ba43adeda3c0884"
+ },
+ "broadsheet-clasp": {
+  "file": "broadsheet-clasp.webp",
+  "w": 360,
+  "h": 220,
+  "bytes": 13666,
+  "sha256": "4b9259ac07affc28"
+ },
+ "prop-cedar-pencil": {
+  "file": "prop-cedar-pencil.webp",
+  "w": 960,
+  "h": 180,
+  "bytes": 27710,
+  "sha256": "d02b3e0a081f7149"
+ },
+ "prop-bevel-eraser": {
+  "file": "prop-bevel-eraser.webp",
+  "w": 320,
+  "h": 200,
+  "bytes": 12540,
+  "sha256": "c13f9cd79b436daa"
+ },
+ "prop-brass-loupe": {
+  "file": "prop-brass-loupe.webp",
+  "w": 320,
+  "h": 320,
+  "bytes": 29730,
+  "sha256": "6ce5177c3218fd11"
+ },
+ "seal-wax-brass": {
+  "file": "seal-wax-brass.webp",
+  "w": 256,
+  "h": 256,
+  "bytes": 17578,
+  "sha256": "f039745d45f9fed2"
+ },
+ "mastheadFontStyle": "hybrid",
+ "mastheadFontFamily": "Grenze Gotisch",
+ "mastheadFontCss": "vendor/masthead-font.css",
+ "trayFrameSlice": 112,
+ "action-key-ivory": {
+  "file": "action-key-ivory.webp",
+  "w": 224,
+  "h": 140,
+  "bytes": 4794,
+  "sha256": "d8736a33e4df18c1"
+ },
+ "action-key-ebony": {
+  "file": "action-key-ebony.webp",
+  "w": 224,
+  "h": 140,
+  "bytes": 4978,
+  "sha256": "884fe817ffa9fad1"
+ },
+ "action-key-gold": {
+  "file": "action-key-gold.webp",
+  "w": 224,
+  "h": 140,
+  "bytes": 5000,
+  "sha256": "ffd07bfb260d40be"
+ },
+ "action-key-navy": {
+  "file": "action-key-navy.webp",
+  "w": 224,
+  "h": 140,
+  "bytes": 5098,
+  "sha256": "9dbee1b9ea4fd8a6"
+ },
+ "masthead-engraving-night": {
+  "file": "masthead-engraving-night.webp",
+  "w": 1120,
+  "h": 306,
+  "bytes": 183558,
+  "sha256": "90ba29293c3c8e49",
+  "opaquePaperInteriorPx": 0
+ },
+ "bundledFonts": [
+  "Grenze Gotisch 700",
+  "Old Standard TT 700",
+  "Libre Caslon Text 400",
+  "Libre Caslon Text 400i",
+  "Libre Caslon Text 700",
+  "Josefin Sans 600",
+  "Josefin Sans 700"
+ ]
 }

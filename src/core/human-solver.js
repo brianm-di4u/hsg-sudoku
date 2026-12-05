@@ -79,6 +79,25 @@ function formatCellList(cells, maxShown = 4) {
   return `${shown.slice(0, -1).join('; ')}; and ${shown[shown.length - 1]}`;
 }
 
+function formatTargetList(cells, suffix = '') {
+  if (!cells || cells.length === 0) return 'the highlighted squares';
+  if (cells.length <= 2) return formatCellList(cells, 2);
+  return `${cells.length} highlighted squares${suffix}`;
+}
+
+function formatHouseGroup(houses) {
+  if (!houses || houses.length === 0) return 'the grid';
+  const first = HOUSES[houses[0]];
+  if (first && (first.kind === 'row' || first.kind === 'col')) {
+    const sameKind = houses.every((h) => HOUSES[h] && HOUSES[h].kind === first.kind);
+    if (sameKind) {
+      const nums = houses.map((h) => HOUSES[h].unitIndex + 1).join(', ');
+      return `${first.kind === 'row' ? 'Rows' : 'Columns'} ${nums}`;
+    }
+  }
+  return houses.map(formatHousePlain).join(', ');
+}
+
 function withArticle(label) {
   return /^[AEIOUX]/i.test(label) ? `an ${label}` : `a ${label}`;
 }
@@ -117,8 +136,8 @@ export const TECHNIQUE_META = Object.freeze({
   xyz_wing: Object.freeze({ tier: 4, rank: 2, usesVein: false, kind: 'elimination', label: 'XYZ-Wing' }),
   w_wing: Object.freeze({ tier: 4, rank: 3, usesVein: false, kind: 'elimination', label: 'W-Wing' }),
   swordfish: Object.freeze({ tier: 4, rank: 4, usesVein: false, kind: 'elimination', label: 'Swordfish' }),
-  empty_rectangle: Object.freeze({ tier: 4, rank: 5, usesVein: false, kind: 'elimination', label: 'Empty Rectangle' }),
-  simple_coloring: Object.freeze({ tier: 4, rank: 6, usesVein: false, kind: 'elimination', label: 'Simple Coloring' }),
+  simple_coloring: Object.freeze({ tier: 4, rank: 5, usesVein: false, kind: 'elimination', label: 'Simple Coloring' }),
+  empty_rectangle: Object.freeze({ tier: 4, rank: 6, usesVein: false, kind: 'elimination', label: 'Empty Rectangle' }),
   vein_xy_wing: Object.freeze({ tier: 4, rank: 7, usesVein: true, kind: 'elimination', label: 'Vein-Bridged XY-Wing' }),
   vein_xyz_wing: Object.freeze({ tier: 4, rank: 8, usesVein: true, kind: 'elimination', label: 'Vein-Bridged XYZ-Wing' }),
   vein_w_wing: Object.freeze({ tier: 4, rank: 9, usesVein: true, kind: 'elimination', label: 'Vein-Bridged W-Wing' }),
@@ -1391,10 +1410,12 @@ function runTierScope(tier, veinScope) {
   if (!veinScope) {
     collectSwordfish();
     if (stepCapture.best) return stepCapture.best;
-    collectEmptyRectangle();
+    collectSimpleColoring(false);
     if (stepCapture.best) return stepCapture.best;
+    collectEmptyRectangle();
+    return stepCapture.best;
   }
-  collectSimpleColoring(veinScope);
+  collectSimpleColoring(true);
   return stepCapture.best;
 }
 
@@ -1617,16 +1638,14 @@ export function detectStaleManualNotes(
     const eff = hintCandScratch[c];
     const visible = pureNewsprint ? note : (note & derived);
 
-    // (a) In Pure Newsprint (auto-prune OFF), visibly peer-blocked notes are provably obsolete
-    if (pureNewsprint && (note & ~derived) !== 0) {
-      const cleaned = note & derived;
-      setRepair(c, cleaned !== 0 ? cleaned : eff);
-      continue;
-    }
+    // W6-S3-02 (CD-WF6-20): Ignore visibly blank cells in Standard mode so peer-hidden
+    // Snyder leftovers are treated as clean empty cells.
+    if (visible === 0) continue;
 
-    // (b) Noted cell has 0 overlap with effective legal candidates (exhausted/empty visible notes)
-    if (visible === 0 || (visible & eff) === 0) {
-      setRepair(c, eff);
+    // Trigger stale_notes strictly when visible notes contain provably obsolete bits,
+    // and repair strictly prune-only (newMask = visible & eff, clearing to 0 when empty).
+    if ((visible & ~eff) !== 0) {
+      setRepair(c, visible & eff);
     }
   }
 
@@ -1642,7 +1661,7 @@ export function detectStaleManualNotes(
     houses: [],
     repairs,
     summary: `Pencil notes in ${formatCellList(cells, 3)} are out of date.`,
-    detail: 'Repair only the affected pencil notes without altering your placed digits.',
+    detail: 'Prune only the obsolete pencil notes without altering your placed digits.',
     applyLabel: 'Repair Blocking Notes',
   };
 }
@@ -1670,16 +1689,16 @@ function buildExplainText(step) {
 
   const elimDigits = uniqueSortedNums(step.eliminations.flatMap((e) => e.digits)).join('/');
   const targetCells = step.eliminations.map((e) => e.cell);
-  const targetText = formatCellList(targetCells, 3);
-  const proofList = formatCellList(step.proofCells, 5);
+  const targetText = formatTargetList(targetCells);
   const h0 = step.houses.length > 0 ? formatHouseWithArticle(step.houses[0]) : 'the grid';
   const h1 = step.houses.length > 1 ? formatHouseWithArticle(step.houses[1]) : '';
+  const houseCtx = step.usesVein ? '' : ` in ${h0}`;
 
   if (tech === 'locked_candidates_pointing' || tech === 'locked_candidates_vein_pointing') {
-    return `In ${h0}, ${elimDigits} can only appear inside ${h1} (${proofList}), so remove ${elimDigits} from ${targetText}.`;
+    return `In ${h0}, ${elimDigits} is restricted to ${h1}, removing ${elimDigits} from ${targetText}.`;
   }
   if (tech === 'locked_candidates_claiming' || tech === 'locked_candidates_vein_claiming') {
-    return `In ${h0}, ${elimDigits} is confined to ${h1} (${proofList}), so remove ${elimDigits} from ${targetText}.`;
+    return `In ${h0}, ${elimDigits} is confined to ${h1}, removing ${elimDigits} from ${targetText}.`;
   }
   if (
     tech === 'naked_pair' || tech === 'naked_pair_vein'
@@ -1689,7 +1708,10 @@ function buildExplainText(step) {
     let unionMask = 0;
     for (let i = 0; i < step.proofCells.length; i++) unionMask |= hintCandScratch[step.proofCells[i]];
     const subsetText = maskToDigits(unionMask).join('/');
-    return `${step.techniqueLabel} in ${h0}: ${proofList} can hold only ${subsetText}, so remove ${elimDigits} from ${targetText}.`;
+    const proofDesc = step.proofCells.length <= 2
+      ? formatCellList(step.proofCells, 2)
+      : `${step.proofCells.length} squares`;
+    return `${step.techniqueLabel}${houseCtx}: ${proofDesc} hold only ${subsetText}, removing ${elimDigits} from ${targetText}.`;
   }
   if (
     tech === 'hidden_pair' || tech === 'hidden_pair_vein'
@@ -1705,50 +1727,58 @@ function buildExplainText(step) {
       keptMask |= hintCandScratch[c] & ~(elimByCell.get(c) || 0);
     }
     const keptText = maskToDigits(keptMask).join('/');
-    return `${step.techniqueLabel} in ${h0}: ${keptText} can only go in ${proofList}, so remove ${elimDigits} from ${targetText}.`;
+    if (targetCells.length <= 2) {
+      const sameAsProof = targetCells.length === step.proofCells.length
+        && targetCells.every((c, idx) => c === step.proofCells[idx]);
+      if (sameAsProof && targetCells.length === 2) {
+        return `${step.techniqueLabel}${houseCtx}: ${keptText} fit only in ${targetText}, removing ${elimDigits} from both.`;
+      }
+      return `${step.techniqueLabel}${houseCtx}: ${keptText} fit only in ${step.proofCells.length} squares, removing ${elimDigits} from ${targetText}.`;
+    }
+    return `${step.techniqueLabel}${houseCtx}: ${keptText} fit only in ${targetText}, removing ${elimDigits}.`;
   }
   if (tech === 'x_wing' && step.houses.length >= 4) {
-    return `X-Wing on ${elimDigits} across ${formatHousePlain(step.houses[0])} and ${formatHousePlain(step.houses[1])} (${proofList}): ${elimDigits} is locked to ${formatHousePlain(step.houses[2])} and ${formatHousePlain(step.houses[3])}, removing ${elimDigits} from ${targetText}.`;
+    return `X-Wing on ${elimDigits} in ${formatHousePlain(step.houses[0])} & ${formatHousePlain(step.houses[1])}: ${elimDigits} locks to ${formatHousePlain(step.houses[2])} & ${formatHousePlain(step.houses[3])}, removing ${elimDigits} from ${targetText}.`;
   }
   if ((tech === 'skyscraper' || tech === 'vein_skyscraper') && step.houses.length >= 2) {
-    return `${step.techniqueLabel} on ${elimDigits}: strong links in ${formatHousePlain(step.houses[0])} and ${formatHousePlain(step.houses[1])} share a base, so at least one roof end holds ${elimDigits}, removing ${elimDigits} from ${targetText}.`;
+    return `${step.techniqueLabel} on ${elimDigits}: links in ${formatHousePlain(step.houses[0])} & ${formatHousePlain(step.houses[1])} force a roof ${elimDigits}, removing ${elimDigits} from ${targetText}.`;
   }
   if ((tech === 'two_string_kite' || tech === 'vein_two_string_kite') && step.houses.length >= 3) {
-    return `${step.techniqueLabel} on ${elimDigits}: conjugate pairs in ${formatHousePlain(step.houses[0])} and ${formatHousePlain(step.houses[1])} link through ${formatHouseWithArticle(step.houses[2])}, removing ${elimDigits} from ${targetText}.`;
+    return `${step.techniqueLabel} on ${elimDigits}: pairs in ${formatHousePlain(step.houses[0])} & ${formatHousePlain(step.houses[1])} link via ${formatHouseWithArticle(step.houses[2])}, removing ${elimDigits} from ${targetText}.`;
   }
   if ((tech === 'xy_wing' || tech === 'vein_xy_wing') && step.proofCells.length >= 3) {
     const [p, w1, w2] = step.proofCells;
     const pStr = maskToDigits(hintCandScratch[p]).join('/');
     const w1Str = maskToDigits(hintCandScratch[w1]).join('/');
     const w2Str = maskToDigits(hintCandScratch[w2]).join('/');
-    const veinNote = step.usesVein ? ' via the Thermal Vein' : '';
-    return `${step.techniqueLabel}: pivot ${formatCellCoord(p)} (${pStr}) sees wings ${formatCellCoord(w1)} (${w1Str}) and ${formatCellCoord(w2)} (${w2Str})${veinNote}. Whichever digit the pivot takes, one wing must be ${elimDigits}, removing ${elimDigits} from ${targetText}.`;
+    return `${step.techniqueLabel}: pivot ${formatCellCoord(p)} (${pStr}) & wings (${w1Str}, ${w2Str}) force ${elimDigits}, removing ${elimDigits} from ${targetText}.`;
   }
   if ((tech === 'xyz_wing' || tech === 'vein_xyz_wing') && step.proofCells.length >= 3) {
     const [p, w1, w2] = step.proofCells;
     const pStr = maskToDigits(hintCandScratch[p]).join('/');
     const w1Str = maskToDigits(hintCandScratch[w1]).join('/');
     const w2Str = maskToDigits(hintCandScratch[w2]).join('/');
-    const veinNote = step.usesVein ? ' via the Thermal Vein' : '';
-    return `${step.techniqueLabel}: pivot ${formatCellCoord(p)} (${pStr}) sees wings ${formatCellCoord(w1)} (${w1Str}) and ${formatCellCoord(w2)} (${w2Str})${veinNote}. One of these three squares must be ${elimDigits}, removing ${elimDigits} from every square seeing all three (${targetText}).`;
+    const xyzTarget = formatTargetList(targetCells, ' seeing all three');
+    return `${step.techniqueLabel}: pivot ${formatCellCoord(p)} (${pStr}) & wings (${w1Str}, ${w2Str}) force ${elimDigits}, removing ${elimDigits} from ${xyzTarget}.`;
   }
   if ((tech === 'w_wing' || tech === 'vein_w_wing') && step.proofCells.length >= 4) {
-    const [a, b, u, v] = step.proofCells;
+    const [a] = step.proofCells;
     const pairMask = hintCandScratch[a];
     const pairStr = maskToDigits(pairMask).join('/');
     const elimMask = step.eliminations[0]?.mask || 0;
     const linkStr = maskToDigits(pairMask & ~elimMask).join('/');
-    return `${step.techniqueLabel}: matching pairs ${formatCellCoord(a)} and ${formatCellCoord(b)} (${pairStr}) are linked on ${linkStr} in ${h0} (${formatCellCoord(u)} and ${formatCellCoord(v)}). At least one pair square must be ${elimDigits}, removing ${elimDigits} from ${targetText}.`;
+    return `${step.techniqueLabel}: ${pairStr} pairs linked on ${linkStr} in ${h0} force ${elimDigits}, removing ${elimDigits} from ${targetText}.`;
   }
   if (tech === 'swordfish' && step.houses.length >= 6) {
-    return `Swordfish on ${elimDigits} across ${formatHousePlain(step.houses[0])}, ${formatHousePlain(step.houses[1])}, and ${formatHousePlain(step.houses[2])}: ${elimDigits} is locked to ${formatHousePlain(step.houses[3])}, ${formatHousePlain(step.houses[4])}, and ${formatHousePlain(step.houses[5])}, removing ${elimDigits} from ${targetText}.`;
+    const baseH = formatHouseGroup([step.houses[0], step.houses[1], step.houses[2]]);
+    const coverH = formatHouseGroup([step.houses[3], step.houses[4], step.houses[5]]);
+    return `Swordfish on ${elimDigits}: ${baseH} lock ${elimDigits} to ${coverH}, removing ${elimDigits} from ${targetText}.`;
   }
   if (tech === 'empty_rectangle' && step.houses.length >= 2 && step.proofCells.length >= 2) {
-    return `Empty Rectangle on ${elimDigits} in ${formatHousePlain(step.houses[0])}: paired with the strong link in ${formatHousePlain(step.houses[1])} (${formatCellCoord(step.proofCells[0])} and ${formatCellCoord(step.proofCells[1])}), either branch removes ${elimDigits} from ${targetText}.`;
+    return `Empty Rectangle on ${elimDigits} in ${formatHousePlain(step.houses[0])} & ${formatHousePlain(step.houses[1])}: either branch removes ${elimDigits} from ${targetText}.`;
   }
   if (tech === 'simple_coloring' || tech === 'vein_simple_coloring') {
-    const veinNote = step.usesVein ? ' (bridged by the Thermal Vein)' : '';
-    return `${step.techniqueLabel} on ${elimDigits}: alternating strong links along ${proofList}${veinNote} rule out ${elimDigits} from ${targetText}.`;
+    return `${step.techniqueLabel} on ${elimDigits}: strong links across ${step.proofCells.length} squares rule out ${elimDigits} from ${targetText}.`;
   }
 
   const hNames = step.houses.map(formatHouseWithArticle);
@@ -1980,6 +2010,7 @@ export function applyHintStep({
     gridChanges: [],
     noteChanges: [],
     elimMaskChanges: [],
+    targetNotesWereEmpty: false,
   };
   if (!hint) return delta;
 
@@ -1987,9 +2018,11 @@ export function applyHintStep({
     for (let i = 0; i < hint.repairs.length; i++) {
       const r = hint.repairs[i];
       const prev = manualNotes[r.cell] & ALL_DIGITS_MASK;
-      if (prev !== r.newMask) {
-        manualNotes[r.cell] = r.newMask;
-        delta.noteChanges.push({ cell: r.cell, prev, next: r.newMask });
+      // W6-S3-02 (CD-WF6-20): Stage-0B is strictly prune-only — never add unseen candidate bits.
+      const next = prev & (r.newMask & ALL_DIGITS_MASK);
+      if (prev !== next) {
+        manualNotes[r.cell] = next;
+        delta.noteChanges.push({ cell: r.cell, prev, next });
       }
     }
     delta.applied = delta.noteChanges.length > 0;
@@ -2024,6 +2057,7 @@ export function applyHintStep({
       manualNotes[cell] = nextN;
     };
 
+    let anyTargetHadNote = false;
     for (let i = 0; i < hint.eliminations.length; i++) {
       const { cell, mask } = hint.eliminations[i];
       if (hintEliminatedMask) {
@@ -2034,10 +2068,15 @@ export function applyHintStep({
           delta.elimMaskChanges.push({ cell, prev: prevE, next: nextE });
         }
       }
-      if (manualNotes && !pureNewsprint) {
+      // W6-S3-03 (CD-WF6-20): Explicit player-consented Stage-3 elimination prunes the
+      // specifically eliminated bit(s) from manualNotes[cell] in both Standard and Pure Newsprint.
+      if (manualNotes) {
         const curN = manualNotes[cell] & ALL_DIGITS_MASK;
-        if (curN !== 0 && (curN & mask) !== 0) {
-          recordNoteChange(cell, curN & ~mask);
+        if (curN !== 0) {
+          anyTargetHadNote = true;
+          if ((curN & mask) !== 0) {
+            recordNoteChange(cell, curN & ~mask);
+          }
         }
       }
     }
@@ -2062,6 +2101,7 @@ export function applyHintStep({
     }
 
     delta.applied = delta.elimMaskChanges.length > 0 || delta.noteChanges.length > 0;
+    delta.targetNotesWereEmpty = Boolean(delta.applied && pureNewsprint && (!manualNotes || !anyTargetHadNote));
     return delta;
   }
 

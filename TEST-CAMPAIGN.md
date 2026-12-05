@@ -1,6 +1,6 @@
 # Central Avenue Sudoku (`hsg-sudoku`) — Test Campaign & Verification Ledger
 
-> **Head Verified:** `pipeline/wave-5` (`OD-W5-01` Skeuomorphic Visual Overhaul + Number-Key Forensic Verification + `9.53 / 10` Visual Audit PASS, 2026-12-05) · **Automated Suite Totals:** **`109/109` Node** (`13` files) + **`55/55` Playwright** (`10` files, Chromium + WebKit, `EXIT_CODE=0`, `0` `cut_off`, `0` console errors, `0` external requests) + **`15/15` Live Chromium Number-Key Forensic Checks** + **`4` repo build/fact/pipeline/M4 CLIs** + **`4` HSAR empirical probe suites** (`render-audio.mjs`, `full-volume.mjs`, `run-probe.mjs --generic`, `run-probe.mjs probes/play.test.mjs`)
+> **Head Verified:** `pipeline/wave-6` (`OD-W5-01` + `OQ-WF6-R3-01..02` + `OD-W6-01`, 2026-12-05) · **Automated Suite Totals:** **`119/119` Node** (`13` files) + **`60/60` Playwright** (`11` files across **Chromium + Gecko/Firefox 157.0 (`2/2`) + WebKit (`3/3`)**, `EXIT_CODE=0`, `0` `cut_off`, `0` console errors, `0` external requests, `24/24` WebPs under `file://`) + **`15/15` Live Chromium Number-Key Forensic Checks** + **`6` repo CLIs** (`build`, `pack:art`, `build:fonts`, `facts`, `check`, `sim`/`--m4`) + **`4` HSAR empirical probe suites** (`render-audio.mjs`, `full-volume.mjs`, `run-probe.mjs --generic`, `run-probe.mjs probes/play.test.mjs`)
 
 ---
 
@@ -15,7 +15,7 @@
 
 ## 2. Complete Automated Test & Tool Inventory
 
-### A. Node Unit Suites (`npm.cmd run test:node` — `109/109` PASS in `6.08 s`)
+### A. Node Unit Suites (`npm.cmd run test:node` — `119/119` PASS in `9.76 s`)
 
 | File (`tests-node/`) | Tests | Scope & Locked Invariants Verified |
 |---|---:|---|
@@ -33,7 +33,7 @@
 | `solver.test.mjs` | `16` | 35-technique T1..T4 registry, `OD-W1-03` runtime `solveHuman` split guard, Classic & Thermal Vein techniques T1..T4, global Unique Rectangle ban (`CD-WF1-03`), `9!` permutation & Classic-before-Vein invariance on both `findNextStep()` and `solveHuman()`, 3-way Stage-0 diagnostics & `hintEliminatedMask[81]`, isolated Classic vs. Alpha Vein transforms, 270-bit 513-seed bank size/roundtrip/`#513`/`< 2 ms` MRV, `513/513` unique solved grids (`minHamming >= 6`), and `W1-S4-03` `runM4SweetSpot()` (`13` showcases + `500`-date sweep). |
 | `ui-motion.test.mjs` | `5` | GPU-only whitelist & critically damped easings, `t = 1009/1010/1011/1250` 1-stamp exclusivity, Portrait/Desktop vertical & Landscape diagonal FLIP continuity (`<= 0.01px`), paused-WAAPI scrubbing & `<= 250 ms` micro failsafe, single-mount M-09 order, `>= 60m` timer formatting, Share Card encoding, and static CSS/HTML Closed-Door guardrails (`22` SVG symbols, `100vh/dvh`). |
 
-### B. Playwright Browser Suites (`tests/*.test.mjs` — `53/53` PASS in `after-W4-B02`)
+### B. Playwright Browser Suites (`tests/*.test.mjs` — `60/60` PASS across Chromium, Gecko/Firefox 157.0 & WebKit)
 
 | File (`tests/`) | Runs | Viewports / Modes | What It Verifies Live in Chromium (+ WebKit) |
 |---|---:|---|---|
@@ -41,7 +41,8 @@
 | `art-loader.test.mjs` | `5` | Desktop, Mobile | Cover woodcut, Daylight `>= 768px` veranda vs. mobile/Night `0 B` firewall, Night Lamp `<filter>`, lazy Scrapbook focal-cropped woodcuts, and `?art=0` `< 2 KB` inline SVG fallback (`0` WebP requests). |
 | `broadsheet-ui.test.mjs` | `10` | Desktop, Mobile | All 16 surfaces, `81` Voronoi `<= 0.5px` sync, `>= 44px` external controls, single-mount M-09, handedness flip, atomic theme, `48/44/56px` Post-Solve ribbons (`0.0px` shift, diagonal Landscape FLIP, `250 ms` skip guard), `320×568` header (`<= 312px`), Cover+Banner compression, Band-3 `768×541` Large-Print dock, 6-state Consult Dock (Visit-1 `t=22s`, Rung-2 pulse, Rung-4 `#513`, `BOARD_FULL_CONFLICT`), Move-0 Pure Proofread guard, `openDirectToDesk` `0`-write boot + live `1 Hz` timer tick, `M` dual SFX+Music mute, `>= 11px` micro-label floor, `#2` graphite SFX audition, and custom dry-matte `.pica-slider`. |
 | `canvas-audio.test.mjs` | `5` | Desktop, Mobile | Live 2-buffer Canvas rendering, Thermal Vein pixels, theme swap, `0 Hz` idle rAF sleep, `animAt` scrubbing (`#2` graphite & `t=275 ms` stamp + `t >= 1250 ms` DOM handoff), Chromium `OfflineAudioContext` nominal & `1.0/1.0` renders (`< 0.95`, `0` clips), `S5b` unmuffled auditioning, and Wave-1 save boot (`inputStyle` + `0` boot writes) + live peer/match pixel refresh. |
-| `cross-browser.test.mjs` | `4` | Desktop, Mobile, `file://`, Node | Chromium desktop/mobile/`file://` layout + save/reload + `OfflineAudioContext` + Share fallback smoke (`PASS`), locally installed WebKit matrix (`3/3` desktop/mobile/`file://` `PASS` with graceful WinCairo no-WebAudio fallback & `0` console errors), and missing local Firefox binary gracefully reported as `SKIPPED`. |
+| `cross-browser.test.mjs` | `4` | Desktop, Mobile, `file://`, Node | Chromium desktop/mobile/`file://` layout + save/reload + `OfflineAudioContext` + Share fallback smoke (`PASS`), locally installed **Gecko/Firefox 157.0 (`2/2` PASS)**, and locally installed **WebKit (`3/3` desktop/mobile/`file://` PASS** with graceful WinCairo no-WebAudio fallback & `0` console errors). |
+| `wave6-regressions.test.mjs` | `4` | Desktop, Mobile | Empirical Wave-6 gates: `W6-S2-01` Daily Sweep `1/4` + non-looping Cover CTA, `W6-P-N02` Relaxed + Clean Ink seal composition, `W6-P-N05` post-reload Practice Replay persistence, `W6-S2-02` & `W6-P-N03` Stage-1 zero-spoiler focus & DOM ARIA, `W6-P-N01` compact `two_state` mobile 1-tap Jump-to-Clash keypad recovery, `W6-S1-03`/`07`/`08` & `W6-S4-03` active-desk quarantine, `>= 24px` Grenze Gotisch, open-rule `.inert-ledger`, and drawer toast clearance. |
 | `gameplay.test.mjs` | `10` | Desktop, Mobile | Classic, Thermal Vein (`M_alpha` non-collinear clash & Intro `#513` Slot-3), Daily 3-slot & cross-tier confirm, Relaxed, Pure Newsprint (`OQ-WF1-03`, note-bake, zero auto-prune), 4-stage Smart Hints, Editorial Proofread (`Clean`, `Errors`, `Clear Marked Errors`, `Rewind Clean`), `BOARD_FULL_CONFLICT`, Restart anti-laundering, full `0/28 -> 28/28` deckled Scrapbook (locked stub, 4 Beat seals, `28/28` Complete Press Morgue, Colophon Master Archivist stamp, Neutral Press-Ink `[LOCAL LEGEND]`, R10 Practice Replay), real `boxEvents` `3×3` Share Card + `<textarea readonly>` fallback, and reload persistence. |
 | `monochrome-proxy.test.mjs` | `1` | Desktop | 1-bit monochrome proxy renders at `33px`, `37px`, and `62px` (`0` overlaps, `veinWall = 1`, open `6/8/9` bowls, anti-confusion separation). |
 | `perf-offline.test.mjs` | `6` | Desktop, Mobile, `file://` | Verbatim WF-6 §5.4 `window.__game` (`41` `getState()` fields, `6` `scene()` drawer cleanup), `0 Hz` idle rAF & steady `taskMs` (`0.14–0.17 ms` desktop `<= 3.5 ms`; `0.13–0.14 ms` `4×`-CPU mobile `<= 6.0 ms`), `4×`-CPU Smart Hint (`n=20` `p50=1.5–1.7 ms`, `p95=max=5.4–6.2 ms <= 8/16 ms`), VRAM ceilings (`9.38/10.5`, `12.29/13.5`, `15.65/16.5 MiB`), `--file-url` `1:1` parity (`0` fetch/CORS/taint, `6/6` WebPs, `Grenze Gotisch 700`, offline audio `< 0.95`). Verified **`5/5` consecutive standalone runs (`30/30` PASS)**. |

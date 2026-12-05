@@ -96,6 +96,7 @@ export function createDefaultPrefs() {
   return {
     ...DEFAULT_PREFS,
     autoCheck: false,
+    notesToggledEver: false,
   };
 }
 
@@ -247,6 +248,12 @@ function sanitizeSlot(raw) {
   const redoStack = Array.isArray(raw.redoStack)
     ? raw.redoStack.slice(-BUDGETS.undoStackLimit)
     : [];
+  const rawClip = raw.newlyUnlockedClippingId !== undefined
+    ? raw.newlyUnlockedClippingId
+    : (raw.newlyUnlockedClipping !== undefined ? raw.newlyUnlockedClipping : null);
+  const newlyUnlockedClippingId = (typeof rawClip === 'number' && Number.isFinite(rawClip))
+    ? (rawClip | 0)
+    : (typeof rawClip === 'string' && rawClip ? rawClip : null);
   return {
     puzzleInstanceId: raw.puzzleInstanceId,
     seedIdx: Number.isInteger(raw.seedIdx) ? raw.seedIdx : 0,
@@ -273,6 +280,8 @@ function sanitizeSlot(raw) {
     proofreadCount: Math.max(0, Number(raw.proofreadCount) | 0),
     boxEvents: sanitizeIntArray(raw.boxEvents, 9, 2),
     solved: Boolean(raw.solved),
+    practiceReplay: Boolean(raw.practiceReplay),
+    newlyUnlockedClippingId,
     moveCount: Math.max(0, Number(raw.moveCount) | 0),
     updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
   };
@@ -326,6 +335,7 @@ function sanitizeAttemptFlags(raw) {
     out[id] = {
       everAssisted: Boolean(fl.everAssisted),
       everRestarted: Boolean(fl.everRestarted),
+      everSolved: Boolean(fl.everSolved),
       clippingClaimed: Boolean(fl.clippingClaimed),
       updatedAt: Number.isFinite(Number(fl.updatedAt)) ? Number(fl.updatedAt) : 0,
     };
@@ -382,6 +392,7 @@ function sanitizePrefs(raw) {
   if ('openDirectToDesk' in raw) out.openDirectToDesk = Boolean(raw.openDirectToDesk);
   if (raw.deskHandedness === 'right' || raw.deskHandedness === 'left') out.deskHandedness = raw.deskHandedness;
   if ('autoCheck' in raw) out.autoCheck = out.pureNewsprint ? false : Boolean(raw.autoCheck);
+  if ('notesToggledEver' in raw) out.notesToggledEver = Boolean(raw.notesToggledEver);
   return out;
 }
 
@@ -512,6 +523,10 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
     attemptFlags: {},
     freeShuffleBags: { ...disk.freeShuffleBags, ...local.freeShuffleBags },
     freeIssueCounters: { ...local.freeIssueCounters },
+    prefs: {
+      ...local.prefs,
+      notesToggledEver: Boolean(local.prefs.notesToggledEver || disk.prefs.notesToggledEver),
+    },
   };
 
   for (const [k, v] of Object.entries(disk.freeIssueCounters || {})) {
@@ -529,6 +544,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
       merged.attemptFlags[id] = {
         everAssisted: Boolean(a.everAssisted || b.everAssisted),
         everRestarted: Boolean(a.everRestarted || b.everRestarted),
+        everSolved: Boolean(a.everSolved || b.everSolved),
         clippingClaimed: Boolean(a.clippingClaimed || b.clippingClaimed),
         updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
       };
@@ -971,8 +987,10 @@ export function createSaveManager(options = {}) {
     if (!targetWin || typeof targetWin.addEventListener !== 'function') return () => {};
 
     const onVisibility = () => {
-      if (targetDoc && targetDoc.visibilityState === 'hidden') {
+      if (targetDoc && (targetDoc.visibilityState === 'hidden' || targetDoc.hidden === true)) {
         if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('visibilitychange');
+      } else if (targetDoc && targetDoc.visibilityState === 'visible' && targetDoc.hidden !== true) {
+        if (typeof handlers.onVisible === 'function') handlers.onVisible('visibilitychange');
       }
     };
     const onBlur = () => {

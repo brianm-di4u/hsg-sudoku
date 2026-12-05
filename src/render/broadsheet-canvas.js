@@ -68,11 +68,30 @@ export const STAMP_CANVAS_MAX_PX_H = 180; // 384*180*4 = 276,480 B <= 280 KB tra
 export const STANDARD_REFUSAL_MS = 70;
 export const ERASER_DURATION_MS = 165;
 export const HOUSE_SWEEP_DURATION_MS = 300;
-export const VEIN_RIPPLE_DURATION_MS = 360;
+export const VEIN_RIPPLE_DURATION_MS = 460;
+export const RUNG4_PULSE_DURATION_MS = 460;
 export const CLEAN_PROOFREAD_DURATION_MS = 240;
 export const VEIN_ARC_DURATION_MS = 350;
 export const CRUMB_TTL_MS = 260;
 export const PEER_PULSE_DURATION_MS = 220;
+
+const RUNG4_RINGS = Object.freeze([
+  Object.freeze([40]),
+  Object.freeze([33, 47, 14, 66]),
+  Object.freeze([25, 55, 10, 70]),
+]);
+const RUNG4_RING_WINDOWS = Object.freeze([
+  Object.freeze([0.00, 0.56]),
+  Object.freeze([0.18, 0.78]),
+  Object.freeze([0.36, 1.00]),
+]);
+const VEIN_BUCKET_ALPHAS = Object.freeze([0.35, 0.70, 1.0]);
+
+function evalEraserDigitFadeAlpha(p) {
+  if (p < 0 || p >= 2 / 3) return 0;
+  if (p < 1 / 3) return 1.0 - 0.50 * (p * 3);
+  return 0.50 - 0.40 * ((p - 1 / 3) * 3);
+}
 
 const CELL_DIGIT_BIT = new Uint16Array(10);
 for (let d = 1; d <= 9; d++) CELL_DIGIT_BIT[d] = 1 << (d - 1);
@@ -403,6 +422,8 @@ export function createBroadsheetCanvas(options = {}) {
   let settledDpr = 1;
   let disposed = false;
   let fontWatcherAttached = false;
+  let fontLoadedApplied = false;
+  let fontDoneHandler = null;
 
   // Victory-only transient stamp canvas (<= 384x180, <= 280 KB VRAM; freed via w=h=0 on reset/newGame/dispose).
   let stampCanvas = null;
@@ -490,6 +511,7 @@ export function createBroadsheetCanvas(options = {}) {
     flickRow: 0,
     flickCol: 0,
     eraserCells: [-1, -1, -1],
+    eraserDigits: [0, 0, 0],
     eraserCount: 0,
   };
 
@@ -627,6 +649,7 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < VEIN_ARC_POOL_SIZE; i++) veinArcPool[i].active = false;
     handState.mode = 'hidden';
     handState.flickStartMs = -1;
+    handState.eraserDigits[0] = handState.eraserDigits[1] = handState.eraserDigits[2] = 0;
     refusalState.active = false;
     refusalState.cell = -1;
     peerPulseState.active = false;
@@ -653,37 +676,70 @@ export function createBroadsheetCanvas(options = {}) {
     stats.totalVramBytes = stats.canvasBackingBytes + mat.totalMaterialBytes;
   }
 
+  function detachOldStandardFontWatch() {
+    if (fontDoneHandler && typeof document !== 'undefined' && document.fonts?.removeEventListener) {
+      try { document.fonts.removeEventListener('loadingdone', fontDoneHandler); } catch {}
+    }
+    fontDoneHandler = null;
+  }
+
+  function applyOldStandardFontRefresh(force = false) {
+    if (disposed || fontLoadedApplied) return fontLoadedApplied;
+    let loaded = force;
+    if (!loaded && typeof document !== 'undefined' && document.fonts?.check) {
+      try { loaded = Boolean(document.fonts.check('700 24px "Old Standard TT"')); } catch {}
+    }
+    if (!loaded) return false;
+    fontLoadedApplied = true;
+    detachOldStandardFontWatch();
+    offscreenCaches.invalidateOpticalGiven();
+    if (!metrics || !boardState || !settledCanvas) return true;
+    const colors = resolveColors();
+    offscreenCaches.sync({
+      metrics,
+      theme: rig.theme,
+      highContrast: rig.highContrast,
+      noteColor: colors.notesColor,
+      extraNoteStrokePx: 0,
+    });
+    rebuildSettledCache();
+    renderAt(lastClockMs);
+    return true;
+  }
+
   function attachOldStandardFontWatch() {
-    if (fontWatcherAttached || typeof document === 'undefined' || !document.fonts) return;
+    if (fontLoadedApplied || typeof document === 'undefined' || !document.fonts) return;
     if (typeof document.fonts.check === 'function') {
       try {
         if (document.fonts.check('700 24px "Old Standard TT"')) {
-          fontWatcherAttached = true;
+          fontLoadedApplied = true;
+          detachOldStandardFontWatch();
           return;
         }
       } catch {
         return;
       }
     }
-    if (typeof document.fonts.ready?.then !== 'function') return;
-    fontWatcherAttached = true;
-    document.fonts.ready.then(() => {
-      if (disposed || !metrics || !boardState || !settledCanvas) return;
-      let loaded = false;
-      try { loaded = Boolean(document.fonts.check?.('700 24px "Old Standard TT"')); } catch {}
-      if (!loaded) return;
-      offscreenCaches.invalidateOpticalGiven();
-      const colors = resolveColors();
-      offscreenCaches.sync({
-        metrics,
-        theme: rig.theme,
-        highContrast: rig.highContrast,
-        noteColor: colors.notesColor,
-        extraNoteStrokePx: 0,
-      });
-      rebuildSettledCache();
-      renderAt(lastClockMs);
-    }).catch(() => {});
+    if (!fontDoneHandler && typeof document.fonts.addEventListener === 'function') {
+      fontDoneHandler = () => { applyOldStandardFontRefresh(false); };
+      try { document.fonts.addEventListener('loadingdone', fontDoneHandler); } catch {}
+    }
+    if (!fontWatcherAttached && typeof document.fonts.ready?.then === 'function') {
+      fontWatcherAttached = true;
+      document.fonts.ready.then(() => {
+        if (!applyOldStandardFontRefresh(false)) {
+          // Do not permanently latch before vendor/masthead-font.css injects (W6-S6-05)
+          fontWatcherAttached = false;
+        }
+      }).catch(() => { fontWatcherAttached = false; });
+    }
+  }
+
+  function notifyFontLoaded() {
+    if (disposed) return false;
+    if (fontLoadedApplied) return true;
+    const hasFontApi = typeof document !== 'undefined' && typeof document.fonts?.check === 'function';
+    return applyOldStandardFontRefresh(!hasFontApi);
   }
 
   function ensureBuffers(nextMetrics) {
@@ -816,6 +872,14 @@ export function createBroadsheetCanvas(options = {}) {
   function isCellAnimatingDigit(cellIdx) {
     for (let i = 0; i < STROKE_POOL_SIZE; i++) {
       if (strokePool[i].active && strokePool[i].cell === cellIdx) return true;
+    }
+    return false;
+  }
+
+  function isCellAnimatingNote(cellIdx, digit) {
+    for (let i = 0; i < NOTE_POOL_SIZE; i++) {
+      const slot = notePool[i];
+      if (slot.active && slot.cell === cellIdx && slot.digit === digit) return true;
     }
     return false;
   }
@@ -1064,6 +1128,7 @@ export function createBroadsheetCanvas(options = {}) {
         const sw = g.slotWidth;
         for (let d = 1; d <= 9; d++) {
           if ((visibleMask & CELL_DIGIT_BIT[d]) === 0) continue;
+          if (isCellAnimatingNote(cellIdx, d)) continue;
           const variant = (cellIdx + d) % NOTE_VARIANT_COUNT;
           const glyphIdx = (d - 1) * NOTE_VARIANT_COUNT + variant;
           const slotRect = computeNoteSlotRect(ox, oy, g, d);
@@ -1883,7 +1948,7 @@ export function createBroadsheetCanvas(options = {}) {
     return activeCount;
   }
 
-  function drawAtomicHand(ctx, clockMs) {
+  function drawAtomicHand(ctx, clockMs, colors) {
     if (rig.reducedMotion || handState.mode === 'hidden') return 0;
     const c = metrics.cellCss;
     const cacheState = offscreenCaches.getState();
@@ -1944,9 +2009,32 @@ export function createBroadsheetCanvas(options = {}) {
       const elapsed = clockMs - handState.startMs;
       if (elapsed >= handState.durationMs || elapsed < 0) {
         handState.mode = 'hidden';
+        handState.eraserDigits[0] = handState.eraserDigits[1] = handState.eraserDigits[2] = 0;
         return 0;
       }
       const p = elapsed / handState.durationMs;
+      // W6-S5-02: Progressively attenuate erased player digit across Passes 1-2 (1.0 -> 0.50 -> 0.10) before settling empty on Pass 3
+      const fadeAlpha = evalEraserDigitFadeAlpha(p);
+      if (fadeAlpha > 0.01 && boardState && colors) {
+        const pid = boardState.puzzleInstanceId || 'issue';
+        for (let ci = 0; ci < handState.eraserCount && ci < 3; ci++) {
+          const eCell = handState.eraserCells[ci];
+          const eDigit = handState.eraserDigits[ci];
+          if (eCell < 0 || eCell >= CELL_COUNT || eDigit < 1 || eDigit > 9) continue;
+          const eOx = metrics.colX[CELL_COL[eCell]];
+          const eOy = metrics.rowY[CELL_ROW[eCell]];
+          const style = selectGlyphHandStyle(pid, eCell, eDigit);
+          const rigObj = getPlayerGlyphRig(eDigit, style.variant);
+          ctx.save();
+          ctx.globalAlpha = fadeAlpha;
+          for (let s = 0; s < rigObj.strokeCount; s++) {
+            if (drawRibbonPolygon(ctx, rigObj, s, 1.0, eOx, eOy, c, style.cantRad, colors.playerDigit, false)) {
+              countDraw();
+            }
+          }
+          ctx.restore();
+        }
+      }
       const cellIdx = handState.cell;
       const ox = metrics.colX[CELL_COL[cellIdx]];
       const oy = metrics.rowY[CELL_ROW[cellIdx]];
@@ -2063,13 +2151,60 @@ export function createBroadsheetCanvas(options = {}) {
         ctx.strokeStyle = colors.veinFocus;
         ctx.lineWidth = bandW;
         const inset = style.outerInset + bandW * 0.5;
-        ctx.beginPath();
-        for (let k = 0; k < M_ALPHA_CELLS_SORTED.length; k++) {
-          const idx = M_ALPHA_CELLS_SORTED[k];
-          appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, inset, style.bevel);
+        if (rig.reducedMotion) {
+          ctx.beginPath();
+          for (let k = 0; k < M_ALPHA_CELLS_SORTED.length; k++) {
+            const idx = M_ALPHA_CELLS_SORTED[k];
+            appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, inset, style.bevel);
+          }
+          ctx.stroke();
+          countDraw();
+        } else if (sw.kind === 'rung4') {
+          // W6-S5-05: 3 concentric radial rings outward from center (4,4) over 460 ms
+          for (let rIdx = 0; rIdx < RUNG4_RINGS.length; rIdx++) {
+            const win = RUNG4_RING_WINDOWS[rIdx];
+            const lr = (p - win[0]) / (win[1] - win[0]);
+            if (lr <= 0 || lr >= 1) continue;
+            const ra = lr < 0.28 ? (1 - (1 - lr / 0.28) * (1 - lr / 0.28)) : (1 - (lr - 0.28) / 0.72);
+            if (ra <= 0.02) continue;
+            ctx.globalAlpha = ra * sw.alphaScale;
+            const ringCells = RUNG4_RINGS[rIdx];
+            ctx.beginPath();
+            for (let k = 0; k < ringCells.length; k++) {
+              const idx = ringCells[k];
+              appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, inset, style.bevel);
+            }
+            ctx.stroke();
+            countDraw();
+          }
+        } else {
+          // W6-S5-05: Stagger vein9 completion north-to-south across M_ALPHA_CELLS_SORTED over 460 ms (<= 3 batched draws)
+          let mask0 = 0;
+          let mask1 = 0;
+          let mask2 = 0;
+          for (let k = 0; k < M_ALPHA_CELLS_SORTED.length; k++) {
+            const startFrac = (k / 8) * 0.42;
+            const lk = (p - startFrac) / 0.58;
+            if (lk <= 0 || lk >= 1) continue;
+            const la = lk < 0.35 ? (lk / 0.35) : ((1 - lk) / 0.65);
+            if (la < 0.40) mask0 |= (1 << k);
+            else if (la < 0.78) mask1 |= (1 << k);
+            else mask2 |= (1 << k);
+          }
+          for (let b = 0; b < 3; b++) {
+            const bm = b === 0 ? mask0 : (b === 1 ? mask1 : mask2);
+            if (!bm) continue;
+            ctx.globalAlpha = VEIN_BUCKET_ALPHAS[b] * sw.alphaScale;
+            ctx.beginPath();
+            for (let k = 0; k < M_ALPHA_CELLS_SORTED.length; k++) {
+              if ((bm & (1 << k)) === 0) continue;
+              const idx = M_ALPHA_CELLS_SORTED[k];
+              appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, inset, style.bevel);
+            }
+            ctx.stroke();
+            countDraw();
+          }
         }
-        ctx.stroke();
-        countDraw();
       } else if (sw.houseIndex >= 0 && sw.houseIndex < 27) {
         // 1-draw Zone-D outer perimeter Press-Ink rule around row, col, or 3x3 box (0% interior fill!)
         ctx.strokeStyle = colors.houseSweepInk;
@@ -2096,6 +2231,14 @@ export function createBroadsheetCanvas(options = {}) {
           ry = metrics.rowY[br];
           rw = (metrics.colX[bc + 2] + c) - rx;
           rh = (metrics.rowY[br + 2] + c) - ry;
+        }
+        if (!rig.reducedMotion && typeof ctx.setLineDash === 'function') {
+          // W6-S5-05: easeOutQuart progressive perimeter trace in a single draw call (0% interior fill)
+          const perim = 2 * (rw + rh);
+          const inv = 1 - p;
+          const ease = 1 - inv * inv * inv * inv;
+          ctx.setLineDash([Math.max(1, perim * ease), perim]);
+          ctx.lineDashOffset = 0;
         }
         ctx.strokeRect(rx, ry, rw, rh);
         countDraw();
@@ -2328,7 +2471,7 @@ export function createBroadsheetCanvas(options = {}) {
     }
     drawVeinFocusDynamic(boardCtx, colors);
     const activeSweeps = drawSweepsAndArcs(boardCtx, clockMs, colors);
-    const activeHand = drawAtomicHand(boardCtx, clockMs);
+    const activeHand = drawAtomicHand(boardCtx, clockMs, colors);
     const activeVictory = drawVictoryStampDynamic(boardCtx, clockMs, colors);
 
     boardCtx.restore();
@@ -2460,6 +2603,49 @@ export function createBroadsheetCanvas(options = {}) {
       updateVramStats();
     }
 
+    // W6-S5-02: Cancel any active strokePool/notePool entries whose cell digit/note bit no longer matches nextState
+    if (nextState) {
+      const ng = nextState.grid;
+      const ngiv = nextState.givens;
+      const nmn = nextState.manualNotes;
+      for (let i = 0; i < STROKE_POOL_SIZE; i++) {
+        const slot = strokePool[i];
+        if (!slot.active) continue;
+        const cIdx = slot.cell;
+        const curD = ng ? (ng[cIdx] | 0) : 0;
+        const isGiv = ngiv ? (ngiv[cIdx] | 0) !== 0 : false;
+        if (isGiv || curD !== slot.digit) {
+          slot.active = false;
+          offscreenCaches.markCellDirty(cIdx);
+          if (handState.mode === 'nib' && handState.cell === cIdx) {
+            handState.mode = 'hidden';
+            handState.flickStartMs = -1;
+          }
+        }
+      }
+      for (let i = 0; i < NOTE_POOL_SIZE; i++) {
+        const slot = notePool[i];
+        if (!slot.active) continue;
+        const cIdx = slot.cell;
+        const curD = ng ? (ng[cIdx] | 0) : 0;
+        const rawM = nmn ? (nmn[cIdx] & 0x1ff) : 0;
+        const hasBit = (rawM & (CELL_DIGIT_BIT[slot.digit] || 0)) !== 0;
+        if (curD !== 0 || (slot.removing ? hasBit : !hasBit)) {
+          slot.active = false;
+          offscreenCaches.markCellDirty(cIdx);
+        }
+      }
+      if (handState.mode === 'eraser' && ng) {
+        for (let i = 0; i < handState.eraserCount && i < 3; i++) {
+          const eCell = handState.eraserCells[i];
+          if (eCell >= 0 && eCell < CELL_COUNT && (ng[eCell] | 0) !== 0) {
+            handState.eraserDigits[i] = 0;
+            if (handState.cell === eCell) handState.mode = 'hidden';
+          }
+        }
+      }
+    }
+
     const ah = nextState?.activeHint;
     const hintKey = ah
       ? `${ah.stage}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}`
@@ -2560,21 +2746,56 @@ export function createBroadsheetCanvas(options = {}) {
       renderAt(startMs);
       return;
     }
+    for (let i = 0; i < NOTE_POOL_SIZE; i++) {
+      if (notePool[i].active && notePool[i].cell === cellIdx && notePool[i].digit === digit) {
+        notePool[i].active = false;
+      }
+    }
     const target = allocBakeSlot(notePool);
     Object.assign(target, {
       active: true, cell: cellIdx, digit, variant: (cellIdx + digit) % NOTE_VARIANT_COUNT,
       removing: Boolean(removing), startMs, durationMs: removing ? 65 : 95, seq: ++seqCounter,
     });
+    repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();
   }
 
   // Sole particle-spawning event: 1-3 cell Rubber Eraser (4 mobile / 6 desktop planar-friction crumbs, <= 18/24 soft cap).
   function triggerErase(cells, startMs, opts = {}) {
-    if (!metrics || !boardState || !cells || cells.length === 0) return;
+    if (!metrics || !boardState) return;
+    const cellList = Array.isArray(cells)
+      ? cells
+      : (Number.isInteger(cells) && cells >= 0 && cells < CELL_COUNT ? [cells] : []);
+    if (cellList.length === 0) return;
+
+    let start = startMs;
+    let optArg = opts;
+    if (typeof startMs === 'object' || typeof startMs === 'boolean' || startMs === undefined) {
+      optArg = startMs ?? {};
+      start = rig.animClockMs;
+    }
+    const resolvedOpts = typeof optArg === 'boolean' ? { noteOnly: optArg } : (optArg || {});
+    const noteOnly = Boolean(resolvedOpts.noteOnly);
+
+    // W6-S5-02: Cancel any active strokePool/notePool entries on erased cells immediately
+    for (let ci = 0; ci < cellList.length; ci++) {
+      const idx = cellList[ci];
+      for (let i = 0; i < STROKE_POOL_SIZE; i++) {
+        if (strokePool[i].active && strokePool[i].cell === idx) strokePool[i].active = false;
+      }
+      for (let i = 0; i < NOTE_POOL_SIZE; i++) {
+        if (notePool[i].active && notePool[i].cell === idx) notePool[i].active = false;
+      }
+      if (handState.mode === 'nib' && handState.cell === idx) {
+        handState.mode = 'hidden';
+        handState.flickStartMs = -1;
+      }
+    }
+
     // > 3 cells -> Bulk-Mutation Fold (0 crumbs, 0 multi-eraser cloning, CD-WF4-03)
-    if (rig.reducedMotion || cells.length > 3) {
-      repaintCells(cells);
-      renderAt(startMs);
+    if (rig.reducedMotion || cellList.length > 3) {
+      repaintCells(cellList);
+      renderAt(start);
       return;
     }
 
@@ -2584,21 +2805,33 @@ export function createBroadsheetCanvas(options = {}) {
     const maxRadius = (isMobileCell ? 0.52 : 0.62) * c;
 
     handState.mode = 'eraser';
-    handState.cell = cells[0];
-    handState.startMs = startMs;
+    handState.cell = cellList[0];
+    handState.startMs = start;
     handState.durationMs = ERASER_DURATION_MS;
-    handState.eraserCount = cells.length;
-    for (let i = 0; i < cells.length; i++) handState.eraserCells[i] = cells[i];
+    handState.eraserCount = cellList.length;
+    handState.eraserDigits[0] = handState.eraserDigits[1] = handState.eraserDigits[2] = 0;
+    for (let i = 0; i < cellList.length; i++) {
+      const idx = cellList[i];
+      handState.eraserCells[i] = idx;
+      if (!noteOnly) {
+        const explicitD = Array.isArray(resolvedOpts.prevDigits)
+          ? (resolvedOpts.prevDigits[i] | 0)
+          : (i === 0 && resolvedOpts.prevDigit != null ? (resolvedOpts.prevDigit | 0) : 0);
+        const fallbackD = (boardState.givens && (boardState.givens[idx] | 0) !== 0) ? 0 : (prevGrid[idx] | 0);
+        const d = explicitD >= 1 && explicitD <= 9 ? explicitD : fallbackD;
+        handState.eraserDigits[i] = d >= 1 && d <= 9 ? d : 0;
+      }
+    }
 
     // Count active crumbs to honor 18/24 soft cap + 6-slot fade headroom
     let activeNow = 0;
     for (let i = 0; i < CRUMB_POOL_SIZE; i++) if (crumbPool[i].active) activeNow++;
 
-    for (let ci = 0; ci < cells.length; ci++) {
-      const idx = cells[ci];
+    for (let ci = 0; ci < cellList.length; ci++) {
+      const idx = cellList[ci];
       const ox = metrics.colX[CELL_COL[idx]] + c * 0.5;
       const oy = metrics.rowY[CELL_ROW[idx]] + c * 0.5;
-      const rng = createRng(`hsg-sudoku|crumbs|${idx}|${Math.floor(startMs)}`);
+      const rng = createRng(`hsg-sudoku|crumbs|${idx}|${Math.floor(start)}`);
       for (let k = 0; k < perCellCrumbs; k++) {
         if (activeNow >= CRUMB_SOFT_CAP) break;
         let slot = null;
@@ -2614,14 +2847,14 @@ export function createBroadsheetCanvas(options = {}) {
         slot.dirY = Math.sin(angle);
         slot.maxDist = maxRadius * (0.45 + rng.next() * 0.55);
         slot.size = isMobileCell ? (1.5 + rng.next() * 0.9) : (2.2 + rng.next() * 1.4);
-        slot.startMs = startMs;
+        slot.startMs = start;
         slot.rot = rng.next() * Math.PI;
         activeNow++;
       }
     }
 
-    repaintCells(cells);
-    if (!opts.noStartLoop) startLoop();
+    repaintCells(cellList);
+    if (!resolvedOpts.noStartLoop) startLoop();
   }
 
   function triggerGivenRefusal(cellIdx, startMs, opts = {}) {
@@ -2656,9 +2889,12 @@ export function createBroadsheetCanvas(options = {}) {
     slot.kind = kind;
     slot.houseIndex = houseIndex;
     slot.startMs = startMs;
-    slot.durationMs = kind === 'vein9'
-      ? VEIN_RIPPLE_DURATION_MS
-      : (kind === 'clean_proofread' ? CLEAN_PROOFREAD_DURATION_MS : HOUSE_SWEEP_DURATION_MS);
+    slot.durationMs = opts.durationMs
+      || (kind === 'vein9'
+        ? VEIN_RIPPLE_DURATION_MS
+        : (kind === 'rung4'
+          ? RUNG4_PULSE_DURATION_MS
+          : (kind === 'clean_proofread' ? CLEAN_PROOFREAD_DURATION_MS : HOUSE_SWEEP_DURATION_MS)));
     slot.alphaScale = opts.alphaScale ?? 1.0;
     if (!opts.noStartLoop) startLoop();
   }
@@ -2768,6 +3004,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function dispose() {
     disposed = true;
+    detachOldStandardFontWatch();
     abortAllPools();
     if (settledCanvas) {
       evictCanvas(settledCanvas);
@@ -2791,6 +3028,7 @@ export function createBroadsheetCanvas(options = {}) {
     repaintCell,
     repaintCells,
     rebuildSettledCache,
+    notifyFontLoaded,
     renderAt,
     enqueueStroke,
     enqueueNote,

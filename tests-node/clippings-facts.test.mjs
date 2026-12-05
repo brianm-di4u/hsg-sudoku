@@ -113,7 +113,16 @@ test('W3-S3-04: verbatim docs/PRESS-CLIPPINGS-REVIEW.md & zero external URLs/aud
 test('W3-S3-16: check-facts CLI honors HSG_WORKSPACE isolation and --release Decision 52 gate', () => {
   const cli = path.join(ROOT, 'tools', 'check-facts.mjs');
 
-  // 1. HSG_WORKSPACE unset -> graceful repo-local pass
+  // 1a. HSG_WORKSPACE=none -> graceful repo-local pass (standalone clone isolation)
+  const outIsolated = execFileSync(process.execPath, [cli], {
+    cwd: ROOT,
+    env: { ...process.env, HSG_WORKSPACE: 'none' },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.match(outIsolated, /OK check-facts \(dev\): 28\/28 clippings \(4x7\) \| workspace=SKIPPED/);
+
+  // 1b. W6-S6-06: HSG_WORKSPACE unset -> auto-discovers parent repos/ from .worktrees/ (or skips cleanly if standalone)
   const envUnset = { ...process.env };
   delete envUnset.HSG_WORKSPACE;
   const outUnset = execFileSync(process.execPath, [cli], {
@@ -122,7 +131,12 @@ test('W3-S3-16: check-facts CLI honors HSG_WORKSPACE isolation and --release Dec
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  assert.match(outUnset, /OK check-facts \(dev\): 28\/28 clippings \(4x7\) \| workspace=SKIPPED/);
+  const parentWs = path.resolve(ROOT, '..', '..');
+  if (fs.existsSync(path.join(parentWs, 'repos', 'hsg-trivia', 'data', 'questions.json'))) {
+    assert.match(outUnset, /OK check-facts \(dev\): 28\/28 clippings \(4x7\) \| workspace=VERIFIED \(trivia=23, research=28\)/);
+  } else {
+    assert.match(outUnset, /OK check-facts \(dev\): 28\/28 clippings \(4x7\) \| workspace=SKIPPED/);
+  }
 
   // 2. --release fails citing 28/28 ownerReviewed:false pending Owner sign-off
   let releaseFailed = false;

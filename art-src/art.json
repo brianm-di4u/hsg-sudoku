@@ -1,181 +1,256 @@
 {
-  "version": 2,
-  "decision": "OD-W5-01",
+  "version": 3,
+  "decision": "OD-W5-01+OQ-WF6-R3-01",
+  "quality": 0.84,
   "items": [
     {
       "name": "cover-hero",
+      "src": "painted/cover-hero.jpg",
       "file": "cover-hero.webp",
       "w": 1440,
       "h": 810,
+      "fit": "cover",
+      "quality": 0.84,
       "source": "painted-plate"
     },
     {
       "name": "veranda-table",
+      "src": "painted/veranda-table.jpg",
       "file": "veranda-table.webp",
       "w": 1440,
       "h": 810,
+      "fit": "cover",
+      "quality": 0.82,
       "source": "painted-plate"
     },
     {
       "name": "table-walnut-night",
+      "src": "painted/table-walnut-night.jpg",
       "file": "table-walnut-night.webp",
       "w": 1440,
       "h": 810,
+      "fit": "cover",
+      "quality": 0.82,
       "source": "painted-plate"
     },
     {
       "name": "paper-newsprint",
+      "src": "painted/paper-newsprint.jpg",
       "file": "paper-newsprint.webp",
       "w": 512,
       "h": 512,
+      "fit": "cover",
+      "quality": 0.78,
       "source": "painted-plate"
     },
     {
       "name": "paper-newsprint-night",
+      "src": "painted/paper-newsprint-night.webp",
       "file": "paper-newsprint-night.webp",
       "w": 512,
       "h": 512,
+      "fit": "cover",
+      "quality": 0.78,
       "source": "painted-plate"
     },
     {
       "name": "masthead-engraving",
+      "src": "painted/masthead-engraving.jpg",
       "file": "masthead-engraving.webp",
       "w": 1120,
       "h": 306,
+      "fit": "contain",
+      "trim": true,
+      "quality": 0.76,
       "source": "painted-plate",
-      "keyPaperLuma": 246
+      "woodcut": true,
+      "keyPaperLuma": {
+        "yClear": 200,
+        "yRampStart": 172,
+        "maxChroma": 60
+      }
     },
     {
       "name": "masthead-engraving-night",
+      "src": "painted/masthead-engraving-night.webp",
       "file": "masthead-engraving-night.webp",
       "w": 1120,
       "h": 306,
-      "source": "painted-plate"
+      "fit": "contain",
+      "quality": 0.76,
+      "source": "painted-plate",
+      "woodcut": true,
+      "auditWoodcut": true
     },
     {
       "name": "clip-geology",
+      "src": "painted/clip-geology.jpg",
       "file": "clip-geology.webp",
       "w": 768,
       "h": 432,
-      "source": "painted-plate"
+      "fit": "cover",
+      "quality": 0.85,
+      "source": "painted-plate",
+      "hueGuard": "habs-drab-tufa"
     },
     {
       "name": "clip-landmarks",
+      "src": "painted/clip-landmarks.jpg",
       "file": "clip-landmarks.webp",
       "w": 768,
       "h": 432,
+      "fit": "cover",
+      "quality": 0.85,
       "source": "painted-plate"
     },
     {
       "name": "clip-civic",
+      "src": "painted/clip-civic.jpg",
       "file": "clip-civic.webp",
       "w": 768,
       "h": 432,
+      "fit": "cover",
+      "quality": 0.85,
       "source": "painted-plate"
     },
     {
       "name": "clip-legends",
+      "src": "painted/clip-legends.jpg",
       "file": "clip-legends.webp",
       "w": 768,
       "h": 432,
+      "fit": "cover",
+      "quality": 0.85,
       "source": "painted-plate"
     },
     {
       "name": "typewriter-key-ivory",
+      "src": "blender/renders/typewriter-key-ivory.png",
       "file": "typewriter-key-ivory.webp",
       "w": 224,
       "h": 224,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "typewriter-key-ebony",
+      "src": "blender/renders/typewriter-key-ebony.png",
       "file": "typewriter-key-ebony.webp",
       "w": 224,
       "h": 224,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "typewriter-key-active",
+      "src": "blender/renders/typewriter-key-active.png",
       "file": "typewriter-key-active.webp",
       "w": 224,
       "h": 224,
-      "source": "blender-cycles"
-    },
-    {
-      "name": "typewriter-key-gold",
-      "file": "typewriter-key-gold.webp",
-      "w": 224,
-      "h": 224,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "tray-frame-brass",
+      "src": "blender/renders/tray-frame-brass.png",
       "file": "tray-frame-brass.webp",
       "w": 512,
       "h": 512,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "broadsheet-clasp",
+      "src": "blender/renders/broadsheet-clasp.png",
       "file": "broadsheet-clasp.webp",
       "w": 360,
       "h": 220,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "prop-cedar-pencil",
+      "src": "blender/renders/prop-cedar-pencil.png",
       "file": "prop-cedar-pencil.webp",
       "w": 960,
       "h": 180,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "prop-bevel-eraser",
+      "src": "blender/renders/prop-bevel-eraser.png",
       "file": "prop-bevel-eraser.webp",
       "w": 320,
       "h": 200,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "prop-brass-loupe",
+      "src": "blender/renders/prop-brass-loupe.png",
       "file": "prop-brass-loupe.webp",
       "w": 320,
       "h": 320,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "seal-wax-brass",
+      "src": "blender/renders/seal-wax-brass.png",
       "file": "seal-wax-brass.webp",
       "w": 256,
       "h": 256,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "action-key-ivory",
+      "src": "blender/renders/action-key-ivory.png",
       "file": "action-key-ivory.webp",
       "w": 224,
       "h": 140,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "action-key-ebony",
+      "src": "blender/renders/action-key-ebony.png",
       "file": "action-key-ebony.webp",
       "w": 224,
       "h": 140,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "action-key-gold",
+      "src": "blender/renders/action-key-gold.png",
       "file": "action-key-gold.webp",
       "w": 224,
       "h": 140,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     },
     {
       "name": "action-key-navy",
+      "src": "blender/renders/action-key-navy.png",
       "file": "action-key-navy.webp",
       "w": 224,
       "h": 140,
+      "fit": "contain",
+      "quality": 0.86,
       "source": "blender-cycles"
     }
   ]

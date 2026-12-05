@@ -504,13 +504,24 @@ export function createGameState(options = {}) {
   function jumpToFirstClash() {
     const slot = getActiveSlot();
     if (!slot) return { ok: false, reason: 'inactive' };
+    const rt = ensureRuntimePuzzle(save.activeSlotIndex);
+    const givens = rt?.givens || null;
     const conflicts = computeVisibleConflicts(slot.grid, slot.mode);
+    let fallbackGivenClash = -1;
     for (let i = 0; i < CELL_COUNT; i++) {
       if (conflicts.cells[i] !== 0) {
-        ui.selectedCell = i;
-        ui.selectionSource = 'user';
-        return { ok: true, cell: i, kind: 'duplicate' };
+        if (!givens || (givens[i] | 0) === 0) {
+          ui.selectedCell = i;
+          ui.selectionSource = 'user';
+          return { ok: true, cell: i, kind: 'duplicate' };
+        }
+        if (fallbackGivenClash < 0) fallbackGivenClash = i;
       }
+    }
+    if (fallbackGivenClash >= 0) {
+      ui.selectedCell = fallbackGivenClash;
+      ui.selectionSource = 'user';
+      return { ok: true, cell: fallbackGivenClash, kind: 'duplicate' };
     }
     if (
       ui.activeHint
@@ -540,6 +551,7 @@ export function createGameState(options = {}) {
       flag = {
         everAssisted: false,
         everRestarted: false,
+        everSolved: false,
         clippingClaimed: false,
         updatedAt: nowFn(),
       };
@@ -671,6 +683,8 @@ export function createGameState(options = {}) {
       proofreadCount: 0,
       boxEvents: new Array(9).fill(0),
       solved: false,
+      practiceReplay: false,
+      newlyUnlockedClippingId: null,
       moveCount: 0,
       updatedAt: now,
     };
@@ -934,6 +948,8 @@ export function createGameState(options = {}) {
     slot.restarted = true;
     slot.boxEvents = new Array(9).fill(0);
     slot.solved = false;
+    slot.practiceReplay = false;
+    slot.newlyUnlockedClippingId = null;
     slot.moveCount = 0;
     slot.updatedAt = nowFn();
 
@@ -1016,7 +1032,9 @@ export function createGameState(options = {}) {
 
     const lockKey = isDaily ? `${slot.dateKey}|${slot.tier}` : null;
     const alreadyLocked = Boolean(lockKey && ledger.dailyFirstFinishLock[lockKey]);
-    const practiceReplay = alreadyLocked;
+    // W6-S3-04: Track monotonic everSolved so Free Issues and Alpha Fault Primer (#513) replays
+    // log honestly as Practice Replay without inflating totalSolves or veinSolves.
+    const practiceReplay = Boolean(alreadyLocked || flag.everSolved);
 
     if (!practiceReplay) {
       ledger.totalSolves += 1;
@@ -1053,6 +1071,9 @@ export function createGameState(options = {}) {
       }
     }
 
+    flag.everSolved = true;
+    flag.updatedAt = now;
+
     // Press Clipping award strictly gated on !attemptFlags[id].clippingClaimed (R10, W6-P-N02)
     let newlyUnlockedClipping = null;
     if (!flag.clippingClaimed && !save.clippings.claimedInstanceIds.includes(slot.puzzleInstanceId)) {
@@ -1069,6 +1090,10 @@ export function createGameState(options = {}) {
         save.clippings.unlocked.sort((a, b) => a - b);
       }
     }
+
+    // W6-P-N05 (CD-WF6-19): Persist solved replay/clipping metadata on the slot across reloads
+    slot.practiceReplay = practiceReplay;
+    slot.newlyUnlockedClippingId = newlyUnlockedClipping;
 
     const badges = [];
     if (practiceReplay) badges.push('Practice Replay');
@@ -1093,6 +1118,7 @@ export function createGameState(options = {}) {
       proofreadCount: slot.proofreadCount,
       badges,
       newlyUnlockedClipping,
+      newlyUnlockedClippingId: newlyUnlockedClipping,
       boxEvents: slot.boxEvents.slice(),
     };
     return ui.lastCompletion;
@@ -1207,6 +1233,7 @@ export function createGameState(options = {}) {
     slot.manualNotes[cell] = next;
     slot.moveCount += 1;
     slot.updatedAt = nowFn();
+    save.prefs.notesToggledEver = true;
     clearActiveConsultOnMutation();
     pushUndo(slot, { k: 'n', c: cell, p: prev, n: next });
     refreshCleanSnapshotIfClean(slot);
@@ -1348,20 +1375,37 @@ export function createGameState(options = {}) {
     });
     if (!delta.applied) return { ok: false, reason: 'noop' };
 
-    if (hint.stage0Kind === 'ok') {
+    // W6-S3-02 (CD-WF6-20): Defense-in-depth — Stage-0B stale_notes must NEVER add unseen candidate bits,
+    // and any hint path that adds unseen candidates must mark the attempt assisted.
+    let addedUnseenCandidates = delta.noteChanges.some((ch) => ((ch.next & ~ch.prev) & ALL_DIGITS_MASK) !== 0);
+    if (hint.stage0Kind === 'stale_notes' && addedUnseenCandidates) {
+      for (let i = 0; i < delta.noteChanges.length; i++) {
+        const ch = delta.noteChanges[i];
+        const prunedOnly = (ch.prev & ch.next) & ALL_DIGITS_MASK;
+        slot.manualNotes[ch.cell] = prunedOnly;
+        ch.next = prunedOnly;
+      }
+      delta.noteChanges = delta.noteChanges.filter((ch) => ch.next !== ch.prev);
+      addedUnseenCandidates = false;
+      if (delta.noteChanges.length === 0) return { ok: false, reason: 'noop' };
+    }
+
+    if (hint.stage0Kind === 'ok' || addedUnseenCandidates) {
       markAssisted(slot);
-      if (!ui.activeHint.countedExplain) {
-        slot.hintsUsed += 1;
-        ui.activeHint.countedExplain = true;
-      }
-      for (const ch of delta.gridChanges) {
-        slot.boxEvents[CELL_BOX[ch.cell]] = 2;
-        ui.proofreadErrors[ch.cell] = 0;
-      }
-      for (const ch of delta.elimMaskChanges) slot.boxEvents[CELL_BOX[ch.cell]] = 2;
-      if (!slot.firstMoveArmed && delta.gridChanges.length > 0) {
-        slot.firstMoveArmed = true;
-        startTimerIfEligible();
+      if (hint.stage0Kind === 'ok') {
+        if (!ui.activeHint.countedExplain) {
+          slot.hintsUsed += 1;
+          ui.activeHint.countedExplain = true;
+        }
+        for (const ch of delta.gridChanges) {
+          slot.boxEvents[CELL_BOX[ch.cell]] = 2;
+          ui.proofreadErrors[ch.cell] = 0;
+        }
+        for (const ch of delta.elimMaskChanges) slot.boxEvents[CELL_BOX[ch.cell]] = 2;
+        if (!slot.firstMoveArmed && delta.gridChanges.length > 0) {
+          slot.firstMoveArmed = true;
+          startTimerIfEligible();
+        }
       }
     }
 
@@ -1381,7 +1425,13 @@ export function createGameState(options = {}) {
 
     const post = evaluateSensoryPost(slot, pre, delta.gridChanges.length > 0);
     persistNow();
-    return { ok: true, delta, completion: post.completion, events: post.events };
+    return {
+      ok: true,
+      delta,
+      targetNotesWereEmpty: Boolean(delta.targetNotesWereEmpty),
+      completion: post.completion,
+      events: post.events,
+    };
   }
 
   function dismissConsultDock() {
@@ -1601,20 +1651,53 @@ export function createGameState(options = {}) {
     }
   }
 
+  function extractUndoRedoCells(prevGrid, prevNotes, prevSmudges, slot, frame) {
+    const cells = [];
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (
+        prevGrid[i] !== slot.grid[i]
+        || prevNotes[i] !== slot.manualNotes[i]
+        || prevSmudges[i] !== slot.smudges[i]
+      ) {
+        cells.push(i);
+      }
+    }
+    if (cells.length === 0 && frame) {
+      if (Number.isInteger(frame.c) && frame.c >= 0 && frame.c < CELL_COUNT) {
+        cells.push(frame.c);
+      } else if (Array.isArray(frame.e) && frame.e.length > 0) {
+        const seen = new Set();
+        for (let i = 0; i < frame.e.length; i++) {
+          const c = frame.e[i] && frame.e[i].cell;
+          if (Number.isInteger(c) && c >= 0 && c < CELL_COUNT && !seen.has(c)) {
+            seen.add(c);
+            cells.push(c);
+          }
+        }
+        cells.sort((a, b) => a - b);
+      }
+    }
+    return cells;
+  }
+
   function undo() {
     const slot = getActiveSlot();
     if (!slot || slot.solved || slot.undoStack.length === 0) return { ok: false, reason: 'empty_undo' };
     flushWallClockTimer();
     const pre = captureSensoryPre(slot);
+    const prevGrid = slot.grid.slice();
+    const prevNotes = slot.manualNotes.slice();
+    const prevSmudges = slot.smudges.slice();
     const frame = slot.undoStack.pop();
     applyUndoFrame(slot, frame, false);
+    const cells = extractUndoRedoCells(prevGrid, prevNotes, prevSmudges, slot, frame);
     clearActiveConsultOnMutation();
     slot.redoStack.push(frame);
     slot.updatedAt = nowFn();
     refreshCleanSnapshotIfClean(slot);
     const post = evaluateSensoryPost(slot, pre, false);
     persistNow();
-    return { ok: true, frame, events: post.events };
+    return { ok: true, frame, cells, events: post.events };
   }
 
   function redo() {
@@ -1622,15 +1705,36 @@ export function createGameState(options = {}) {
     if (!slot || slot.solved || slot.redoStack.length === 0) return { ok: false, reason: 'empty_redo' };
     flushWallClockTimer();
     const pre = captureSensoryPre(slot);
+    const prevGrid = slot.grid.slice();
+    const prevNotes = slot.manualNotes.slice();
+    const prevSmudges = slot.smudges.slice();
     const frame = slot.redoStack.pop();
     applyUndoFrame(slot, frame, true);
+    const cells = extractUndoRedoCells(prevGrid, prevNotes, prevSmudges, slot, frame);
     clearActiveConsultOnMutation();
     slot.undoStack.push(frame);
     slot.updatedAt = nowFn();
     refreshCleanSnapshotIfClean(slot);
     const post = evaluateSensoryPost(slot, pre, false);
     persistNow();
-    return { ok: true, frame, events: post.events };
+    return { ok: true, frame, cells, events: post.events };
+  }
+
+  function setPencilMode(active) {
+    ui.pencilMode = Boolean(active);
+    if (ui.pencilMode && !save.prefs.notesToggledEver) {
+      save.prefs.notesToggledEver = true;
+      persistNow();
+    }
+    return { ok: true, pencilMode: ui.pencilMode, notesToggledEver: Boolean(save.prefs.notesToggledEver) };
+  }
+
+  function markNotesToggled() {
+    if (!save.prefs.notesToggledEver) {
+      save.prefs.notesToggledEver = true;
+      persistNow();
+    }
+    return { ok: true, notesToggledEver: true };
   }
 
   function setPrefs(patch) {
@@ -1641,7 +1745,11 @@ export function createGameState(options = {}) {
       const prevPN = save.prefs.pureNewsprint;
       const nextPN = Boolean(patch.pureNewsprint);
       save.prefs.pureNewsprint = nextPN;
-      if (nextPN) save.prefs.autoCheck = false;
+      if (nextPN) {
+        save.prefs.autoCheck = false;
+        // W6-P-N04 (CD-WF6-20): Clear stale answer-key proofread carets when enabling Pure Newsprint
+        ui.proofreadErrors.fill(0);
+      }
       if (slot && !slot.solved) {
         if (!prevPN && nextPN) {
           // W6-S3-02: Switching Standard -> Pure Newsprint mid-solve atomically bakes visible derived notes
@@ -1689,18 +1797,32 @@ export function createGameState(options = {}) {
     if ('autoCheck' in patch) {
       const nextAuto = save.prefs.pureNewsprint ? false : Boolean(patch.autoCheck);
       save.prefs.autoCheck = nextAuto;
-      if (nextAuto && slot && !slot.solved) {
-        const rt = ensureRuntimePuzzle(save.activeSlotIndex);
-        const sol = readSolution(save.activeSlotIndex, 'auto_check');
-        markAssisted(slot);
+      if (!nextAuto) {
+        // W6-P-N04 (CD-WF6-20): Clear stale proofread carets whenever Auto-Check is disabled
         ui.proofreadErrors.fill(0);
+      } else if (slot && !slot.solved) {
+        const rt = ensureRuntimePuzzle(save.activeSlotIndex);
+        let hasPlayerDigit = false;
         for (let i = 0; i < CELL_COUNT; i++) {
-          if (rt.givens[i] === 0 && slot.grid[i] !== 0 && slot.grid[i] !== sol[i]) {
-            ui.proofreadErrors[i] = 1;
+          if (rt.givens[i] === 0 && (slot.grid[i] | 0) !== 0) {
+            hasPlayerDigit = true;
+            break;
+          }
+        }
+        ui.proofreadErrors.fill(0);
+        // W6-S3-05: At Move 0 (zero player-placed digits), defer readSolution & Clean-Ink forfeiture until placeDigit
+        if (hasPlayerDigit) {
+          const sol = readSolution(save.activeSlotIndex, 'auto_check');
+          markAssisted(slot);
+          for (let i = 0; i < CELL_COUNT; i++) {
+            if (rt.givens[i] === 0 && slot.grid[i] !== 0 && slot.grid[i] !== sol[i]) {
+              ui.proofreadErrors[i] = 1;
+            }
           }
         }
       }
     }
+    if ('notesToggledEver' in patch) save.prefs.notesToggledEver = Boolean(patch.notesToggledEver);
     if (patch.theme === 'daylight' || patch.theme === 'night_lamp') save.prefs.theme = patch.theme;
     if ('highContrast' in patch) save.prefs.highContrast = Boolean(patch.highContrast);
     if ('largePrint' in patch) save.prefs.largePrint = Boolean(patch.largePrint);
@@ -1928,6 +2050,19 @@ export function createGameState(options = {}) {
       drawerAutoPaused: ui.drawerAutoPaused,
       paused: ui.paused,
       solved: slot ? slot.solved : false,
+      moveCount: slot ? slot.moveCount : 0,
+      practiceReplay: Boolean(
+        (slot && slot.practiceReplay)
+        || (ui.lastCompletion && slot && ui.lastCompletion.puzzleInstanceId === slot.puzzleInstanceId && ui.lastCompletion.practiceReplay),
+      ),
+      newlyUnlockedClippingId: (slot && slot.newlyUnlockedClippingId !== undefined && slot.newlyUnlockedClippingId !== null)
+        ? slot.newlyUnlockedClippingId
+        : (
+          ui.lastCompletion && slot && ui.lastCompletion.puzzleInstanceId === slot.puzzleInstanceId
+            ? (ui.lastCompletion.newlyUnlockedClippingId ?? ui.lastCompletion.newlyUnlockedClipping ?? null)
+            : null
+        ),
+      notesToggledEver: Boolean(save.prefs && save.prefs.notesToggledEver),
       elapsedMs: slot ? slot.elapsedMs : 0,
       timerRunning: ui.timerRunning,
       firstMoveArmed: slot ? slot.firstMoveArmed : false,
@@ -1993,6 +2128,8 @@ export function createGameState(options = {}) {
     jumpToClash: jumpToFirstClash,
     undo,
     redo,
+    setPencilMode,
+    markNotesToggled,
     setPrefs,
     enterDesk,
     leaveDesk,

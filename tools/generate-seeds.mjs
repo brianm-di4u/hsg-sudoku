@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Wave-5 Targeted Seed-Bank Curator (W6-S3-06 / CD-WF6-18).
-// Re-curates classic/easy, vein/easy (33-38 givens, median >= 34), classic/medium (postCrux <= 18),
-// and classic/hard (balanced Subsets / X-Wing / 2-String Kite / capped Skyscraper <= 28%) while
-// preserving 513/513 DLX-unique, 257/257 True Vein Necessity, 513/513 distinct canonical solved grids,
-// minBucketHamming >= 20, ladder === 0, 10-perm invariance, and 100% zero-note Stage-3 Hint convergence.
+// Wave-6 Targeted Seed-Bank Curator (W6-S3-06 / CD-WF6-18).
+// Default mode preserves verified Wave-5 buckets (classic/easy, classic/medium, classic/hard,
+// vein/easy, vein/medium, vein/expert, intro#513) and re-curates classic/expert (>= 8/64 Simple Coloring,
+// >= 8/64 Swordfish/Empty Rectangle) + vein/hard (broader Subsets / X-Wing / Vein-Claiming balance,
+// capping vein_two_string_kite & vein_skyscraper). Pass --all to re-curate all 6 curated buckets.
+// Preserves 513/513 DLX-unique, 257/257 True Vein Necessity, 513/513 distinct canonical solved grids,
+// minBucketHamming >= 25, ladder === 0, 10-perm invariance, and 100% zero-note Stage-3 Hint convergence.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +41,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKED_PATH = path.join(ROOT, 'src', 'data', 'seeds-packed.js');
 
 const TARGET_PER_TIER = 64;
-const MIN_HAMMING = 20;
+const MIN_HAMMING = 25;
 
 function relabelFirstAppearance(grid) {
   const map = new Uint8Array(10);
@@ -621,6 +623,417 @@ function harvestClassicHardDiverse(dedup, rng) {
   return { packed, grids, trials: trials + coreTrials, counts };
 }
 
+function smartTrimVeinHard(gridInput, sol, maxPostCrux, minT1, maxGivens, baseRes, rng, keepFn, preferDropVeinTurbot = false) {
+  let curRes = baseRes;
+  const g = Uint8Array.from(gridInput);
+  const vTurbotCount = (r) => (r.techniquesUsed.vein_two_string_kite || 0) + (r.techniquesUsed.vein_skyscraper || 0);
+  for (let pass = 0; pass < 2; pass++) {
+    let improved = false;
+    const empties = [];
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (g[i] === 0 && !IS_VEIN_CELL[i]) empties.push(i);
+    }
+    const order = rng.shuffled(empties);
+    for (let k = 0; k < order.length; k++) {
+      if (curRes.givenCount >= maxGivens) break;
+      const curVT = vTurbotCount(curRes);
+      const needPc = curRes.postCruxSingles > maxPostCrux;
+      const needT1 = curRes.turn1Singles < minT1;
+      const wantDropVT = preferDropVeinTurbot && curVT > 0;
+      if (!needPc && !needT1 && !wantDropVT) return { grid: g, res: curRes };
+      const idx = order[k];
+      g[idx] = sol[idx];
+      if (countSolutionsMvr(g, 'classic', 2) < 2) {
+        g[idx] = 0;
+        continue;
+      }
+      const nxt = solveHuman(g, 'vein');
+      if (
+        nxt.solved
+        && nxt.maxTier === 3
+        && nxt.veinSteps >= 2
+        && nxt.maxVeinTier >= 2
+        && (!keepFn || keepFn(nxt))
+      ) {
+        const nxtVT = vTurbotCount(nxt);
+        const pcBetter = needPc && nxt.postCruxSingles < curRes.postCruxSingles;
+        const t1Better = needT1 && nxt.turn1Singles > curRes.turn1Singles && nxt.postCruxSingles <= Math.max(maxPostCrux + 2, curRes.postCruxSingles);
+        const vtBetter = wantDropVT && nxtVT < curVT && nxt.postCruxSingles <= Math.max(maxPostCrux, curRes.postCruxSingles);
+        if (pcBetter || t1Better || vtBetter) {
+          curRes = nxt;
+          improved = true;
+          continue;
+        }
+      }
+      g[idx] = 0;
+    }
+    if (!improved) break;
+  }
+  return { grid: g, res: curRes };
+}
+
+function harvestClassicExpertDiverse(dedup, rng) {
+  const packed = [];
+  const grids = [];
+  // Wave-6 W6-S3-06 balanced Classic Expert diversity (64 seeds):
+  //   - simple_coloring:  12 seeds (>= 8/64 hard quota)
+  //   - swordfish:        10 seeds (combined SF + ER = 20/64, well above >= 8/64 quota)
+  //   - empty_rectangle:  10 seeds
+  //   - xyz_wing:         10 seeds
+  //   - xy_wing:          12 seeds
+  //   - w_wing:           10 seeds
+  const TARGETS = {
+    simple_coloring: 12,
+    swordfish: 10,
+    empty_rectangle: 10,
+    xyz_wing: 10,
+    xy_wing: 12,
+    w_wing: 10,
+  };
+  const counts = {
+    simple_coloring: 0,
+    swordfish: 0,
+    empty_rectangle: 0,
+    xyz_wing: 0,
+    xy_wing: 0,
+    w_wing: 0,
+  };
+
+  let trials = 0;
+  const maxTrials = 120000;
+  const t0 = performance.now();
+
+  const pickWantedSlot = (t) => {
+    if ((t.simple_coloring || 0) > 0 && counts.simple_coloring < TARGETS.simple_coloring) return 'simple_coloring';
+    if ((t.swordfish || 0) > 0 && counts.swordfish < TARGETS.swordfish) return 'swordfish';
+    if ((t.empty_rectangle || 0) > 0 && counts.empty_rectangle < TARGETS.empty_rectangle) return 'empty_rectangle';
+    if ((t.xyz_wing || 0) > 0 && counts.xyz_wing < TARGETS.xyz_wing) return 'xyz_wing';
+    if ((t.xy_wing || 0) > 0 && counts.xy_wing < TARGETS.xy_wing) return 'xy_wing';
+    if ((t.w_wing || 0) > 0 && counts.w_wing < TARGETS.w_wing) return 'w_wing';
+    return null;
+  };
+
+  const tryPeelAndAccept = (gStart, sol, rStart, slot) => {
+    const keepTech = (r) => (r.techniquesUsed[slot] || 0) > 0;
+    const g = Uint8Array.from(gStart);
+    let cur = rStart;
+
+    // First trim if postCrux > 22 or turn1Singles < 2
+    if (cur.postCruxSingles > 22 || cur.turn1Singles < 2) {
+      const trimmed = smartTrimClassic(g, sol, 4, 22, 2, 34, cur, rng, keepTech, false);
+      g.set(trimmed.grid);
+      cur = trimmed.res;
+    }
+    if (!cur.solved || cur.maxTier !== 4 || cur.postCruxSingles > 22 || cur.turn1Singles < 2 || !keepTech(cur)) {
+      return false;
+    }
+
+    // Peel outer givens down to natural Expert density (24..29 givens) while strictly preserving slot technique
+    const targetG = 24 + (packed.length % 6);
+    if (cur.givenCount > targetG) {
+      const filled = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (g[i] !== 0) filled.push(i);
+      for (const idx of rng.shuffled(filled)) {
+        if (cur.givenCount <= targetG) break;
+        const sv = g[idx];
+        g[idx] = 0;
+        if (countSolutionsMvr(g, 'classic', 2) !== 1) { g[idx] = sv; continue; }
+        const nxt = solveHuman(g, 'classic');
+        if (nxt.solved && nxt.maxTier === 4 && nxt.postCruxSingles <= 22 && nxt.turn1Singles >= 2 && keepTech(nxt)) {
+          cur = nxt;
+        } else {
+          g[idx] = sv;
+        }
+      }
+    }
+    if (cur.givenCount > 33) return false;
+
+    const enc = verifyAndAccept(g, 'classic', 4, cur, dedup, grids, rng);
+    if (!enc) return false;
+    packed.push(enc);
+    counts[slot]++;
+    return true;
+  };
+
+  while (packed.length < TARGET_PER_TIER && trials < maxTrials) {
+    trials++;
+    const sol = generateSolvedGrid('classic', rng);
+    const g = Uint8Array.from(sol);
+    const needRare = counts.simple_coloring < TARGETS.simple_coloring
+      || counts.swordfish < TARGETS.swordfish
+      || counts.empty_rectangle < TARGETS.empty_rectangle;
+
+    // 4/5-digit core carving yields Simple Coloring, Swordfish & Empty Rectangle 20x faster than full random carve
+    const numD = needRare ? ((trials % 3 === 0) ? 4 : 5) : ((trials % 2 === 0) ? 6 : 9);
+    const ds = new Set(rng.shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, numD));
+    const pool = [];
+    for (let i = 0; i < CELL_COUNT; i++) if (ds.has(sol[i])) pool.push(i);
+    for (const idx of rng.shuffled(pool)) {
+      const sv = g[idx];
+      g[idx] = 0;
+      if (countSolutionsMvr(g, 'classic', 2) !== 1) g[idx] = sv;
+    }
+
+    const r = solveHuman(g, 'classic');
+    if (r.solved && r.maxTier === 4) {
+      const slot = pickWantedSlot(r.techniquesUsed);
+      if (slot && r.postCruxSingles <= 34) {
+        if (tryPeelAndAccept(g, sol, r, slot)) continue;
+      }
+    } else if (!r.solved && needRare) {
+      // Lightweight 1-clue escalation on stalled core boards
+      const emps = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (g[i] === 0) emps.push(i);
+      for (const idx of rng.shuffled(emps).slice(0, 6)) {
+        g[idx] = sol[idx];
+        const r1 = solveHuman(g, 'classic');
+        if (r1.solved && r1.maxTier === 4 && r1.postCruxSingles <= 34) {
+          const slot = pickWantedSlot(r1.techniquesUsed);
+          if (slot && tryPeelAndAccept(g, sol, r1, slot)) {
+            g[idx] = 0;
+            break;
+          }
+        }
+        g[idx] = 0;
+      }
+    }
+
+    if (trials % 4000 === 0) {
+      console.log(`  [CLASSIC/EXPERT] trial=${trials} n=${packed.length}/64 (${((performance.now() - t0) / 1000).toFixed(1)}s) counts=${JSON.stringify(counts)}`);
+    }
+  }
+
+  if (packed.length !== TARGET_PER_TIER) {
+    throw new Error(`classic/expert harvested ${packed.length}/${TARGET_PER_TIER} in ${trials} trials (counts=${JSON.stringify(counts)})`);
+  }
+  return { packed, grids, trials, counts };
+}
+
+function harvestVeinHardDiverse(dedup, rng) {
+  const packed = [];
+  const grids = [];
+  // Wave-6 W6-S3-06 balanced Thermal Vein Hard diversity (64 seeds):
+  //   - pure_subsets  (Triples/Quads, ZERO vein_two_string_kite & ZERO vein_skyscraper):  2 seeds
+  //   - pure_xwing    (X-Wing, ZERO vein_two_string_kite & ZERO vein_skyscraper):        14 seeds
+  //   - pure_other    (Classic Kite/Skyscraper + Vein T2/Claiming, ZERO Vein Turbot):   18 seeds
+  //   - vein_claiming (locked_candidates_vein_claiming + Hard, capped Vein Turbot):     10 seeds
+  //   - mixed_subsets (Triples/Quads + Vein T2/T3, capped Vein Turbot):                 14 seeds
+  //   - vein_turbot   (maxVeinTier===3 showcase: Vein Kite/Skyscraper):                  6 seeds
+  // Hard caps: total vein_two_string_kite <= 30/64 & total vein_skyscraper <= 26/64 (down from 60 & 55!).
+  const TARGETS = {
+    pure_subsets: 2,
+    pure_xwing: 14,
+    pure_other: 18,
+    vein_claiming: 10,
+    mixed_subsets: 14,
+    vein_turbot: 6,
+  };
+  const MAX_TOTAL_VKITE = 30;
+  const MAX_TOTAL_VSKY = 26;
+
+  const counts = {
+    pure_subsets: 0,
+    pure_xwing: 0,
+    pure_other: 0,
+    vein_claiming: 0,
+    mixed_subsets: 0,
+    vein_turbot: 0,
+    totalVKite: 0,
+    totalVSky: 0,
+    totalSubsets: 0,
+    totalXW: 0,
+    totalVClaim: 0,
+  };
+
+  const hasSubset = (t) => (
+    (t.naked_triple || 0) + (t.hidden_triple || 0) + (t.naked_quad || 0)
+    + (t.naked_triple_vein || 0) + (t.hidden_triple_vein || 0) + (t.naked_quad_vein || 0)
+  ) > 0;
+  const hasVTurbot = (t) => (t.vein_two_string_kite || 0) > 0 || (t.vein_skyscraper || 0) > 0;
+
+  let trials = 0;
+  const maxTrials = 80000;
+  const t0 = performance.now();
+
+  const tryAcceptVeinHard = (grid, sol, res) => {
+    if (!res.solved || res.maxTier !== 3 || res.veinSteps < 2 || res.maxVeinTier < 2) return false;
+    if (res.postCruxSingles > 36) return false;
+    const t = res.techniquesUsed;
+    const sub = hasSubset(t);
+    const xw = (t.x_wing || 0) > 0;
+    const vClaim = (t.locked_candidates_vein_claiming || 0) > 0;
+    const vt = hasVTurbot(t);
+
+    let slot = null;
+    let keepFn = null;
+    let preferDropVT = false;
+
+    if (sub && counts.pure_subsets < TARGETS.pure_subsets) {
+      slot = 'pure_subsets';
+      keepFn = (r) => hasSubset(r.techniquesUsed);
+      preferDropVT = true;
+    } else if (xw && counts.pure_xwing < TARGETS.pure_xwing) {
+      slot = 'pure_xwing';
+      keepFn = (r) => (r.techniquesUsed.x_wing || 0) > 0;
+      preferDropVT = true;
+    } else if (!vt && counts.pure_other < TARGETS.pure_other) {
+      slot = 'pure_other';
+      keepFn = (r) => !hasVTurbot(r.techniquesUsed);
+    } else if (vClaim && counts.vein_claiming < TARGETS.vein_claiming) {
+      slot = 'vein_claiming';
+      keepFn = (r) => (r.techniquesUsed.locked_candidates_vein_claiming || 0) > 0;
+      preferDropVT = true;
+    } else if (sub && counts.mixed_subsets < TARGETS.mixed_subsets) {
+      slot = 'mixed_subsets';
+      keepFn = (r) => hasSubset(r.techniquesUsed);
+      preferDropVT = true;
+    } else if (res.maxVeinTier >= 3 && counts.vein_turbot < TARGETS.vein_turbot) {
+      slot = 'vein_turbot';
+      keepFn = (r) => r.maxVeinTier >= 3;
+    } else {
+      return false;
+    }
+
+    const trimmed = smartTrimVeinHard(grid, sol, 22, 2, 36, res, rng, keepFn, preferDropVT);
+    const g = Uint8Array.from(trimmed.grid);
+    let r = trimmed.res;
+
+    // Peel excess givens (> 33) when harvesting from 5-digit core
+    if (r.givenCount > 33) {
+      const targetG = 27 + (packed.length % 5);
+      const filled = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (g[i] !== 0 && !IS_VEIN_CELL[i]) filled.push(i);
+      for (const idx of rng.shuffled(filled)) {
+        if (r.givenCount <= targetG) break;
+        const sv = g[idx];
+        g[idx] = 0;
+        if (countSolutionsMvr(g, 'vein', 2) !== 1) { g[idx] = sv; continue; }
+        const nxt = solveHuman(g, 'vein');
+        if (
+          nxt.solved && nxt.maxTier === 3 && nxt.veinSteps >= 2 && nxt.maxVeinTier >= 2
+          && nxt.postCruxSingles <= 22 && nxt.turn1Singles >= 2 && keepFn(nxt)
+          && (!preferDropVT || !hasVTurbot(nxt.techniquesUsed) || hasVTurbot(r.techniquesUsed))
+        ) {
+          r = nxt;
+        } else {
+          g[idx] = sv;
+        }
+      }
+    }
+
+    if (!r.solved || r.maxTier !== 3 || r.veinSteps < 2 || r.maxVeinTier < 2 || r.turn1Singles < 2 || r.postCruxSingles > 22 || r.givenCount > 36) {
+      return false;
+    }
+    if (!keepFn(r)) return false;
+
+    const finalT = r.techniquesUsed;
+    const finalVT = hasVTurbot(finalT);
+    const finalVKite = (finalT.vein_two_string_kite || 0) > 0;
+    const finalVSky = (finalT.vein_skyscraper || 0) > 0;
+
+    if (slot === 'pure_subsets' && finalVT) {
+      if (counts.mixed_subsets < TARGETS.mixed_subsets) slot = 'mixed_subsets';
+      else return false;
+    } else if (slot === 'pure_xwing' && finalVT) {
+      return false;
+    } else if (slot === 'pure_other' && finalVT) {
+      return false;
+    }
+
+    if (finalVKite && counts.totalVKite >= MAX_TOTAL_VKITE) return false;
+    if (finalVSky && counts.totalVSky >= MAX_TOTAL_VSKY) return false;
+
+    const enc = verifyAndAccept(g, 'vein', 3, r, dedup, grids, rng);
+    if (!enc) return false;
+
+    packed.push(enc);
+    counts[slot]++;
+    if (finalVKite) counts.totalVKite++;
+    if (finalVSky) counts.totalVSky++;
+    if (hasSubset(finalT)) counts.totalSubsets++;
+    if ((finalT.x_wing || 0) > 0) counts.totalXW++;
+    if ((finalT.locked_candidates_vein_claiming || 0) > 0) counts.totalVClaim++;
+    return true;
+  };
+
+  while (packed.length < TARGET_PER_TIER && trials < maxTrials) {
+    trials++;
+    const sol = generateSolvedGrid('vein', rng);
+    const rect = findVeinDeadlyRect(sol, rng);
+    if (!rect) continue;
+
+    const g = Uint8Array.from(sol);
+    const used = new Uint8Array(CELL_COUNT);
+    const order = [];
+    for (const c of rect) { order.push(c); used[c] = 1; }
+
+    const needPureXW = counts.pure_xwing < TARGETS.pure_xwing;
+    const onlyNeedPureSubsets = counts.pure_subsets < TARGETS.pure_subsets
+      && counts.pure_xwing >= TARGETS.pure_xwing
+      && counts.pure_other >= TARGETS.pure_other
+      && counts.vein_claiming >= TARGETS.vein_claiming
+      && counts.mixed_subsets >= TARGETS.mixed_subsets
+      && counts.vein_turbot >= TARGETS.vein_turbot;
+    const useDigitCore = needPureXW && (trials % 3 === 0);
+
+    if (useDigitCore) {
+      // 5-digit core + deadly rect quickly produces pure X-Wing & Vein-Claiming boards!
+      const ds = new Set(rng.shuffled([1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, 5));
+      const pool = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (!used[i] && ds.has(sol[i])) pool.push(i);
+      for (const c of rng.shuffled(pool)) order.push(c);
+    } else {
+      // Keep 5-7 M_alpha givens when hunting pure zero-Vein-Turbot subsets/X-Wings/Claiming
+      const vRest = rng.shuffled(M_ALPHA_CELLS_SORTED.filter((c) => !used[c]));
+      const openV = onlyNeedPureSubsets
+        ? (1 + (trials % 2))
+        : ((counts.vein_turbot < TARGETS.vein_turbot && trials % 5 === 0) ? 5 : (1 + (trials % 3)));
+      for (let k = 0; k < Math.min(openV, vRest.length); k++) {
+        order.push(vRest[k]);
+        used[vRest[k]] = 1;
+      }
+      const outer = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (!used[i] && !IS_VEIN_CELL[i]) outer.push(i);
+      for (const c of rng.shuffled(outer)) order.push(c);
+    }
+
+    for (const idx of order) {
+      const sv = g[idx];
+      g[idx] = 0;
+      if (countSolutionsMvr(g, 'vein', 2) !== 1) g[idx] = sv;
+    }
+    if (countSolutionsMvr(g, 'classic', 2) < 2) continue;
+
+    const r = solveHuman(g, 'vein');
+    if (r.solved && r.maxTier === 3) {
+      if (tryAcceptVeinHard(g, sol, r)) continue;
+    } else if (!r.solved || r.maxTier === 4) {
+      const emps = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (g[i] === 0 && !IS_VEIN_CELL[i]) emps.push(i);
+      for (const idx of rng.shuffled(emps).slice(0, 8)) {
+        g[idx] = sol[idx];
+        if (countSolutionsMvr(g, 'classic', 2) >= 2) {
+          const r1 = solveHuman(g, 'vein');
+          if (r1.solved && r1.maxTier === 3 && tryAcceptVeinHard(g, sol, r1)) {
+            g[idx] = 0;
+            break;
+          }
+        }
+        g[idx] = 0;
+      }
+    }
+
+    if (trials % 2500 === 0) {
+      console.log(`  [VEIN/HARD] trial=${trials} n=${packed.length}/64 (${((performance.now() - t0) / 1000).toFixed(1)}s) counts=${JSON.stringify(counts)}`);
+    }
+  }
+
+  if (packed.length !== TARGET_PER_TIER) {
+    throw new Error(`vein/hard harvested ${packed.length}/${TARGET_PER_TIER} in ${trials} trials (counts=${JSON.stringify(counts)})`);
+  }
+  return { packed, grids, trials, counts };
+}
+
 function writePackedFile(banks, introPacked, ladderStep = 0) {
   const counts = {
     classic: {
@@ -761,6 +1174,7 @@ function writePackedFile(banks, introPacked, ladderStep = 0) {
 
 async function main() {
   const tStart = performance.now();
+  const reCurateAll = process.argv.includes('--all');
   const existing = await import(`file://${PACKED_PATH.replace(/\\/g, '/')}?t=${Date.now()}`);
   const introPacked = existing.PACKED_INTRO_ALPHA;
 
@@ -770,10 +1184,11 @@ async function main() {
     return out;
   };
 
-  // Preserve verified #513 Primer, classic/expert, vein/medium, vein/hard, vein/expert
-  const keptClassicExpert = splitPacked(existing.PACKED_BANKS.classic.expert);
+  const keptClassicEasy = splitPacked(existing.PACKED_BANKS.classic.easy);
+  const keptClassicMedium = splitPacked(existing.PACKED_BANKS.classic.medium);
+  const keptClassicHard = splitPacked(existing.PACKED_BANKS.classic.hard);
+  const keptVeinEasy = splitPacked(existing.PACKED_BANKS.vein.easy);
   const keptVeinMedium = splitPacked(existing.PACKED_BANKS.vein.medium);
-  const keptVeinHard = splitPacked(existing.PACKED_BANKS.vein.hard);
   const keptVeinExpert = splitPacked(existing.PACKED_BANKS.vein.expert);
 
   const seenGlobalSolutions = new Set();
@@ -790,40 +1205,64 @@ async function main() {
   };
 
   registerExisting(introPacked, 'vein', veinDedup);
-  for (const s of keptClassicExpert) registerExisting(s, 'classic', classicDedup);
   for (const s of keptVeinMedium) registerExisting(s, 'vein', veinDedup);
-  for (const s of keptVeinHard) registerExisting(s, 'vein', veinDedup);
   for (const s of keptVeinExpert) registerExisting(s, 'vein', veinDedup);
+  if (!reCurateAll) {
+    for (const s of keptClassicEasy) registerExisting(s, 'classic', classicDedup);
+    for (const s of keptClassicMedium) registerExisting(s, 'classic', classicDedup);
+    for (const s of keptClassicHard) registerExisting(s, 'classic', classicDedup);
+    for (const s of keptVeinEasy) registerExisting(s, 'vein', veinDedup);
+  }
 
-  const rng = createRng('hsg-sudoku|wave5|seed-curation-v1');
+  let classicEasyPacked = keptClassicEasy;
+  let classicMediumPacked = keptClassicMedium;
+  let classicHardPacked = keptClassicHard;
+  let veinEasyPacked = keptVeinEasy;
 
-  console.log('Harvesting classic/easy (33-38 givens, median >= 34)...');
-  const cEasy = harvestClassicEasy(classicDedup, rng);
-  console.log(`  Done classic/easy in ${cEasy.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
+  if (reCurateAll) {
+    const rngW5 = createRng('hsg-sudoku|wave5|seed-curation-v1');
+    console.log('Harvesting classic/easy (33-38 givens, median >= 34)...');
+    const cEasy = harvestClassicEasy(classicDedup, rngW5);
+    classicEasyPacked = cEasy.packed;
+    console.log(`  Done classic/easy in ${cEasy.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
 
-  console.log('Harvesting vein/easy (33-38 givens, median >= 34, True Vein Necessity)...');
-  const vEasy = harvestVeinEasy(veinDedup, rng);
-  console.log(`  Done vein/easy in ${vEasy.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
+    console.log('Harvesting vein/easy (33-38 givens, median >= 34, True Vein Necessity)...');
+    const vEasy = harvestVeinEasy(veinDedup, rngW5);
+    veinEasyPacked = vEasy.packed;
+    console.log(`  Done vein/easy in ${vEasy.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
 
-  console.log('Harvesting classic/medium (25-31 givens, postCrux <= 18)...');
-  const cMed = harvestClassicMedium(classicDedup, rng);
-  console.log(`  Done classic/medium in ${cMed.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
+    console.log('Harvesting classic/medium (25-31 givens, postCrux <= 18)...');
+    const cMed = harvestClassicMedium(classicDedup, rngW5);
+    classicMediumPacked = cMed.packed;
+    console.log(`  Done classic/medium in ${cMed.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
 
-  console.log('Harvesting classic/hard (diverse Subsets / X-Wing / 2-String Kite / capped Skyscraper)...');
-  const cHard = harvestClassicHardDiverse(classicDedup, rng);
-  console.log(`  Done classic/hard in ${cHard.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(cHard.counts)}`);
+    console.log('Harvesting classic/hard (diverse Subsets / X-Wing / 2-String Kite / capped Skyscraper)...');
+    const cHard = harvestClassicHardDiverse(classicDedup, rngW5);
+    classicHardPacked = cHard.packed;
+    console.log(`  Done classic/hard in ${cHard.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(cHard.counts)}`);
+  }
+
+  const rngW6 = createRng('hsg-sudoku|wave6|seed-curation-v1');
+
+  console.log('Harvesting classic/expert (diverse Simple Coloring / Swordfish / Empty Rectangle / Wings)...');
+  const cExp = harvestClassicExpertDiverse(classicDedup, rngW6);
+  console.log(`  Done classic/expert in ${cExp.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(cExp.counts)}`);
+
+  console.log('Harvesting vein/hard (diverse Subsets / X-Wing / Vein-Claiming / capped Vein Turbot)...');
+  const vHard = harvestVeinHardDiverse(veinDedup, rngW6);
+  console.log(`  Done vein/hard in ${vHard.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(vHard.counts)}`);
 
   const banks = {
     classic: {
-      easy: cEasy.packed,
-      medium: cMed.packed,
-      hard: cHard.packed,
-      expert: keptClassicExpert,
+      easy: classicEasyPacked,
+      medium: classicMediumPacked,
+      hard: classicHardPacked,
+      expert: cExp.packed,
     },
     vein: {
-      easy: vEasy.packed,
+      easy: veinEasyPacked,
       medium: keptVeinMedium,
-      hard: keptVeinHard,
+      hard: vHard.packed,
       expert: keptVeinExpert,
     },
   };

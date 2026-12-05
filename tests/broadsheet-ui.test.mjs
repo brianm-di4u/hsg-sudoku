@@ -612,9 +612,21 @@ export const tests = [
       t.expect(whisperUi.sr.includes('only one legal number'), 'Visit-1 whisper announces via #sr-polite');
       if (t.viewport === 'desktop') await t.shot('w6s201-visit1-whisper-desktop');
 
-      // Yields immediately on firstMoveArm (placing a digit or note)
-      await t.game('act', 'toggleNote', { cell: v1Desk.selectedCell, digit: 1 });
-      await t.game('act', 'placeDigit', { cell: v1Desk.selectedCell, digit: 1 });
+      // Yields immediately on firstMoveArm (placing a legal non-conflicting digit)
+      const legalDigit = await t.page.evaluate((idx) => {
+        const st = window.__game.getState();
+        const r = Math.floor(idx / 9), c = idx % 9;
+        const br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+        const used = new Set();
+        for (let k = 0; k < 9; k++) {
+          used.add(st.grid[r * 9 + k]);
+          used.add(st.grid[k * 9 + c]);
+          used.add(st.grid[(br + Math.floor(k / 3)) * 9 + (bc + (k % 3))]);
+        }
+        for (let d = 1; d <= 9; d++) if (!used.has(d)) return d;
+        return 1;
+      }, v1Desk.selectedCell);
+      await t.game('act', 'placeDigit', { cell: v1Desk.selectedCell, digit: legalDigit });
       const afterMove = await t.state();
       t.equal(afterMove.firstMoveArmed, true, 'First move arms edition');
       t.equal(afterMove.onboardingWhisper, null, 'ONBOARDING_WHISPER yields immediately on firstMoveArm');
@@ -826,7 +838,7 @@ export const tests = [
       t.expect(typoAudit.swState >= 11, `CD-WF5-03 .sw-state >= 11px (${typoAudit.swState}px)`);
       t.equal(typoAudit.hasCoarseKbdRule, true, 'CD-WF5-03 coarse-pointer media query hides .kbd-hint');
       if (t.viewport === 'desktop') {
-        t.expect(typoAudit.kbdHint >= 9.5 && typoAudit.kbdHint <= 10.5, `Desktop .kbd-hint calibrated to 9.5-10px (${typoAudit.kbdHint}px)`);
+        t.expect(typoAudit.kbdHint >= 11 && typoAudit.kbdHint <= 12, `Desktop .kbd-hint calibrated to >=11px WCAG floor (${typoAudit.kbdHint}px)`);
       }
 
       // 3. Pressroom SFX slider auditions with #2 graphite tap (sfx_inscribe_digit) in S5b, never sfx_ui_keycap

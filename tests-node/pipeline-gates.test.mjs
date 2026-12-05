@@ -29,8 +29,8 @@ function makeFixtureRepo() {
     path.join(dir, 'art-src/art.json'),
     `${JSON.stringify({
       items: [
-        { name: 'masthead-engraving', keyPaperLuma: true },
-        { name: 'veranda-table' },
+        { name: 'masthead-engraving', src: 'painted/masthead-engraving.jpg', keyPaperLuma: true },
+        { name: 'veranda-table', src: 'painted/veranda-table.jpg' },
       ],
     }, null, 2)}\n`,
   );
@@ -52,9 +52,9 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.equal(res.telemetry.vendor.fontBundled, true, 'OD-W1-01: Owner-approved Grenze Gotisch 700 must be bundled in vendor/');
   assert.equal(res.telemetry.vendor.mastheadFontStyle, 'hybrid', 'OD-W1-01: manifest.mastheadFontStyle must be hybrid');
 
-  // Gate 1: opaquePaperInteriorPx === 0 on all 5 woodcuts/plates + <=3584 KB WebPs (OD-W5-01) + 0 vendor/*.woff2
-  assert.equal(res.telemetry.assets.manifestAssetCount, 25);
-  assert.equal(res.telemetry.assets.woodcutCount, 5);
+  // Gate 1: opaquePaperInteriorPx === 0 on transparent woodcuts + <=3584 KB WebPs (OD-W5-01) + 0 vendor/*.woff2
+  assert.equal(res.telemetry.assets.manifestAssetCount, 24);
+  assert.equal(res.telemetry.assets.woodcutCount, 2);
   assert.equal(res.telemetry.assets.woodcutOpaquePaperMax, 0);
   assert.ok(res.telemetry.assets.webpTotalBytes > 0 && res.telemetry.assets.webpTotalBytes <= BUDGETS.webpTotalHardBytes);
 
@@ -78,7 +78,7 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.ok(res.telemetry.indexHtml.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
 
   const cliOut = execFileSync(process.execPath, [path.join(ROOT, 'tools/check-pipeline.mjs')], { encoding: 'utf8' });
-  assert.match(cliOut, /woodcuts=5 opaquePaper=0/);
+  assert.match(cliOut, /woodcuts=2 opaquePaper=0/);
   assert.match(cliOut, /cvd=544\/544/);
   assert.match(cliOut, /radial\[33\.\.62\]=0px-overlap/);
   assert.match(cliOut, /<=650\/750 KB, <=210 KB gz/);

@@ -725,41 +725,123 @@ test('W6-S3-01: Stage-0 Branch 1 detects observable contradictions ONLY (zero hi
   assert.equal(hNoOracle.isContradiction, false, 'Free Stage-0 must NEVER peek hidden solution[]');
 });
 
-test('W6-S3-01: Stage-0 Branch 2 repairs stale/incomplete manualNotes without modifying placements', () => {
-  // Case A: Full House at (0,8) deduces digit 9, but user wrote manualNotes[8] = {1,2} (missing 9!)
+test('W6-S3-02 (CD-WF6-20): Stage-0B protects Standard Snyder notes and is strictly prune-only (zero candidate injection)', () => {
+  // Case A: Standard mode visibly blank Snyder leftover (visible === 0) MUST NOT trigger stale_notes or inject 9!
   const g = new Uint8Array(81);
   for (let c = 0; c < 8; c++) g[c] = c + 1;
   const notes = new Uint16Array(81);
-  notes[8] = maskOf(1, 2); // peer-blocked AND missing 9!
-  const hStale = getSmartHint({ grid: g, manualNotes: notes, mode: 'classic' });
-  assert.equal(hStale.kind, 'stage0');
-  assert.equal(hStale.stage0Kind, 'stale_notes');
-  assert.equal(hStale.cleanInkSafe, true);
-  assert.deepEqual(hStale.cells, [8]);
+  notes[8] = maskOf(1, 2); // peer-blocked in Standard mode -> visible === 0!
+  assert.equal(detectStaleManualNotes(g, notes, 'classic', null, null, false), null, 'Standard mode ignores visible===0 Snyder leftovers');
+  const hStd = getSmartHint({ grid: g, manualNotes: notes, mode: 'classic', pureNewsprint: false });
+  assert.equal(hStd.stage0Kind, 'ok', 'Standard Snyder leftover must proceed directly to deductive Stage 1..3 hint');
+  assert.equal(hStd.kind, 'placement');
+  assert.equal(hStd.cleanInkSafe, false, 'CD-WF6-01: Stage-1 Nudge+ forfeits Clean Ink');
 
-  const gBefore = Uint8Array.from(g);
-  const delta = applyHintStep({ grid: g, manualNotes: notes, hint: hStale });
-  assert.equal(delta.applied, true);
-  assert.equal(delta.kind, 'repair_notes');
-  assert.deepEqual(g, gBefore, 'Note repair must NEVER alter board placements');
-  assert.ok((notes[8] & DIGIT_BIT[9]) !== 0, 'Repaired note must include valid candidate 9');
+  // Case B: Standard mode partial Snyder note (subset of legal candidates, missing some legal bits) is NEVER stale
+  const gPartial = new Uint8Array(81);
+  gPartial[0] = 1;
+  const notesPartial = new Uint16Array(81);
+  notesPartial[1] = maskOf(2); // legal candidates are {2..9}; missing {3..9} must NOT trigger stale_notes
+  assert.equal(detectStaleManualNotes(gPartial, notesPartial, 'classic', null, null, false), null);
 
-  // After repair, next getSmartHint proceeds cleanly to Stage 1..3 placement!
-  const hNext = getSmartHint({ grid: g, manualNotes: notes, mode: 'classic' });
-  assert.equal(hNext.stage0Kind, 'ok');
-  assert.equal(hNext.kind, 'placement');
-  assert.equal(hNext.cleanInkSafe, false, 'CD-WF6-01: Stage-1 Nudge+ forfeits Clean Ink');
+  // Case C: Standard mode visibly obsolete note (contradicts hintEliminatedMask) triggers prune-only repair
+  const elimStd = new Uint16Array(81);
+  elimStd[1] = maskOf(2);
+  notesPartial[1] = maskOf(2, 4);
+  const hPruneKeep = getSmartHint({ grid: gPartial, manualNotes: notesPartial, hintEliminatedMask: elimStd, mode: 'classic', pureNewsprint: false });
+  assert.equal(hPruneKeep.kind, 'stage0');
+  assert.equal(hPruneKeep.stage0Kind, 'stale_notes');
+  assert.equal(hPruneKeep.cleanInkSafe, true);
+  assert.equal(hPruneKeep.repairs[0].addedMask, 0, 'Stage-0B repair must never add candidate bits');
+  assert.equal(hPruneKeep.repairs[0].newMask, maskOf(4));
+  const gBefore = Uint8Array.from(gPartial);
+  const dKeep = applyHintStep({ grid: gPartial, manualNotes: notesPartial, hintEliminatedMask: elimStd, hint: hPruneKeep });
+  assert.equal(dKeep.applied, true);
+  assert.equal(dKeep.kind, 'repair_notes');
+  assert.deepEqual(gPartial, gBefore, 'Note repair must NEVER alter board placements');
+  assert.equal(notesPartial[1], maskOf(4), 'Prune-only repair removes obsolete 2 and preserves jotted 4 without injecting {3,5..9}');
 
-  // Case B: Pure Newsprint stale peer-blocked note
+  // Case D: When ALL visible notes are obsolete, prune-only clears to 0 (NEVER injects eff!)
+  notesPartial[1] = maskOf(2);
+  const hPruneZero = detectStaleManualNotes(gPartial, notesPartial, 'classic', elimStd, null, false);
+  assert.ok(hPruneZero !== null && hPruneZero.stage0Kind === 'stale_notes');
+  assert.equal(hPruneZero.repairs[0].newMask, 0, 'All-obsolete visible note must clear to 0, never inject eff');
+  assert.equal(hPruneZero.repairs[0].addedMask, 0);
+  applyHintStep({ grid: gPartial, manualNotes: notesPartial, hintEliminatedMask: elimStd, hint: hPruneZero });
+  assert.equal(notesPartial[1], 0);
+
+  // Case E: Pure Newsprint peer-blocked notes prune strictly to visible & eff (never inject unseen candidates)
   const gPN = new Uint8Array(81);
   gPN[0] = 5;
   const notesPN = new Uint16Array(81);
-  notesPN[1] = maskOf(3, 5); // 5 is visibly blocked by (0,0)=5
+  notesPN[1] = maskOf(3, 5); // 5 is visibly peer-blocked, 3 is legal
+  notesPN[2] = maskOf(5);    // only 5 is jotted -> must prune to 0, NOT fill {1..4,6..9}!
   assert.equal(detectStaleManualNotes(gPN, notesPN, 'classic', null, null, false), null, 'Standard R7 hides peer-blocked notes cleanly');
   const stalePN = detectStaleManualNotes(gPN, notesPN, 'classic', null, null, true);
   assert.ok(stalePN !== null && stalePN.stage0Kind === 'stale_notes');
+  assert.deepEqual(stalePN.cells, [1, 2]);
+  for (const r of stalePN.repairs) assert.equal(r.addedMask, 0, 'Pure Newsprint Stage-0B must never add bits');
   applyHintStep({ grid: gPN, manualNotes: notesPN, hint: stalePN, pureNewsprint: true });
   assert.equal(notesPN[1], maskOf(3), 'Pure Newsprint repair removes visibly peer-blocked note 5');
+  assert.equal(notesPN[2], 0, 'Pure Newsprint repair clears fully obsolete cell to 0 without auto-filling legal candidates');
+
+  // Case F: Defense-in-depth clamp inside applyHintStep blocks synthetic unseen bit injection
+  const synthNotes = new Uint16Array(81);
+  synthNotes[3] = maskOf(5);
+  const dSynth = applyHintStep({
+    grid: gPN,
+    manualNotes: synthNotes,
+    hint: { kind: 'stage0', stage0Kind: 'stale_notes', repairs: [{ cell: 3, oldMask: maskOf(5), newMask: maskOf(1, 2, 9) }] },
+    pureNewsprint: true,
+  });
+  assert.equal(dSynth.applied, true);
+  assert.equal(synthNotes[3], 0, 'applyHintStep clamps stale_notes strictly to prev & newMask');
+});
+
+test('W6-S3-03 (CD-WF6-20): Pure Newsprint Stage-3 elimination prunes targeted manualNotes cleanly without stale_notes loop', () => {
+  // Naked Pair {1,2} at (0,0),(0,4) eliminating {1,2} from (0,2)={1,2,3}
+  const buildFixture = () => {
+    const grid = new Uint8Array(81);
+    const elim = new Uint16Array(81);
+    for (let c = 0; c < 9; c++) {
+      if (c === 0 || c === 4) elim[c] = ALL_DIGITS_MASK & ~maskOf(1, 2);
+      else if (c === 2) elim[c] = ALL_DIGITS_MASK & ~maskOf(1, 2, 3);
+      else elim[c] = ALL_DIGITS_MASK & ~maskOf(3, 4, 5, 6, 7, 8, 9);
+    }
+    return { grid, elim };
+  };
+
+  // Case A: Target cell (0,2) has manualNotes {1,2,3} in Pure Newsprint -> Stage-3 Apply prunes {1,2}, leaving {3}, zero proof seeding
+  const fA = buildFixture();
+  const notesA = new Uint16Array(81);
+  notesA[2] = maskOf(1, 2, 3);
+  const hA1 = getSmartHint({ grid: fA.grid, manualNotes: notesA, hintEliminatedMask: fA.elim, mode: 'classic', pureNewsprint: true });
+  assert.equal(hA1.stage0Kind, 'ok');
+  assert.equal(hA1.technique, 'naked_pair');
+  assert.equal(hA1.stage3.willSeedNotes, false);
+  const dA1 = applyHintStep({ grid: fA.grid, manualNotes: notesA, hintEliminatedMask: fA.elim, hint: hA1, pureNewsprint: true });
+  assert.equal(dA1.applied, true);
+  assert.equal(dA1.targetNotesWereEmpty, false);
+  assert.equal(notesA[2], maskOf(3), 'Pure Newsprint Stage-3 elimination must prune targeted bits {1,2} from manualNotes[2]');
+  assert.equal(notesA[0], 0, 'Pure Newsprint must still NEVER auto-seed proof-cell notes');
+  assert.equal(notesA[4], 0, 'Pure Newsprint must still NEVER auto-seed proof-cell notes');
+  // Next hint MUST advance cleanly to Naked Single 3 with ZERO Stage-0B stale_notes loop!
+  const hA2 = getSmartHint({ grid: fA.grid, manualNotes: notesA, hintEliminatedMask: fA.elim, mode: 'classic', pureNewsprint: true });
+  assert.equal(hA2.stage0Kind, 'ok', 'Subsequent Pure Newsprint hint must never hit stale_notes trap');
+  assert.equal(hA2.technique, 'naked_single');
+  assert.deepEqual(hA2.placements, [{ cell: 2, digit: 3 }]);
+
+  // Case B: Target cell (0,2) has EMPTY manualNotes in Pure Newsprint -> reports targetNotesWereEmpty: true, advances cleanly
+  const fB = buildFixture();
+  const notesB = new Uint16Array(81);
+  const hB1 = getSmartHint({ grid: fB.grid, manualNotes: notesB, hintEliminatedMask: fB.elim, mode: 'classic', pureNewsprint: true });
+  const dB1 = applyHintStep({ grid: fB.grid, manualNotes: notesB, hintEliminatedMask: fB.elim, hint: hB1, pureNewsprint: true });
+  assert.equal(dB1.applied, true);
+  assert.equal(dB1.targetNotesWereEmpty, true, 'Empty target notes in Pure Newsprint must report targetNotesWereEmpty=true');
+  assert.equal(notesB[2], 0);
+  const hB2 = getSmartHint({ grid: fB.grid, manualNotes: notesB, hintEliminatedMask: fB.elim, mode: 'classic', pureNewsprint: true });
+  assert.equal(hB2.stage0Kind, 'ok');
+  assert.equal(hB2.technique, 'naked_single');
 });
 
 test('W6-S3-01: hintEliminatedMask[81] advances zero-note chains with targeted 2-4-cell proof notes', () => {
@@ -1029,4 +1111,133 @@ test('W1-S4-03: M4-TOOLBOX-SWEET-SPOT verifies >=12 showcase puzzles (4 tiers x 
     veinMedShowcase && veinMedShowcase.techniques.some((k) => k.includes('locked_candidates_vein')),
     'Thermal Vein Medium showcase proves Vein<->Line Locked Candidates',
   );
+});
+
+test('W6-S3-11: Stage-2 proof prose keeps explicit Row/Column for 1-2 targets, summarizes >=3 concisely, and stays <=155 chars', () => {
+  // 1-target Empty Rectangle -> explicit Row/Column wording
+  const no9 = maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+  const ovER = {};
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      ovER[cellIndex(r, c)] = ((r === 0 && (c === 0 || c === 2)) || (r === 2 && c === 0)) ? ALL_DIGITS_MASK : no9;
+    }
+  }
+  for (let r = 0; r < 9; r++) ovER[cellIndex(r, 5)] = (r === 0 || r === 6) ? ALL_DIGITS_MASK : no9;
+  const fER = makeCandidateFixture(ovER);
+  const hER = getSmartHint({ grid: fER.grid, hintEliminatedMask: fER.elim, mode: 'classic' });
+  assert.match(hER.stage2.explainText, /Row 7, Column 1/, '1-target proof must keep explicit Row R, Column C wording');
+  assert.ok(hER.stage2.explainText.length <= 155);
+
+  // >=3-target Swordfish -> concise summary ('highlighted squares'), <= 155 chars
+  const ovSF = {};
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const idx = cellIndex(r, c);
+      if (r === 0) ovSF[idx] = (c === 0 || c === 4) ? ALL_DIGITS_MASK : no9;
+      else if (r === 3) ovSF[idx] = (c === 4 || c === 8) ? ALL_DIGITS_MASK : no9;
+      else if (r === 6) ovSF[idx] = (c === 0 || c === 8) ? ALL_DIGITS_MASK : no9;
+      else ovSF[idx] = ALL_DIGITS_MASK;
+    }
+  }
+  const fSF = makeCandidateFixture(ovSF);
+  const hSF = getSmartHint({ grid: fSF.grid, hintEliminatedMask: fSF.elim, mode: 'classic' });
+  assert.match(hSF.stage2.explainText, /\d+ highlighted squares/, '>=3 targets must summarize concisely');
+  assert.ok(hSF.stage2.explainText.length <= 155);
+
+  // Sweep all Classic Expert, Vein Hard, and Vein Expert seeds across every zero-note Stage-3 Hint step
+  let maxLen = 0;
+  let checkedSteps = 0;
+  for (const [mode, tier] of [['classic', 'expert'], ['vein', 'hard'], ['vein', 'expert'], ['classic', 'hard']]) {
+    const cnt = getSeedCount(mode, tier);
+    for (let i = 0; i < cnt; i++) {
+      const grid = decodeBankSeed(mode, tier, i);
+      const notes = new Uint16Array(81);
+      const elim = new Uint16Array(81);
+      for (let step = 0; step < 400; step++) {
+        let emp = 0;
+        for (let k = 0; k < 81; k++) if (grid[k] === 0) emp++;
+        if (emp === 0) break;
+        const h = getSmartHint({ grid, manualNotes: notes, hintEliminatedMask: elim, mode });
+        assert.equal(h.stage0Kind, 'ok');
+        checkedSteps++;
+        const len = h.stage2.explainText.length;
+        if (len > maxLen) maxLen = len;
+        assert.ok(len <= 155, `Stage-2 prose exceeded 155 chars (${len}) on ${h.technique}: ${h.stage2.explainText}`);
+        applyHintStep({ grid, manualNotes: notes, hintEliminatedMask: elim, hint: h, pureNewsprint: false });
+      }
+    }
+  }
+  assert.ok(checkedSteps > 10000);
+  assert.ok(maxLen <= 155, `Max Stage-2 prose length ${maxLen} exceeded 155`);
+});
+
+test('W6-S3-06: Classic Expert & Vein Hard technique diversity quotas and minBucketHamming >= 25', () => {
+  // Classic Expert: >= 8/64 simple_coloring AND >= 8/64 swordfish/empty_rectangle
+  let ceSC = 0;
+  let ceSF = 0;
+  let ceER = 0;
+  let ceSFOrER = 0;
+  for (let i = 0; i < 64; i++) {
+    const r = solveHuman(decodeBankSeed('classic', 'expert', i), 'classic');
+    assert.equal(r.solved, true);
+    assert.equal(r.maxTier, 4);
+    const t = r.techniquesUsed;
+    if (t.simple_coloring) ceSC++;
+    if (t.swordfish) ceSF++;
+    if (t.empty_rectangle) ceER++;
+    if (t.swordfish || t.empty_rectangle) ceSFOrER++;
+  }
+  assert.ok(ceSC >= 8, `Classic Expert requires >= 8/64 simple_coloring (got ${ceSC})`);
+  assert.ok(ceSFOrER >= 8, `Classic Expert requires >= 8/64 swordfish/empty_rectangle (got ${ceSFOrER}: sf=${ceSF}, er=${ceER})`);
+
+  // Vein Hard: broader subset / X-Wing / Vein-claiming balance, curbing vein_two_string_kite & vein_skyscraper
+  let vhKite = 0;
+  let vhSky = 0;
+  let vhSubsets = 0;
+  let vhXW = 0;
+  let vhVClaim = 0;
+  for (let i = 0; i < 64; i++) {
+    const r = solveHuman(decodeBankSeed('vein', 'hard', i), 'vein');
+    assert.equal(r.solved, true);
+    assert.equal(r.maxTier, 3);
+    const t = r.techniquesUsed;
+    if (t.vein_two_string_kite) vhKite++;
+    if (t.vein_skyscraper) vhSky++;
+    if (t.naked_triple || t.hidden_triple || t.naked_quad || t.naked_triple_vein || t.hidden_triple_vein || t.naked_quad_vein) vhSubsets++;
+    if (t.x_wing) vhXW++;
+    if (t.locked_candidates_vein_claiming) vhVClaim++;
+  }
+  assert.ok(vhKite <= 32, `Vein Hard vein_two_string_kite should be curbed <= 32/64 (got ${vhKite})`);
+  assert.ok(vhSky <= 32, `Vein Hard vein_skyscraper should be curbed <= 32/64 (got ${vhSky})`);
+  assert.ok(vhSubsets >= 12, `Vein Hard requires >= 12/64 subset seeds (got ${vhSubsets})`);
+  assert.ok(vhXW >= 12, `Vein Hard requires >= 12/64 X-Wing seeds (got ${vhXW})`);
+  assert.ok(vhVClaim >= 10, `Vein Hard requires >= 10/64 Vein-Claiming seeds (got ${vhVClaim})`);
+
+  // minBucketHamming >= 25 across all 8 buckets & Easy givens in [33..38]
+  for (const mode of SEED_MODES) {
+    for (const tier of SEED_TIERS) {
+      const grids = [];
+      for (let i = 0; i < 64; i++) {
+        const g = decodeBankSeed(mode, tier, i);
+        if (tier === 'easy') {
+          let givens = 0;
+          for (let k = 0; k < 81; k++) if (g[k] !== 0) givens++;
+          assert.ok(givens >= 33 && givens <= 38, `${mode}/easy#${i} givens=${givens} out of [33..38]`);
+        }
+        grids.push(g);
+      }
+      const rot = mode === 'vein' ? new Uint8Array(81) : null;
+      for (let i = 0; i < grids.length; i++) {
+        for (let j = i + 1; j < grids.length; j++) {
+          let d = gridHamming(grids[i], grids[j]);
+          if (mode === 'vein') {
+            for (let k = 0; k < 81; k++) rot[rotate180(k)] = grids[j][k];
+            const dRot = gridHamming(grids[i], rot);
+            if (dRot < d) d = dRot;
+          }
+          assert.ok(d >= 25, `${mode}/${tier} pair #${i}/#${j} Hamming=${d} < 25`);
+        }
+      }
+    }
+  }
 });

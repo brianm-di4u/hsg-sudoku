@@ -1479,3 +1479,352 @@ test('OD-W3-04: enterDesk() immediately resumes wall-clock timer on reloaded act
   now += 6000;
   assert.equal(g2.getState().elapsedMs, 10000, 'Returning to Cover stops wall-clock timer');
 });
+
+// ============================================================================
+// Wave-6 Regression Tests (W6-S3-02, W6-S3-03, W6-P-N04, W6-S3-04, W6-S3-05,
+//                          W6-P-N05, W6-S2-03, W6-S6-04)
+// ============================================================================
+
+test('W6-S3-02 (CD-WF6-20): Standard Snyder leftover skips Stage-0B & Pure Newsprint Stage-0B never grants free auto-candidates', () => {
+  // Part A: Standard Snyder notation — jot legal digit d in cell A, place d in peer B -> visibleNotes(A) === 0
+  // Requesting Hint must proceed to deductive Stage 1 (NOT Stage-0B stale_notes ambush)
+  const gameStd = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  gameStd.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = gameStd.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  let cellA = -1;
+  let cellB = -1;
+  let snyderD = 0;
+  for (let b = 0; b < 81 && cellA < 0; b++) {
+    if (st0.givens[b] !== 0) continue;
+    const d = sol[b];
+    for (const p of PEERS_CLASSIC[b]) {
+      if (st0.givens[p] === 0 && (derivedValidMask(st0.grid, p, 'classic') & DIGIT_BIT[d])) {
+        cellA = p;
+        cellB = b;
+        snyderD = d;
+        break;
+      }
+    }
+  }
+  assert.ok(cellA >= 0 && cellB >= 0);
+  assert.equal(gameStd.toggleNote(cellA, snyderD).ok, true);
+  assert.equal(gameStd.placeDigit(cellB, snyderD).ok, true);
+  assert.equal(gameStd.getVisibleNotes(cellA), 0, 'Snyder leftover is visibly blank under R7');
+  const hStd = gameStd.requestHint();
+  assert.equal(hStd.ok, true);
+  assert.equal(hStd.stage, 1, 'Standard Snyder visible===0 cell must NOT ambush Hint with Stage-0B stale_notes');
+  assert.equal(hStd.hint.stage0Kind, 'ok');
+
+  // Part B: Pure Newsprint anti-exploit — jot peer-blocked digit in cell X, run Stage-0B Repair
+  // Must prune strictly to 0 (NEVER dump legal candidates) while keeping Clean Ink / Pure Newsprint honest
+  const gamePN = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  gamePN.setPrefs({ pureNewsprint: true });
+  gamePN.openDaily({ mode: 'classic', tier: 'easy' });
+  const stPN = gamePN.getState();
+  const emptyX = findFirstEmptyCell(stPN);
+  const peerGiven = PEERS_CLASSIC[emptyX].find((p) => stPN.givens[p] !== 0);
+  const blockedD = stPN.givens[peerGiven];
+  assert.equal(gamePN.toggleNote(emptyX, blockedD).ok, true);
+  const hPN = gamePN.requestHint();
+  assert.equal(hPN.ok, true);
+  assert.equal(hPN.stage, 0);
+  assert.equal(hPN.hint.stage0Kind, 'stale_notes');
+  const ap = gamePN.applyActiveHint();
+  assert.equal(ap.ok, true);
+  assert.equal(gamePN.getState().manualNotes[emptyX], 0, 'Stage-0B must prune to 0, NEVER auto-fill legal candidates');
+  assert.equal(gamePN.getState().cleanInkEligible, true);
+  assert.equal(gamePN.getState().pureNewsprintEligible, true);
+});
+
+test('W6-S3-03 (CD-WF6-20): Pure Newsprint Stage-3 elimination via state.applyActiveHint prunes notes & reports targetNotesWereEmpty', () => {
+  // Find an elimination step on a Classic Hard puzzle in Pure Newsprint
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.setPrefs({ pureNewsprint: true });
+  game.openDaily({ mode: 'classic', tier: 'hard' });
+  let elimHint = null;
+  for (let i = 0; i < 60; i++) {
+    const h = game.requestHint();
+    if (!h.ok || h.stage !== 1) break;
+    if (h.hint.kind === 'elimination') {
+      elimHint = h.hint;
+      game.dismissConsultDock();
+      break;
+    }
+    game.advanceHintToExplain();
+    game.applyActiveHint();
+  }
+  assert.ok(elimHint !== null, 'Reached a Tier-2+ elimination step in Pure Newsprint');
+
+  // Subcase 1: Target cell has empty manualNotes -> targetNotesWereEmpty === true, zero stale_notes loop
+  const targetCell = elimHint.eliminations[0].cell;
+  const elimDigit = elimHint.eliminations[0].digits[0];
+  assert.equal(game.getState().manualNotes[targetCell], 0);
+  const hEmpty = game.requestHint();
+  assert.equal(hEmpty.stage, 1);
+  game.advanceHintToExplain();
+  const apEmpty = game.applyActiveHint();
+  assert.equal(apEmpty.ok, true);
+  assert.equal(apEmpty.targetNotesWereEmpty, true, 'Empty target manualNotes must report targetNotesWereEmpty=true');
+  assert.equal(apEmpty.delta.targetNotesWereEmpty, true);
+  const hAfterEmpty = game.requestHint();
+  assert.notEqual(hAfterEmpty.hint?.stage0Kind, 'stale_notes', 'No stale_notes trap after Pure Newsprint Stage-3 empty apply');
+
+  // Undo back before the elimination, jot {elimDigit, legalOther} on targetCell, and re-apply Stage-3 elimination!
+  game.dismissConsultDock();
+  assert.equal(game.undo().ok, true);
+  const legalMask = derivedValidMask(game.getState().grid, targetCell, 'classic') & ~game.getState().hintEliminatedMask[targetCell];
+  const otherD = LOWEST_DIGIT[legalMask & ~DIGIT_BIT[elimDigit]];
+  assert.ok(otherD >= 1 && otherD <= 9);
+  assert.equal(game.toggleNote(targetCell, elimDigit).ok, true);
+  assert.equal(game.toggleNote(targetCell, otherD).ok, true);
+
+  const hNoted = game.requestHint();
+  assert.equal(hNoted.stage, 1);
+  assert.equal(hNoted.hint.kind, 'elimination');
+  game.advanceHintToExplain();
+  const apNoted = game.applyActiveHint();
+  assert.equal(apNoted.ok, true);
+  assert.equal(apNoted.targetNotesWereEmpty, false);
+  assert.equal(
+    game.getState().manualNotes[targetCell] & DIGIT_BIT[elimDigit],
+    0,
+    'Pure Newsprint Stage-3 elimination must prune targeted eliminated digit from manualNotes',
+  );
+  assert.notEqual(
+    game.getState().manualNotes[targetCell] & DIGIT_BIT[otherD],
+    0,
+    'Pure Newsprint Stage-3 elimination must preserve unrelated jotted candidates',
+  );
+  const hAfterNoted = game.requestHint();
+  assert.notEqual(hAfterNoted.hint?.stage0Kind, 'stale_notes', 'Next Hint must never hit stale_notes after Pure Newsprint Stage-3 prune');
+});
+
+test('W6-P-N04 (CD-WF6-20): Disabling Auto-Check or enabling Pure Newsprint clears stale ui.proofreadErrors while keeping assist telemetry', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  const c = findFirstEmptyCell(st0);
+  const wrongD = (sol[c] % 9) + 1;
+
+  game.setPrefs({ autoCheck: true });
+  game.placeDigit(c, wrongD);
+  assert.equal(game.getState().proofreadErrors[c], 1, 'Wrong digit under Auto-Check marks proofreadErrors[c]=1');
+  assert.equal(game.getState().cleanInkEligible, false);
+
+  // Disabling Auto-Check immediately clears proofreadErrors while keeping cleanInkEligible=false
+  game.setPrefs({ autoCheck: false });
+  assert.ok(game.getState().proofreadErrors.every((v) => v === 0), 'Disabling Auto-Check must clear proofreadErrors');
+  assert.equal(game.getState().cleanInkEligible, false);
+
+  // Re-enabling Auto-Check re-marks the wrong cell; enabling Pure Newsprint immediately clears proofreadErrors
+  game.setPrefs({ autoCheck: true });
+  assert.equal(game.getState().proofreadErrors[c], 1);
+  game.setPrefs({ pureNewsprint: true });
+  assert.equal(game.getState().prefs.autoCheck, false);
+  assert.ok(game.getState().proofreadErrors.every((v) => v === 0), 'Enabling Pure Newsprint must clear proofreadErrors');
+  assert.equal(game.getState().cleanInkEligible, false);
+
+  // Confirmed Editorial Proofread error carets also clear when Pure Newsprint is turned ON (preserving proofreadCount)
+  game.setPrefs({ pureNewsprint: false });
+  game.proofreadBoard({ confirmed: true });
+  assert.equal(game.getState().proofreadErrors[c], 1);
+  assert.equal(game.getState().proofreadCount, 1);
+  game.setPrefs({ pureNewsprint: true });
+  assert.ok(game.getState().proofreadErrors.every((v) => v === 0));
+  assert.equal(game.getState().proofreadCount, 1, 'Clearing carets must preserve proofreadCount telemetry');
+});
+
+test('W6-S3-04: Restarting solved Free Issue or Alpha Fault Primer (#513) logs Practice Replay without inflating totalSolves/veinSolves', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+
+  // Free Classic Issue: first solve increments totalSolves (0 -> 1) and latches everSolved=true
+  game.openFreeIssue({ mode: 'classic', tier: 'easy' });
+  const freeId = game.getState().puzzleInstanceId;
+  const c1 = game.solveActiveDirectlyForTest();
+  assert.equal(c1.practiceReplay, false);
+  assert.equal(game.getState().ledgers.classic.totalSolves, 1);
+  assert.equal(game.getState().attemptFlags[freeId].everSolved, true);
+
+  // Restart & re-solve same Free Classic Issue -> Practice Replay, totalSolves stays 1!
+  game.restartIssue({ confirmed: true });
+  const c2 = game.solveActiveDirectlyForTest();
+  assert.equal(c2.practiceReplay, true);
+  assert.ok(c2.badges.includes('Practice Replay'));
+  assert.equal(game.getState().ledgers.classic.totalSolves, 1, 'Replaying solved Free Issue must not inflate totalSolves');
+
+  // Alpha Fault Primer (#513): first solve increments veinSolves (0 -> 1) and latches everSolved=true
+  game.openIntroAlpha({ confirmed: true });
+  const p1 = game.solveActiveDirectlyForTest();
+  assert.equal(p1.practiceReplay, false);
+  assert.equal(game.getState().ledgers.vein.veinSolves, 1);
+  assert.equal(game.getState().ledgers.vein.totalSolves, 1);
+  assert.equal(game.getState().attemptFlags[INTRO_ALPHA_SEED_ID].everSolved, true);
+
+  // Restart & re-solve Alpha Fault Primer -> Practice Replay, veinSolves stays 1!
+  game.restartIssue({ confirmed: true });
+  const p2 = game.solveActiveDirectlyForTest();
+  assert.equal(p2.practiceReplay, true);
+  assert.ok(p2.badges.includes('Practice Replay'));
+  assert.equal(game.getState().ledgers.vein.veinSolves, 1, 'Replaying solved Primer #513 must not inflate veinSolves');
+
+  // Verify unionMergeSaves OR-merges everSolved cleanly across tabs
+  const docA = createEmptySave('tab-a', 1000);
+  docA.attemptFlags['free:classic:easy:1'] = { everAssisted: false, everRestarted: false, everSolved: true, clippingClaimed: true, updatedAt: 1000 };
+  const docB = createEmptySave('tab-b', 2000);
+  docB.attemptFlags['free:classic:easy:1'] = { everAssisted: true, everRestarted: false, everSolved: false, clippingClaimed: false, updatedAt: 2000 };
+  const merged = unionMergeSaves(docB, docA);
+  assert.equal(merged.attemptFlags['free:classic:easy:1'].everSolved, true);
+  assert.equal(merged.attemptFlags['free:classic:easy:1'].everAssisted, true);
+});
+
+test('W6-S3-05: Toggling Auto-Check ON at Move 0 defers readSolution and Clean-Ink forfeiture until a player digit exists', () => {
+  const autoReads = [];
+  const game = createGameState({
+    storage: createMemoryStorage(),
+    dateKey: '2026-12-04',
+    onSolutionRead: (reason) => { if (reason === 'auto_check') autoReads.push(reason); },
+  });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  const c = findFirstEmptyCell(st0);
+
+  // Move 0: enabling Auto-Check reads 0 solutions & preserves Clean Ink!
+  game.setPrefs({ autoCheck: true });
+  assert.equal(autoReads.length, 0, 'Move-0 Auto-Check toggle must not read solution[]');
+  assert.equal(game.getState().cleanInkEligible, true, 'Move-0 Auto-Check toggle must leave cleanInkEligible intact');
+
+  // Toggling Auto-Check back OFF before Move 1 keeps Clean Ink 100% intact
+  game.setPrefs({ autoCheck: false });
+  assert.equal(game.getState().cleanInkEligible, true);
+
+  // Re-enabling Auto-Check at Move 0 and actually placing a digit NOW reads solution & forfeits Clean Ink
+  game.setPrefs({ autoCheck: true });
+  assert.equal(game.getState().cleanInkEligible, true);
+  game.placeDigit(c, sol[c]);
+  assert.equal(autoReads.length, 1, 'Placing digit while autoCheck=true must check solution[]');
+  assert.equal(game.getState().cleanInkEligible, false, 'Placing digit while autoCheck=true forfeits Clean Ink');
+
+  // If a player digit ALREADY exists on the board, enabling Auto-Check immediately checks & forfeits Clean Ink
+  const autoReadsB = [];
+  const gameB = createGameState({
+    storage: createMemoryStorage(),
+    dateKey: '2026-12-04',
+    onSolutionRead: (reason) => { if (reason === 'auto_check') autoReadsB.push(reason); },
+  });
+  gameB.openDaily({ mode: 'classic', tier: 'easy' });
+  const stB = gameB.getState();
+  const solB = solveMvr(stB.givens, 'classic');
+  const cB = findFirstEmptyCell(stB);
+  const wrongB = (solB[cB] % 9) + 1;
+  gameB.placeDigit(cB, wrongB);
+  assert.equal(gameB.getState().cleanInkEligible, true);
+  gameB.setPrefs({ autoCheck: true });
+  assert.equal(autoReadsB.length, 1);
+  assert.equal(gameB.getState().cleanInkEligible, false);
+  assert.equal(gameB.getState().proofreadErrors[cB], 1);
+});
+
+test('W6-P-N05 & W6-S2-03 (CD-WF6-19): Persisted solved practiceReplay/newlyUnlockedClippingId, moveCount, notesToggledEver & undo/redo cells', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+
+  // moveCount and notesToggledEver exported cleanly at Move 0
+  assert.equal(game.getState().moveCount, 0);
+  assert.equal(game.getState().notesToggledEver, false);
+  assert.equal(game.getState().practiceReplay, false);
+  assert.equal(game.getState().newlyUnlockedClippingId, null);
+
+  // Place digit -> moveCount increments; undo/redo return changed cells array
+  const c0 = findFirstEmptyCell(game.getState());
+  const legalD = LOWEST_DIGIT[derivedValidMask(game.getState().grid, c0, 'classic')];
+  game.placeDigit(c0, legalD);
+  assert.equal(game.getState().moveCount, 1);
+  const u1 = game.undo();
+  assert.equal(u1.ok, true);
+  assert.deepEqual(u1.cells, [c0], 'undo() must expose distinct changed cells array');
+  const r1 = game.redo();
+  assert.equal(r1.ok, true);
+  assert.deepEqual(r1.cells, [c0], 'redo() must expose distinct changed cells array');
+
+  // Toggling a note latches notesToggledEver=true and persists across reloads
+  game.eraseCell(c0);
+  assert.equal(game.toggleNote(c0, legalD).ok, true);
+  assert.equal(game.getState().notesToggledEver, true);
+  assert.equal(game.getState().prefs.notesToggledEver, true);
+
+  // Solve first time -> persists practiceReplay=false and newlyUnlockedClippingId=1 across reload
+  const comp1 = game.solveActiveDirectlyForTest();
+  assert.equal(comp1.newlyUnlockedClipping, 1);
+  assert.equal(comp1.newlyUnlockedClippingId, 1);
+  assert.equal(game.getState().practiceReplay, false);
+  assert.equal(game.getState().newlyUnlockedClippingId, 1);
+
+  const reloaded1 = createGameState({ storage, dateKey: '2026-12-04' });
+  assert.equal(reloaded1.getState().solved, true);
+  assert.equal(reloaded1.getState().practiceReplay, false);
+  assert.equal(reloaded1.getState().newlyUnlockedClippingId, 1, 'newlyUnlockedClippingId must survive reload');
+  assert.equal(reloaded1.getState().notesToggledEver, true, 'notesToggledEver must survive reload');
+
+  // Restart & re-solve -> persists practiceReplay=true and newlyUnlockedClippingId=null across reload!
+  reloaded1.restartIssue({ confirmed: true });
+  reloaded1.solveActiveDirectlyForTest();
+  assert.equal(reloaded1.getState().practiceReplay, true);
+  assert.equal(reloaded1.getState().newlyUnlockedClippingId, null);
+
+  const reloaded2 = createGameState({ storage, dateKey: '2026-12-04' });
+  assert.equal(reloaded2.getState().practiceReplay, true, 'practiceReplay must survive reload (W6-P-N05)');
+  assert.equal(reloaded2.getState().newlyUnlockedClippingId, null);
+
+  // setPencilMode(true) also latches notesToggledEver on a fresh save
+  const storageP = createMemoryStorage();
+  const gameP = createGameState({ storage: storageP, dateKey: '2026-12-04' });
+  assert.equal(gameP.getState().notesToggledEver, false);
+  gameP.setPencilMode(true);
+  assert.equal(gameP.getState().notesToggledEver, true);
+  assert.equal(createGameState({ storage: storageP, dateKey: '2026-12-04' }).getState().notesToggledEver, true);
+
+  // Backwards-compatible migration: pre-Wave-6 save missing new fields loads cleanly with safe defaults
+  const legacyStorage = createMemoryStorage();
+  const legacySave = createEmptySave('legacy-tab', 1700000000000);
+  delete legacySave.prefs.notesToggledEver;
+  const legacySlot = makeFakeSlot({ solved: true });
+  delete legacySlot.practiceReplay;
+  delete legacySlot.newlyUnlockedClippingId;
+  legacySave.slots[0] = legacySlot;
+  legacyStorage.setItem(SAVE_KEY, JSON.stringify(legacySave));
+  const migrated = createGameState({ storage: legacyStorage, dateKey: '2026-12-04' });
+  assert.equal(migrated.getState().practiceReplay, false);
+  assert.equal(migrated.getState().newlyUnlockedClippingId, null);
+  assert.equal(migrated.getState().notesToggledEver, false);
+});
+
+test('W6-S6-04: attachLifecycle forwards exact visibilitychange (incl. doc.hidden), blur, and pagehide reasons', () => {
+  const mgr = createSaveManager({ storage: createMemoryStorage() });
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const fakeWin = {
+    addEventListener(ev, fn) { winListeners.set(ev, fn); },
+    removeEventListener(ev) { winListeners.delete(ev); },
+  };
+  const fakeDoc = {
+    visibilityState: 'visible',
+    hidden: false,
+    addEventListener(ev, fn) { docListeners.set(ev, fn); },
+    removeEventListener(ev) { docListeners.delete(ev); },
+  };
+  const reasons = [];
+  const detach = mgr.attachLifecycle(fakeWin, fakeDoc, {
+    onFlushAndPause: (reason) => reasons.push(reason),
+  });
+  fakeDoc.hidden = true;
+  docListeners.get('visibilitychange')();
+  winListeners.get('blur')();
+  winListeners.get('pagehide')();
+  assert.deepEqual(reasons, ['visibilitychange', 'blur', 'pagehide']);
+  detach();
+});

@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "decision": "OQ-WF6-R3-02",
+  "mastheadFontStyle": "hybrid",
+  "mastheadFontFamily": "Grenze Gotisch",
+  "mastheadFontCss": "vendor/masthead-font.css",
+  "fallback": {
+    "family": "CentralPressMastheadFallback",
+    "local": ["Palatino Linotype", "Book Antiqua", "Palatino", "Georgia", "Times New Roman"],
+    "weight": 700,
+    "style": "normal",
+    "sizeAdjust": "92.2%",
+    "ascentOverride": "104.5%",
+    "descentOverride": "27.8%",
+    "lineGapOverride": "0%"
+  },
+  "licenses": [
+    { "family": "Grenze Gotisch", "file": "grenze-gotisch-OFL.txt" },
+    { "family": "Old Standard TT", "file": "old-standard-tt-OFL.txt" },
+    { "family": "Libre Caslon Text", "file": "libre-caslon-text-OFL.txt" },
+    { "family": "Josefin Sans", "file": "josefin-sans-OFL.txt" }
+  ],
+  "faces": [
+    {
+      "id": "grenze-gotisch-700",
+      "family": "Grenze Gotisch",
+      "weight": 700,
+      "style": "normal",
+      "display": "swap",
+      "file": "grenze-gotisch-700-subset.woff2",
+      "role": "Masthead blackletter display (>=24px Title-Case only, OD-W5-01:172)"
+    },
+    {
+      "id": "old-standard-tt-700",
+      "family": "Old Standard TT",
+      "weight": 700,
+      "style": "normal",
+      "display": "swap",
+      "file": "old-standard-tt-700-subset.woff2",
+      "role": "Editorial serif display, Canvas Given numerals, sub-24px slim nameplates"
+    },
+    {
+      "id": "libre-caslon-text-400",
+      "family": "Libre Caslon Text",
+      "weight": 400,
+      "style": "normal",
+      "display": "swap",
+      "file": "libre-caslon-text-400-subset.woff2",
+      "role": "Editorial body & Press Clippings body serif"
+    },
+    {
+      "id": "libre-caslon-text-400i",
+      "family": "Libre Caslon Text",
+      "weight": 400,
+      "style": "italic",
+      "display": "swap",
+      "file": "libre-caslon-text-400i-subset.woff2",
+      "role": "Editorial italic datelines, subheads, and captions"
+    },
+    {
+      "id": "libre-caslon-text-700",
+      "family": "Libre Caslon Text",
+      "weight": 700,
+      "style": "normal",
+      "display": "swap",
+      "file": "libre-caslon-text-700-subset.woff2",
+      "role": "True bold editorial & Press Clippings headlines (zero faux-bold synthesis)"
+    },
+    {
+      "id": "josefin-sans-600",
+      "family": "Josefin Sans",
+      "weight": 600,
+      "style": "normal",
+      "display": "swap",
+      "file": "josefin-sans-600-subset.woff2",
+      "role": "1920s Art Deco geometric UI labels & keycap captions"
+    },
+    {
+      "id": "josefin-sans-700",
+      "family": "Josefin Sans",
+      "weight": 700,
+      "style": "normal",
+      "display": "swap",
+      "file": "josefin-sans-700-subset.woff2",
+      "role": "1920s Art Deco bold keycap numerals & action buttons"
+    }
+  ]
+}

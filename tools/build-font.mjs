@@ -7,10 +7,11 @@
 //     340px mobile + 1080px desktop Daylight & Night Lamp PNG proof strips while keeping
 //     vendor/ completely empty prior to Owner final sign-off (OQ-WF2-01, CD-WF6-10).
 //
-//   node tools/build-font.mjs --bundle <grenze-gotisch|germania-one|unifraktur-maguntia> [--from-preview] [--dry-run]
-//     Post-approval Wave-3 emitter: verifies <= 35 KB subset WOFF2 in art-src/fonts/,
-//     writes <= 48 KB vendor/masthead-font.css + vendor/OFL.txt (banning raw vendor/*.woff2),
-//     and records manifest.mastheadFontStyle = 'hybrid' | 'fraktur' in assets/manifest.json.
+//   node tools/build-font.mjs [--bundle [manifest|all|<id>]] [--single] [--from-preview] [--dry-run]
+//     Multi-family Wave-6 emitter (OQ-WF6-R3-02): reads declarative art-src/fonts/bundle.json
+//     with checked-in Latin-subset WOFF2 files & per-family SIL OFL 1.1 license texts,
+//     deterministically emits <= 200 KB vendor/masthead-font.css + combined vendor/OFL.txt
+//     (banning raw vendor/*.woff2), and updates manifest font metadata in assets/manifest.json.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1023,15 +1024,161 @@ export function runFontBundle(candidateId, opts = {}) {
   };
 }
 
+export function runMultiFamilyFontBundle(opts = {}) {
+  const rootDir = opts.rootDir || ROOT;
+  const artFontsDir = path.join(rootDir, 'art-src', 'fonts');
+  const bundleSpecPath = opts.bundleSpecPath || path.join(artFontsDir, 'bundle.json');
+  const vendorDir = path.join(rootDir, 'vendor');
+  const manifestPath = path.join(rootDir, 'assets', 'manifest.json');
+
+  if (!fs.existsSync(bundleSpecPath)) {
+    throw new Error(`Missing multi-family font manifest: ${path.relative(rootDir, bundleSpecPath)}`);
+  }
+  const spec = JSON.parse(fs.readFileSync(bundleSpecPath, 'utf8'));
+  const faces = Array.isArray(spec.faces) ? spec.faces : [];
+  if (faces.length === 0) {
+    throw new Error('art-src/fonts/bundle.json declares zero font faces');
+  }
+
+  // Verify no raw *.woff2 lurks inside vendor/
+  if (fs.existsSync(vendorDir)) {
+    for (const entry of fs.readdirSync(vendorDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.woff2')) {
+        throw new Error(`CD-WF3-10 violation: raw vendor/${entry.name} is forbidden inside vendor/`);
+      }
+    }
+  }
+
+  const lines = [
+    '/* Central Avenue Sudoku (hsg-sudoku) — Bundled SIL OFL 1.1 Editorial Font Suite',
+    ` * Decision: ${spec.decision || 'OQ-WF6-R3-02'} | Families: ${[...new Set(faces.map((f) => f.family))].join(', ')}`,
+    ' * Built deterministically by tools/build-font.mjs from art-src/fonts/bundle.json (0 external URLs).',
+    ' */',
+  ];
+
+  if (spec.fallback) {
+    const fb = spec.fallback;
+    const localSrc = (fb.local || []).map((n) => `local('${n}')`).join(', ');
+    lines.push(
+      `@font-face {`,
+      `  font-family: '${fb.family || FALLBACK_FONT_FAMILY}';`,
+      `  src: ${localSrc};`,
+      `  font-weight: ${fb.weight || 700};`,
+      `  font-style: ${fb.style || 'normal'};`,
+      `  size-adjust: ${fb.sizeAdjust || '92.2%'};`,
+      `  ascent-override: ${fb.ascentOverride || '104.5%'};`,
+      `  descent-override: ${fb.descentOverride || '27.8%'};`,
+      `  line-gap-override: ${fb.lineGapOverride || '0%'};`,
+      `}`,
+    );
+  }
+
+  let totalWoff2Bytes = 0;
+  const builtFaces = [];
+  for (const face of faces) {
+    const woffPath = path.join(artFontsDir, face.file);
+    if (!fs.existsSync(woffPath)) {
+      throw new Error(`Missing bundled WOFF2 input: ${path.relative(rootDir, woffPath)}`);
+    }
+    const buf = fs.readFileSync(woffPath);
+    if (!isValidWoff2Buffer(buf)) {
+      throw new Error(`Invalid WOFF2 header in ${face.file}`);
+    }
+    if (buf.length > BUDGETS.fontWoff2HardBytes) {
+      throw new Error(`${face.file} (${buf.length} B) exceeds ${BUDGETS.fontWoff2HardBytes} B per-face subset cap`);
+    }
+    totalWoff2Bytes += buf.length;
+    const b64 = buf.toString('base64');
+    lines.push(
+      `@font-face {`,
+      `  font-family: '${face.family}';`,
+      `  font-style: ${face.style || 'normal'};`,
+      `  font-weight: ${face.weight || 400};`,
+      `  font-display: ${face.display || 'swap'};`,
+      `  src: url(data:font/woff2;base64,${b64}) format('woff2');`,
+      `}`,
+    );
+    builtFaces.push({
+      id: face.id,
+      family: face.family,
+      weight: face.weight,
+      style: face.style || 'normal',
+      woff2Bytes: buf.length,
+      sha256: crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16),
+    });
+  }
+
+  const css = `${lines.join('\n')}\n`;
+  const cssBytes = Buffer.byteLength(css, 'utf8');
+  if (cssBytes > BUDGETS.fontCssHardBytes) {
+    throw new Error(
+      `vendor/masthead-font.css (${cssBytes} B) exceeds ${BUDGETS.fontCssHardBytes} B cap (CD-WF3-10 / OQ-WF6-R3-02)`,
+    );
+  }
+
+  // Assemble combined SIL OFL 1.1 license notice covering every bundled family.
+  const licenseChunks = [];
+  for (const lic of spec.licenses || []) {
+    const lp = path.join(artFontsDir, lic.file);
+    if (!fs.existsSync(lp)) {
+      throw new Error(`Missing SIL OFL license file: ${path.relative(rootDir, lp)}`);
+    }
+    const body = normalizeLf(fs.readFileSync(lp, 'utf8')).trim();
+    licenseChunks.push(`========================================================================\n${lic.family} — SIL Open Font License 1.1\n========================================================================\n\n${body}`);
+  }
+  if (licenseChunks.length === 0) {
+    throw new Error('art-src/fonts/bundle.json must list SIL OFL 1.1 license files');
+  }
+  const combinedOfl = `${licenseChunks.join('\n\n')}\n`;
+
+  let manifestObj = {};
+  if (fs.existsSync(manifestPath)) {
+    manifestObj = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  }
+  manifestObj.mastheadFontStyle = spec.mastheadFontStyle || 'hybrid';
+  manifestObj.mastheadFontFamily = spec.mastheadFontFamily || 'Grenze Gotisch';
+  manifestObj.mastheadFontCss = spec.mastheadFontCss || 'vendor/masthead-font.css';
+  manifestObj.bundledFonts = builtFaces.map((f) => `${f.family} ${f.weight}${f.style === 'italic' ? 'i' : ''}`);
+
+  const outCssPath = path.join(vendorDir, 'masthead-font.css');
+  const outOflPath = path.join(vendorDir, 'OFL.txt');
+  const artOflPath = path.join(artFontsDir, 'OFL.txt');
+
+  if (!opts.dryRun) {
+    fs.mkdirSync(vendorDir, { recursive: true });
+    fs.writeFileSync(outCssPath, css, 'utf8');
+    fs.writeFileSync(outOflPath, combinedOfl, 'utf8');
+    fs.writeFileSync(artOflPath, combinedOfl, 'utf8');
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
+  }
+
+  return {
+    ok: true,
+    mode: 'multi-bundle',
+    faces: builtFaces,
+    totalWoff2Bytes,
+    cssBytes,
+    outputCss: 'vendor/masthead-font.css',
+    outputLicense: 'vendor/OFL.txt',
+    manifestPath: 'assets/manifest.json',
+    mastheadFontStyle: manifestObj.mastheadFontStyle,
+  };
+}
+
 function parseCliArgs(argv) {
-  const args = { mode: null, candidateId: null, refresh: false, offline: false, noRender: false, fromPreview: false, dryRun: false };
+  const args = { mode: null, candidateId: null, single: false, refresh: false, offline: false, noRender: false, fromPreview: false, dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--preview') args.mode = 'preview';
     else if (a === '--bundle') {
       args.mode = 'bundle';
-      args.candidateId = argv[++i] || null;
-    } else if (a === '--refresh') args.refresh = true;
+      const next = argv[i + 1];
+      if (next && !next.startsWith('--')) {
+        args.candidateId = next;
+        i++;
+      }
+    } else if (a === '--single') args.single = true;
+    else if (a === '--refresh') args.refresh = true;
     else if (a === '--offline') args.offline = true;
     else if (a === '--no-render') args.noRender = true;
     else if (a === '--from-preview') args.fromPreview = true;
@@ -1043,6 +1190,7 @@ function parseCliArgs(argv) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = parseCliArgs(process.argv.slice(2));
+  const multiManifestPath = path.join(ROOT, 'art-src', 'fonts', 'bundle.json');
   if (args.mode === 'preview') {
     const rep = await runFontPreview({
       refresh: args.refresh,
@@ -1065,18 +1213,30 @@ if (isMain) {
       console.error(`FAIL: candidate(s) exceeded font size budget: ${overBudget.map((c) => c.id).join(', ')}`);
       process.exit(1);
     }
+  } else if (
+    (args.mode === null || args.mode === 'bundle') &&
+    !args.single &&
+    fs.existsSync(multiManifestPath) &&
+    (!args.candidateId || args.candidateId === 'all' || args.candidateId === 'manifest' || args.candidateId === 'grenze-gotisch')
+  ) {
+    const res = runMultiFamilyFontBundle({ dryRun: args.dryRun });
+    console.log(
+      `OK build-font (multi-family): ${res.faces.length} faces -> ${res.outputCss} ` +
+      `(${(res.cssBytes / 1024).toFixed(2)} KB / ${(BUDGETS.fontCssHardBytes / 1024).toFixed(0)} KB), ` +
+      `woff2=${(res.totalWoff2Bytes / 1024).toFixed(2)} KB, manifest.mastheadFontStyle="${res.mastheadFontStyle}"`,
+    );
   } else if (args.mode === 'bundle') {
     if (!args.candidateId) {
-      console.error('Usage: node tools/build-font.mjs --bundle <grenze-gotisch|germania-one|unifraktur-maguntia> [--from-preview] [--dry-run]');
+      console.error('Usage: node tools/build-font.mjs --bundle <all|grenze-gotisch|germania-one|unifraktur-maguntia> [--single] [--from-preview] [--dry-run]');
       process.exit(1);
     }
     const res = runFontBundle(args.candidateId, { fromPreview: args.fromPreview, dryRun: args.dryRun });
     console.log(
-      `OK build-font --bundle ${res.candidateId}: ${res.outputCss} (${(res.cssBytes / 1024).toFixed(2)} KB / 48 KB), ` +
+      `OK build-font --bundle ${res.candidateId}: ${res.outputCss} (${(res.cssBytes / 1024).toFixed(2)} KB / ${(BUDGETS.fontCssHardBytes / 1024).toFixed(0)} KB), ` +
       `woff2=${(res.woff2Bytes / 1024).toFixed(2)} KB, manifest.mastheadFontStyle="${res.mastheadFontStyle}"`,
     );
   } else {
-    console.error('Usage:\n  node tools/build-font.mjs --preview [--refresh] [--offline] [--no-render]\n  node tools/build-font.mjs --bundle <grenze-gotisch|germania-one|unifraktur-maguntia> [--from-preview] [--dry-run]');
+    console.error('Usage:\n  node tools/build-font.mjs [--dry-run]\n  node tools/build-font.mjs --preview [--refresh] [--offline] [--no-render]\n  node tools/build-font.mjs --bundle <all|grenze-gotisch|germania-one|unifraktur-maguntia> [--single] [--from-preview] [--dry-run]');
     process.exit(1);
   }
 }

@@ -183,7 +183,9 @@ test('W6-S4-09: Single-mount M-09 controls order, timer formatting & spoiler-fre
   assert.equal(formatTimerClock(0), '0:00');
   assert.equal(formatTimerClock(65000), '1:05');
   assert.equal(formatTimerClock(3661000), '1:01:01');
-  assert.equal(getSealSummaryLabel({ relaxedTouched: true }), 'Relaxed Edition');
+  assert.equal(getSealSummaryLabel({ relaxedTouched: true, cleanInkEligible: true, pureNewsprintEligible: false, restarted: false }), 'Clean Ink · Relaxed');
+  assert.equal(getSealSummaryLabel({ relaxedTouched: true, cleanInkEligible: true, pureNewsprintEligible: true, restarted: false }), 'Pure Newsprint · Relaxed');
+  assert.equal(getSealSummaryLabel({ relaxedTouched: true, cleanInkEligible: false, pureNewsprintEligible: false, restarted: false }), 'Relaxed · Assisted');
   assert.equal(getSealSummaryLabel({ relaxedTouched: false, pureNewsprintEligible: true, restarted: false }), 'Pure Newsprint');
   assert.equal(getSealSummaryLabel({ relaxedTouched: false, pureNewsprintEligible: false, cleanInkEligible: true, restarted: false }), 'Clean Ink');
 

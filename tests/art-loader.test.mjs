@@ -43,6 +43,10 @@ export const tests = [
       } else {
         t.equal(boot.artStatus.verandaRequested, false, '0 B veranda requested on <768px mobile');
         t.equal(boot.assetUrls.some((u) => u.includes('veranda-table')), false, 'zero veranda-table resource entries on mobile');
+        // W6-S6-03: Mobile Cover must download 0 B of desktop-only or endgame Cycles props
+        const forbiddenMobileCoverProps = ['prop-cedar-pencil', 'prop-bevel-eraser', 'prop-brass-loupe', 'broadsheet-clasp', 'seal-wax-brass'];
+        const leakedProps = boot.assetUrls.filter((u) => forbiddenMobileCoverProps.some((p) => u.includes(p)));
+        t.equal(leakedProps.length, 0, `W6-S6-03: mobile Cover downloads 0 B of desktop/endgame props (leaked: ${leakedProps.join(', ')})`);
       }
 
       await t.checkLayout();
@@ -172,6 +176,65 @@ export const tests = [
       t.equal(check.webps.some((u) => u.includes('veranda-table')), false, 'zero veranda-table resource entries in Night Lamp');
       t.equal(check.artStatus.coverLoaded, true, 'masthead-engraving loaded on Night Lamp boot');
       t.expect(check.coverFilter.includes('sepia') || check.coverFilter.includes('hsg-night-woodcut'), 'Night Lamp filter active on cover engraving');
+    },
+  },
+  {
+    name: 'W6-S6-05 / W6-S1-01: openDirectToDesk cold boot loads Old Standard TT & repaints Canvas + clip-geology HABS drab-gray hue audit',
+    viewports: ['desktop'],
+    initScript: () => {
+      try {
+        localStorage.setItem('hsg-sudoku:save:v1', JSON.stringify({
+          schemaVersion: 1,
+          prefs: { openDirectToDesk: true, theme: 'daylight' },
+          ledgers: { classic: { totalSolves: 1 } },
+        }));
+      } catch {}
+    },
+    async run(t) {
+      await t.waitIdle();
+      await t.page.waitForFunction(() => window.__game.getState().artStatus.fontLoaded === true, null, { timeout: 5000 });
+      await t.page.waitForFunction(
+        () => [...document.fonts].some((f) => f.family.replace(/^["']|["']$/g, '') === 'Old Standard TT' && f.status === 'loaded'),
+        null,
+        { timeout: 5000 },
+      );
+      const check = await t.page.evaluate(async () => {
+        const st = window.__game.getState();
+        const families = [...document.fonts].filter((f) => f.status === 'loaded').map((f) => `${f.family.replace(/^["']|["']$/g, '')}:${f.weight}`);
+        // Also decode assets/clip-geology.webp in live Chromium canvas to verify HABS drab-gray tufa (zero Yellowstone orange/turquoise)
+        const im = new Image();
+        im.src = 'assets/clip-geology.webp';
+        await im.decode();
+        const cv = document.createElement('canvas');
+        cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+        const g = cv.getContext('2d');
+        g.drawImage(im, 0, 0);
+        const d = g.getImageData(0, 0, cv.width, cv.height).data;
+        let orangePx = 0, turqPx = 0;
+        const tot = cv.width * cv.height;
+        for (let i = 0; i < tot; i++) {
+          const r = d[i * 4] / 255, gr = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
+          const mx = Math.max(r, gr, b), mn = Math.min(r, gr, b), df = mx - mn;
+          const s = mx > 0 ? df / mx : 0;
+          if (df < 0.08 || s < 0.34 || mx < 0.28) continue;
+          let h = mx === r ? 60 * (((gr - b) / df) % 6) : (mx === gr ? 60 * ((b - r) / df + 2) : 60 * ((r - gr) / df + 4));
+          if (h < 0) h += 360;
+          if (h >= 14 && h <= 48 && s >= 0.42 && mx >= 0.45) orangePx++;
+          if (h >= 165 && h <= 215 && s >= 0.38 && mx >= 0.38) turqPx++;
+        }
+        return {
+          screen: st.screen,
+          hasOldStandard: families.some((f) => f.startsWith('Old Standard TT:700')),
+          hasCaslonBold: [...document.fonts].some((f) => f.family.replace(/^["']|["']$/g, '') === 'Libre Caslon Text' && String(f.weight) === '700'),
+          orangePct: Number(((orangePx / tot) * 100).toFixed(3)),
+          turqPct: Number(((turqPx / tot) * 100).toFixed(3)),
+        };
+      });
+      t.equal(check.screen, 'desk', 'openDirectToDesk boots directly to Desk');
+      t.equal(check.hasOldStandard, true, 'W6-S6-05: Old Standard TT 700 loads cleanly under openDirectToDesk cold boot');
+      t.equal(check.hasCaslonBold, true, 'W6-S6-02: Libre Caslon Text 700 face is registered in bundled stylesheet');
+      t.expect(check.orangePct < 1.0, `W6-S1-01: clip-geology.webp Yellowstone-orange share ${check.orangePct}% < 1.0%`);
+      t.expect(check.turqPct < 1.0, `W6-S1-01: clip-geology.webp turquoise share ${check.turqPct}% < 1.0%`);
     },
   },
 ];

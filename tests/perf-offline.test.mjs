@@ -336,6 +336,28 @@ export const tests = [
         for (const expectedId of ['masthead-engraving', 'veranda-table', 'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends']) {
           t.expect(loadedIds.includes(expectedId), `file:// decoded WebP "${expectedId}" (loaded: ${loadedIds.join(',')})`);
         }
+        // W6-S6-06: Verify ALL 24 active Wave-6 WebPs (including CSS-loaded hardware, newsprint tiles & Night plates) decode cleanly under file:// with 0 fetch() calls
+        const allWebpAudit = await t.page.evaluate(async () => {
+          const names = [
+            'cover-hero', 'veranda-table', 'table-walnut-night',
+            'paper-newsprint', 'paper-newsprint-night',
+            'masthead-engraving', 'masthead-engraving-night',
+            'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends',
+            'typewriter-key-ivory', 'typewriter-key-ebony', 'typewriter-key-active',
+            'action-key-ivory', 'action-key-ebony', 'action-key-gold', 'action-key-navy',
+            'tray-frame-brass', 'broadsheet-clasp',
+            'prop-cedar-pencil', 'prop-bevel-eraser', 'prop-brass-loupe', 'seal-wax-brass',
+          ];
+          const results = await Promise.all(names.map((n) => new Promise((resolve) => {
+            const im = new Image();
+            im.onload = () => resolve({ name: n, ok: im.naturalWidth > 0 && im.naturalHeight > 0, w: im.naturalWidth, h: im.naturalHeight });
+            im.onerror = () => resolve({ name: n, ok: false, w: 0, h: 0 });
+            im.src = `assets/${n}.webp`;
+          })));
+          return { total: results.length, failed: results.filter((r) => !r.ok) };
+        });
+        t.equal(allWebpAudit.total, 24, 'file:// audits all 24 shipped Wave-6 WebPs');
+        t.equal(allWebpAudit.failed.length, 0, `file:// decoded 24/24 active WebPs cleanly (failed: ${allWebpAudit.failed.map((f) => f.name).join(',')})`);
       }
 
       // Offline WebAudio render under file:// (<0.95 peak, 0 clips)

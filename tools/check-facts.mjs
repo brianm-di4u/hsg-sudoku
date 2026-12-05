@@ -335,8 +335,24 @@ export function checkFacts(opts = {}) {
     }
   }
 
-  // 5. External HSG_WORKSPACE corpus verification (strictly opt-in via HSG_WORKSPACE)
-  const wsTrimmed = typeof workspaceDir === 'string' ? workspaceDir.trim() : '';
+  // 5. External HSG_WORKSPACE corpus verification (opt-in via HSG_WORKSPACE, or auto-discovered from parent repos/ / .worktrees/)
+  let wsTrimmed = typeof workspaceDir === 'string' ? workspaceDir.trim() : '';
+  const explicitSkip = wsTrimmed.toLowerCase() === 'none' || wsTrimmed === '0';
+  if (explicitSkip) wsTrimmed = '';
+  if (!wsTrimmed && !explicitSkip && opts.workspaceDir === undefined) {
+    // Auto-discover HSAR workspace root when running inside repos/hsg-sudoku or .worktrees/hsg-sudoku-*
+    let cur = path.resolve(rootDir);
+    for (let depth = 0; depth < 4; depth++) {
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      const candidateTrivia = path.join(parent, 'repos', 'hsg-trivia', 'data', 'questions.json');
+      if (fs.existsSync(candidateTrivia)) {
+        wsTrimmed = parent;
+        break;
+      }
+      cur = parent;
+    }
+  }
   if (!wsTrimmed) {
     stats.workspaceSkipped = true;
     warnings.push('SKIP external workspace verification (HSG_WORKSPACE unset; repo-local checks ran cleanly)');

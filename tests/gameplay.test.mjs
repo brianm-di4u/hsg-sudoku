@@ -200,7 +200,7 @@ export const tests = [
       await t.game('act', 'animAt', (await t.state()).animClockMs + 1600);
       await t.game('act', 'animAt', null);
       const sealTxt = await t.page.textContent('#solved-ribbon-seal');
-      t.equal(sealTxt.trim(), 'Relaxed Edition', 'Solved Relaxed board displays Relaxed Edition seal');
+      t.equal(sealTxt.trim(), 'Clean Ink · Relaxed', 'W6-P-N02: Solved Relaxed zero-assist board composes Clean Ink · Relaxed seal');
 
       // 2. Pure Newsprint: Move-0 eligibility, hidden counts, OQ-WF1-03 Conflict-First default ON & toggleable
       await t.game('act', 'clearAllData');
