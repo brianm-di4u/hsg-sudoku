@@ -77,6 +77,58 @@ export function buildOfflineShareCard(state) {
 
 export const LIVE_REGION_THROTTLE_MS = 250;
 
+export function parseCssRgb(str) {
+  if (!str || typeof str !== 'string') return null;
+  const s = str.trim();
+  const m = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i.exec(s);
+  if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  const h6 = /^#([0-9a-f]{6})$/i.exec(s);
+  if (h6) { const v = parseInt(h6[1], 16); return { r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255 }; }
+  const h3 = /^#([0-9a-f]{3})$/i.exec(s);
+  if (h3) return { r: parseInt(h3[1][0] + h3[1][0], 16), g: parseInt(h3[1][1] + h3[1][1], 16), b: parseInt(h3[1][2] + h3[1][2], 16) };
+  return null;
+}
+
+export function computeRelativeLuminance(rgb) {
+  const c = typeof rgb === 'string' ? parseCssRgb(rgb) : rgb;
+  if (!c) return 0;
+  const lin = (v) => { const s = Math.max(0, Math.min(255, Number(v) || 0)) / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
+export function computeWoodcutInvert({ forcedColorsActive = false, osCanvasRgb = null, theme = 'daylight' } = {}) {
+  if (forcedColorsActive) {
+    const rgb = typeof osCanvasRgb === 'string' ? parseCssRgb(osCanvasRgb) : osCanvasRgb;
+    if (rgb) return computeRelativeLuminance(rgb) < 0.5;
+  }
+  return theme === 'night_lamp';
+}
+
+export function buildForcedColorsCanvasPalette(sys) {
+  if (!sys || !sys.canvas || !sys.canvasText) return null;
+  const border = sys.buttonBorder || sys.canvasText;
+  const hl = sys.highlight || sys.canvasText;
+  const gray = sys.grayText || border;
+  const player = sys.linkText || sys.canvasText;
+  return {
+    cell_bg: sys.canvas, cell_hint_spot: sys.canvas, cell_vein: sys.canvas,
+    cell_peer: sys.canvas, cell_vein_peer: sys.canvas, cell_match: sys.canvas,
+    cell_vein_match: sys.canvas, cell_hint_dim: sys.canvas, sheet_bg: sys.canvas,
+    given_digit: sys.canvasText, player_digit: player, notes_3x3: sys.canvasText,
+    focus_ring: hl, conflict_first: hl, proofread_check: hl,
+    m_alpha_vein: border, m_alpha_vein_focus: hl, smart_hint_proof: hl,
+    grid_hairline: gray, grid_box_rule: border, crumb_fill: gray,
+    house_sweep_ink: hl, rm_refusal_fill: sys.canvas, rm_refusal_bar: hl,
+  };
+}
+
+export function resolveActionBarZoomTier(rootFontPx = 16) {
+  const px = Number(rootFontPx) || 16;
+  if (px >= 22) return 'text_only';
+  if (px >= 19) return 'compact_icon';
+  return 'standard';
+}
+
 export function resolveDeskKeyCommand(ev, ctx = {}) {
   if (!ev || ev.isComposing || ev.keyCode === 229) return null;
   const key = String(ev.key || ''), code = String(ev.code || ''), lower = key.toLowerCase();
@@ -111,6 +163,10 @@ export function resolveDeskKeyCommand(ev, ctx = {}) {
   // W6-P-N03: Enter/Space on focused gridcell
   if (ctx.onGridCell && (key === 'Enter' || key === ' ')) return repeat ? null : { type: 'grid_activate', key };
 
+  // Numpad1..9 checked before Arrow/Home/End so NumLock-OFF Numpad keys still inscribe cleanly via event.code
+  const nCode = /^Numpad([1-9])$/.exec(code);
+  if (nCode) return { type: 'digit', digit: Number(nCode[1]), viaShift: false };
+
   // Arrows / Home / End always active across all presets & WCAG 2.1.4 Single-Key OFF
   if (key === 'ArrowUp') return { type: 'nav', dr: -1, dc: 0 };
   if (key === 'ArrowDown') return { type: 'nav', dr: 1, dc: 0 };
@@ -119,11 +175,9 @@ export function resolveDeskKeyCommand(ev, ctx = {}) {
   if (key === 'Home') return { type: 'nav', home: true, toBoard: false };
   if (key === 'End') return { type: 'nav', end: true, toBoard: false };
 
-  // Digit1..9 strictly via event.code (Shift+Digit1..9 works on all layouts); Numpad1..9 via event.code
+  // Digit1..9 strictly via event.code (Shift+Digit1..9 works on all layouts)
   const dCode = /^Digit([1-9])$/.exec(code);
   if (dCode) return { type: 'digit', digit: Number(dCode[1]), viaShift: shift };
-  const nCode = /^Numpad([1-9])$/.exec(code);
-  if (nCode) return { type: 'digit', digit: Number(nCode[1]), viaShift: false };
   if (!code && /^[1-9]$/.test(key)) return { type: 'digit', digit: Number(key), viaShift: shift };
 
   // Erase keys (always active even with Single-Key OFF)
@@ -270,7 +324,8 @@ export function createBroadsheetUi(deps = {}) {
 
   if (!doc) {
     return {
-      render() {}, syncLayout() {}, applyThemeAttrs() {}, announce() {}, resetAnnouncer() {}, getAnnouncerStats() { return null; },
+      render() {}, syncLayout() {}, applyThemeAttrs() {}, probeForcedColors() { return null; }, syncZoomTier() { return 'standard'; }, getZoomTier() { return 'standard'; },
+      announce() {}, resetAnnouncer() {}, getAnnouncerStats() { return null; },
       showToast() {}, openDrawerUi() {}, closeDrawerUi() {}, syncVictoryCeremony() {}, focusActiveCell() {},
       setOnboardingWhisper() {}, getOnboardingWhisper() { return null; },
       setRung2Pulse() {}, getCellButtons() { return []; }, getControlButtonsOrder() { return []; }, dispose() {},
@@ -296,7 +351,7 @@ export function createBroadsheetUi(deps = {}) {
   let currentMetrics = null, currentOrderKey = '', activeEditionMode = 'classic';
   let activePressroomTab = 'settings', activeScrapbookBeat = 'all', selectedClippingId = null;
   let activeBridge = 'r1', drawerOpenerEl = null, pauseOpenerEl = null, wasExplicitPaused = false, coverWireDismissed = false, pendingPureTarget = null;
-  let toastTimer = null, onboardingWhisper = null, rung2PulseActive = false, lastAuditionMs = 0, lastScreenRendered = 'cover', rovingCell = 0, lastWireAnnounced = '';
+  let toastTimer = null, onboardingWhisper = null, rung2PulseActive = false, lastAuditionMs = 0, lastScreenRendered = 'cover', rovingCell = 0, lastWireAnnounced = '', currentZoomTier = 'standard', fcProbeRoot = null;
 
   // 1. Mount 9 WAI-ARIA rows x 9 flush Voronoi gridcells (1 Tab stop total)
   const cellButtons = new Array(CELL_COUNT);
@@ -443,16 +498,49 @@ export function createBroadsheetUi(deps = {}) {
     toastTimer?.unref?.();
   }
 
-  function applyThemeAttrs(prefs, { reducedMotion = false, motionPref = 'system', tugLamp = false } = {}) {
+  function probeForcedColors() {
+    if (!win?.getComputedStyle || !doc.body) return null;
+    if (!fcProbeRoot || !doc.contains(fcProbeRoot)) {
+      fcProbeRoot = makeEl('div');
+      fcProbeRoot.id = 'hsg-fc-probe';
+      fcProbeRoot.setAttribute('aria-hidden', 'true');
+      fcProbeRoot.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;forced-color-adjust:auto';
+      const mk = (css) => { const s = makeEl('span'); s.style.cssText = css; fcProbeRoot.appendChild(s); return s; };
+      fcProbeRoot._c = mk('background-color:Canvas;color:CanvasText');
+      fcProbeRoot._h = mk('background-color:Highlight;color:HighlightText');
+      fcProbeRoot._b = mk('border:1px solid ButtonBorder;color:GrayText');
+      fcProbeRoot._l = mk('color:LinkText');
+      doc.body.appendChild(fcProbeRoot);
+    }
+    const csC = win.getComputedStyle(fcProbeRoot._c), csH = win.getComputedStyle(fcProbeRoot._h);
+    const csB = win.getComputedStyle(fcProbeRoot._b), csL = win.getComputedStyle(fcProbeRoot._l);
+    return {
+      canvas: csC.backgroundColor, canvasText: csC.color,
+      highlight: csH.backgroundColor, highlightText: csH.color,
+      buttonBorder: csB.borderTopColor, grayText: csB.color, linkText: csL.color,
+    };
+  }
+
+  function syncZoomTier() {
+    const rootPx = win?.getComputedStyle ? (parseFloat(win.getComputedStyle(root).fontSize) || 16) : 16;
+    currentZoomTier = resolveActionBarZoomTier(rootPx);
+    root.dataset.zoomTier = currentZoomTier;
+    return currentZoomTier;
+  }
+
+  function applyThemeAttrs(prefs, { reducedMotion = false, motionPref = 'system', tugLamp = false, forcedColors = false, woodcutInvert } = {}) {
     const theme = prefs?.theme === 'night_lamp' ? 'night_lamp' : 'daylight';
     const pal = PALETTES[theme];
+    const invert = woodcutInvert !== undefined ? Boolean(woodcutInvert) : theme === 'night_lamp';
     Object.assign(root.dataset, {
       theme, highContrast: String(Boolean(prefs?.highContrast)), largePrint: String(Boolean(prefs?.largePrint)),
       pureNewsprint: String(Boolean(prefs?.pureNewsprint)), handedness: prefs?.deskHandedness === 'left' ? 'left' : 'right',
       motion: reducedMotion ? 'reduced' : 'full', motionPref: motionPref || prefs?.motionPref || 'system',
+      forcedColors: String(Boolean(forcedColors)), woodcutInvert: String(invert),
     });
     root.style.colorScheme = pal.colorScheme;
     themeMeta?.setAttribute('content', pal.themeColor);
+    syncZoomTier();
     if (tugLamp) { uim?.triggerPullChainTug?.(); au?.playCue?.('sfx_lamp_pullchain', { theme }); }
   }
 
@@ -476,7 +564,8 @@ export function createBroadsheetUi(deps = {}) {
   function isCompactLandscapeStrip(metrics, prefs) {
     if (!metrics || metrics.breakpoint !== BREAKPOINTS.MOBILE_LANDSCAPE) return false;
     const zoomScale = win?.visualViewport?.scale || 1;
-    return metrics.rightPaneWidthPx < 285 || zoomScale >= 1.25 || Boolean(prefs?.largePrint);
+    const rootPx = win?.getComputedStyle ? (parseFloat(win.getComputedStyle(root).fontSize) || 16) : 16;
+    return metrics.rightPaneWidthPx < 285 || zoomScale >= 1.25 || rootPx >= 20 || Boolean(prefs?.largePrint);
   }
 
   function syncLayout(metrics) {
@@ -504,7 +593,7 @@ export function createBroadsheetUi(deps = {}) {
       const btn = cellButtons[i], vr = metrics.voronoiRect[i];
       if (btn && vr) Object.assign(btn.style, { left: `${vr.x}px`, top: `${vr.y}px`, width: `${vr.width}px`, height: `${vr.height}px` });
     }
-    syncControlsOrder(bp); bindActiveRibbonTarget();
+    syncControlsOrder(bp); bindActiveRibbonTarget(); syncZoomTier();
   }
 
   function syncVictoryCeremony({ startMs, hasNewClipping = false } = {}) {
@@ -882,7 +971,11 @@ export function createBroadsheetUi(deps = {}) {
     lastScreenRendered = screen;
     const isCover = screen === 'cover';
     setHidden('front-cover', !isCover); setHidden('broadsheet-desk', isCover);
-    applyThemeAttrs(state.prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref });
+    applyThemeAttrs(state.prefs, {
+      reducedMotion: snap.reducedMotion, motionPref: snap.motionPref,
+      forcedColors: root.dataset.forcedColors === 'true',
+      woodcutInvert: root.dataset.forcedColors === 'true' ? (root.dataset.woodcutInvert === 'true') : (state.prefs.theme === 'night_lamp'),
+    });
     if (isCover) renderCover(state);
     else { renderHeaders(state, snap, screen); renderGridAccessibility(state, snap); renderConsultDock(state, snap, screen); renderControlsAndTray(state, snap, screen); }
     if (!snap.activeDrawer) { if (!byId('drawer-backdrop')?.hidden) closeDrawerUi(); }
@@ -1101,7 +1194,8 @@ export function createBroadsheetUi(deps = {}) {
   on(doc, 'keyup', (ev) => { if (modMap[ev.key]) fsm.setModifier(modMap[ev.key], false); });
 
   return {
-    render, syncLayout, applyThemeAttrs, announce, resetAnnouncer: () => liveAnnouncer.reset(),
+    render, syncLayout, applyThemeAttrs, probeForcedColors, syncZoomTier, getZoomTier: () => currentZoomTier,
+    announce, resetAnnouncer: () => liveAnnouncer.reset(),
     getAnnouncerStats: () => liveAnnouncer.getStats(), showToast, openDrawerUi, closeDrawerUi,
     syncVictoryCeremony, focusActiveCell,
     setOnboardingWhisper(w) { onboardingWhisper = w ? { ...w } : null; render(); },
@@ -1109,6 +1203,6 @@ export function createBroadsheetUi(deps = {}) {
     setRung2Pulse(active) { rung2PulseActive = Boolean(active); render(); },
     getCellButtons: () => cellButtons,
     getControlButtonsOrder: () => (deskControls ? Array.from(deskControls.querySelectorAll('[data-ctrl]')).map((b) => (b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl)) : []),
-    dispose() { liveAnnouncer.dispose(); if (toastTimer) clearTimeout(toastTimer); for (const fn of cleanups) fn(); cleanups.length = 0; },
+    dispose() { liveAnnouncer.dispose(); fcProbeRoot?.remove?.(); fcProbeRoot = null; if (toastTimer) clearTimeout(toastTimer); for (const fn of cleanups) fn(); cleanups.length = 0; },
   };
 }

@@ -37,7 +37,9 @@ html[data-motion="reduced"] *,html[data-motion="reduced"] *::before,html[data-mo
 html.l0-flush *,html.l0-flush *::before,html.l0-flush *::after{transition-duration:0ms!important;animation-duration:0ms!important;animation-iteration-count:1!important}
 
 *,*::before,*::after{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100%;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font-family:var(--fu);font-size:16px;line-height:1.35;-webkit-font-smoothing:antialiased;text-size-adjust:100%}
+html{font-size:100%}
+html,body{margin:0;padding:0;width:100%;min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--ink);font-family:var(--fu);line-height:1.35;-webkit-font-smoothing:antialiased;text-size-adjust:100%}
+body{font-size:1rem}
 [hidden]{display:none!important}
 .svg-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -104,7 +106,7 @@ html[data-tabletop="true"] .cover-sheet{border:2px solid var(--rs);box-shadow:0 
 .cover-engraving{display:flex;align-items:center;justify-content:center;min-height:40px;max-height:54px;overflow:hidden}
 .cover-skyline-svg{width:100%;max-width:340px;height:48px;display:block}
 .woodcut-img{max-width:100%;height:auto;display:block}
-html[data-theme="night_lamp"] .woodcut-img{filter:url(#hsg-night-woodcut)}
+html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 .cover-hook{margin:0;text-align:center;font-family:var(--fb);font-size:calc(13.5px * var(--fs))}
 .cover-cta{width:100%;min-height:48px}
 .cover-bypass-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -359,11 +361,19 @@ html[data-pure-newsprint="true"] .digit-rem{visibility:hidden}
 
 .keycap-action{position:relative;flex-direction:column;gap:2px;height:44px;padding:2px 4px}
 html[data-wide="true"] .keycap-action{height:48px}
-.act-label{font-size:10.5px;font-weight:700;line-height:1;white-space:nowrap}
+.act-label{font-size:.6875rem;font-weight:700;line-height:1.05;white-space:nowrap}
 .act-label-compact,.kbd-hint{display:none}
-html[data-bp="mobile_portrait"] .act-label-full,html[data-bp="mobile_landscape"] .act-label-full{display:none}
-html[data-bp="mobile_portrait"] .act-label-compact,html[data-bp="mobile_landscape"] .act-label-compact{display:inline}
+html[data-bp="mobile_portrait"] .act-label-full,html[data-bp="mobile_landscape"] .act-label-full,
+html[data-zoom-tier="text_only"] .act-label-full{display:none}
+html[data-bp="mobile_portrait"] .act-label-compact,html[data-bp="mobile_landscape"] .act-label-compact,
+html[data-zoom-tier="text_only"] .act-label-compact{display:inline}
+html[data-zoom-tier="compact_icon"] .keycap-action .icon{width:16px;height:16px}
+html[data-zoom-tier="compact_icon"] .keycap-action{height:auto;min-height:44px}
+html[data-zoom-tier="text_only"] .keycap-action .icon{display:none}
+html[data-zoom-tier="text_only"] .keycap-action{height:auto;min-height:44px;padding:4px 2px}
+html[data-zoom-tier="text_only"] .act-label{white-space:normal;text-align:center;overflow-wrap:anywhere}
 html[data-wide="true"] .kbd-hint{display:inline;position:absolute;top:2px;right:4px;font-size:9px;color:var(--inm);font-weight:700}
+html[data-zoom-tier="text_only"] .kbd-hint{display:none}
 .keycap-action[data-rung2-pulse="true"]{border-color:var(--foc);box-shadow:0 0 0 2px var(--foc)}
 
 /* Keepsake Tray */
@@ -468,6 +478,7 @@ html[data-wide="true"] .keepsake-next-btn{grid-column:span 2}
 .ui-toast{position:fixed;left:50%;bottom:14px;z-index:95;transform:translate3d(-50%,0,0);background:var(--cta);color:var(--ctf);border:1.5px solid var(--rs);padding:6px 12px;font-size:12.5px;font-weight:600;pointer-events:none;max-width:calc(100vw - 24px);text-align:center}
 
 @media (forced-colors:active){
-  .keycap,.btn-primary,.press-switch,.broadsheet-drawer,.pause-curtain,.consult-dock{border:2px solid ButtonText;forced-color-adjust:auto}
-  .keycap[aria-pressed="true"],.keycap[aria-selected="true"],.btn-primary{border:2px solid Highlight}
+  .keycap,.btn-primary,.press-switch,.broadsheet-drawer,.pause-curtain,.consult-dock{border:2px solid ButtonBorder;forced-color-adjust:auto}
+  .keycap[aria-pressed="true"],.keycap[aria-selected="true"],.keycap-digit[data-locked="true"],.btn-primary{border:3px solid Highlight}
+  :focus-visible,.grid-cell:focus-visible{outline:3px solid Highlight}
 }

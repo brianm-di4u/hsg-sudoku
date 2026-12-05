@@ -832,8 +832,8 @@ export function createBroadsheetCanvas(options = {}) {
     settledCtx.fillStyle = colors.surfaces[surfKey];
     settledCtx.fillRect(ox, oy, c, c);
 
-    // Tier 6b: Toroidal rag-fiber grain with 8 dihedral box turns (0.0 on Daylight cell_hint_dim & High Contrast!)
-    const grainAlpha = getSurfaceGrainAlpha(surfKey, rig.theme, rig.highContrast);
+    // Tier 6b: Toroidal rag-fiber grain with 8 dihedral box turns (0.0 on Daylight cell_hint_dim, High Contrast & forced-colors)
+    const grainAlpha = rig.forcedColors ? 0 : getSurfaceGrainAlpha(surfKey, rig.theme, rig.highContrast);
     if (grainAlpha > 0 && cacheState.ragTile) {
       const boxT = getBoxGrainTransform(CELL_BOX[cellIdx]);
       const tileSz = MATERIAL_CONFIG.grainTileSizePx;
@@ -1020,7 +1020,7 @@ export function createBroadsheetCanvas(options = {}) {
     if (!metrics) return null;
     const wCss = Math.min(STAMP_MAX_CSS_W, Math.round(Math.min(0.86, 0.68) * metrics.boardPx));
     const hCss = Math.min(STAMP_MAX_CSS_H, Math.round(wCss * 0.34));
-    const key = `${wCss}x${hCss}|${rig.theme}|${victoryState.label}`;
+    const key = `${wCss}x${hCss}|${rig.theme}|${rig.forcedColors}|${victoryState.label}`;
     if (stampCanvas && stampKey === key) return stampCanvas;
 
     if (stampCanvas) {
@@ -1038,9 +1038,9 @@ export function createBroadsheetCanvas(options = {}) {
 
     const sctx = stampCanvas.getContext('2d');
     if (sctx) {
-      const pal = getPalette(rig.theme);
-      const ink = pal.foregrounds.conflict_first; // Crimson-Brick #A82614 / Vermilion-Coral #FA8E78
-      const paper = pal.surfaces.cell_bg;
+      const cols = resolveColors();
+      const ink = cols.conflictColor; // Crimson-Brick #A82614 / Vermilion-Coral #FA8E78 / HCM Highlight
+      const paper = cols.surfaces.cell_bg;
       const sx = pxW / wCss;
       const sy = pxH / hCss;
 

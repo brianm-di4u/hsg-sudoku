@@ -13,7 +13,7 @@ import { createBroadsheetCanvas } from './render/broadsheet-canvas.js';
 import { DESK_PHASES, createMotionFsm } from './render/motion-fsm.js';
 import { createWebAudioEngine } from './audio/webaudio-engine.js';
 import { createUiMotion } from './ui/ui-motion.js';
-import { createBroadsheetUi } from './ui/broadsheet-ui.js';
+import { buildForcedColorsCanvasPalette, computeWoodcutInvert, createBroadsheetUi } from './ui/broadsheet-ui.js';
 
 const doc = typeof document !== 'undefined' ? document : null;
 const win = typeof window !== 'undefined' ? window : null;
@@ -30,7 +30,7 @@ const cAF = win?.cancelAnimationFrame?.bind(win) || null;
 let seedValue = 1, currentScreen = 'cover', currentMetrics = null;
 let scrubMode = false, rafId = null, uiRafId = null, pendingCanvasCb = null, prevRafTs = -1;
 let resizeHeightTimer = null, lastViewportW = win?.innerWidth || 1280, lastViewportH = win?.innerHeight || 800;
-let idleElapsedMs = 0, visit1WhisperShown = false, rung2Shown = false;
+let idleElapsedMs = 0, visit1WhisperShown = false, rung2Shown = false, lastWoodcutInvert = false, lastFcCanvasBg = null;
 
 function stopRafLoop(id) {
   prevRafTs = -1;
@@ -154,11 +154,22 @@ function refreshDesk(dirtyCells) {
 function applyTheme(nextTheme, persist = true, { tugLamp = false } = {}) {
   const theme = nextTheme === 'night_lamp' ? 'night_lamp' : 'daylight', pal = PALETTES[theme];
   if (persist) gs.setPrefs({ theme });
-  updateRigContext({ theme }); au.applyTheme(theme);
+  const forcedColors = Boolean(win?.matchMedia?.('(forced-colors: active)')?.matches);
+  const sysColors = forcedColors ? ui.probeForcedColors() : null;
+  const fcPalette = forcedColors ? buildForcedColorsCanvasPalette(sysColors) : null;
+  const woodcutInvert = computeWoodcutInvert({ forcedColorsActive: forcedColors, osCanvasRgb: sysColors?.canvas, theme });
+  lastWoodcutInvert = woodcutInvert;
+  lastFcCanvasBg = sysColors?.canvas || null;
+  updateRigContext({ theme, forcedColors });
+  cv.setForcedColorsPalette(fcPalette);
+  au.applyTheme(theme);
   const snap = fsm.getSnapshot();
-  ui.applyThemeAttrs(gs.getState().prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref, tugLamp });
-  if (doc?.body) { doc.body.style.background = pal.surfaces.sheet_bg; doc.body.style.color = pal.foregrounds.given_digit; }
-  if (persist) fsm.runSystemBarrier('applyTheme', { theme });
+  ui.applyThemeAttrs(gs.getState().prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref, tugLamp, forcedColors, woodcutInvert });
+  if (doc?.body) {
+    doc.body.style.background = forcedColors ? '' : pal.surfaces.sheet_bg;
+    doc.body.style.color = forcedColors ? '' : pal.foregrounds.given_digit;
+  }
+  if (persist) fsm.runSystemBarrier('applyTheme', { theme, forcedColors });
   refreshDesk();
   return theme;
 }
@@ -273,7 +284,7 @@ function applyPrefsPatch(patch) {
   if ('inputStyle' in patch) fsm.setInputStyle(prefs.inputStyle);
   for (const k of PREF_AUDIO_KEYS) if (k in patch) au[`set${k[0].toUpperCase()}${k.slice(1)}`](prefs[k]);
   const snap = fsm.getSnapshot();
-  ui.applyThemeAttrs(prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref });
+  ui.applyThemeAttrs(prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref, forcedColors: rigContext.forcedColors, woodcutInvert: lastWoodcutInvert });
   refreshDesk();
   return prefs;
 }
@@ -326,6 +337,7 @@ const ACTS = {
   },
   openDesk: (pl) => enterDesk(pl || {}),
   setTheme: (pl) => (pl ? applyTheme(pl, true) : rigContext.theme),
+  syncTheme: () => { applyTheme(gs.getState().prefs.theme, false); return { forcedColors: rigContext.forcedColors, woodcutInvert: lastWoodcutInvert, forcedColorsCanvasBg: lastFcCanvasBg, zoomTier: ui.getZoomTier() }; },
   setPrefs: applyPrefsPatch,
   setDate: (pl) => { gs.setDateKey(pl); ui.render(currentScreen); return getStateSnapshot(); },
   selectCell: (pl) => { ensureActivePuzzle(); const r = fsm.selectCell(cellOf(pl), typeof pl === 'object' && pl ? pl : undefined); refreshDesk(); return r; },
@@ -496,6 +508,7 @@ function getStateSnapshot() {
   return {
     ready: true, seed: seedValue, schemaVersion: 1, ...s, ...f,
     screen: currentScreen, drawerOpen: f.activeDrawer, paused: f.deskPhase === DESK_PHASES.PAUSED_CURTAIN || s.paused,
+    forcedColors: rigContext.forcedColors, woodcutInvert: lastWoodcutInvert, forcedColorsCanvasBg: lastFcCanvasBg, zoomTier: ui.getZoomTier(),
     animClockMs: rigContext.animClockMs, audioState: au.getState(), uiMotion: uim.getState(),
     victoryFlip: uim.getVictoryFlipState(), onboardingWhisper: ui.getOnboardingWhisper(),
     controlsOrder: ui.getControlButtonsOrder(), layoutMetrics: serializeLayoutMetrics(), perfStats: cv.perfStats(),
@@ -541,6 +554,12 @@ function handleResizeEvent(ev) {
 
 win?.addEventListener?.('resize', handleResizeEvent);
 win?.visualViewport?.addEventListener?.('resize', handleResizeEvent);
+for (const q of ['(forced-colors: active)', '(prefers-color-scheme: dark)']) {
+  const mql = win?.matchMedia?.(q);
+  const onMq = () => applyTheme(gs.getState().prefs.theme, false);
+  if (typeof mql?.addEventListener === 'function') mql.addEventListener('change', onMq);
+  else if (typeof mql?.addListener === 'function') mql.addListener(onMq);
+}
 
 if (typeof win?.setInterval === 'function') {
   const tickId = win.setInterval(() => {

@@ -1,13 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { M_ALPHA_CENTER_CELL, M_ALPHA_CELLS_SORTED } from '../src/core/houses.js';
 import {
   LIVE_REGION_THROTTLE_MS,
+  buildForcedColorsCanvasPalette,
+  computeRelativeLuminance,
+  computeWoodcutInvert,
   createLiveAnnouncer,
   formatCellAriaLabel,
+  parseCssRgb,
+  resolveActionBarZoomTier,
   resolveDeskKeyCommand,
 } from '../src/ui/broadsheet-ui.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // ============================================================================
 // W5-S5-01: Concise WAI-ARIA Gridcell Labels & >= 250 ms Debounced Live Regions
@@ -156,6 +166,10 @@ test('W6-P-N03: Complete Arrows + Numpad preset & Windows Shift+Numpad NumLock g
   assert.equal(resolveDeskKeyCommand({ key: '+', code: 'NumpadAdd', repeat: true }, ctx), null);
   assert.equal(resolveDeskKeyCommand({ key: '/', code: 'NumpadDivide', repeat: true }, ctx), null);
 
+  // NumLock-OFF Numpad1..9 (e.g. key='End', code='Numpad1', shiftKey=false) still resolves as digit 1 via event.code
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'End', code: 'Numpad1', shiftKey: false }, ctx), { type: 'digit', digit: 1, viaShift: false });
+  assert.deepEqual(resolveDeskKeyCommand({ key: 'ArrowLeft', code: 'Numpad4', shiftKey: false }, ctx), { type: 'digit', digit: 4, viaShift: false });
+
   // Windows Shift+Numpad NumLock inversion guard (e.g. Shift+Numpad1 emitting key='End')
   assert.equal(resolveDeskKeyCommand({ key: 'End', code: 'Numpad1', shiftKey: true }, ctx), null);
   assert.equal(resolveDeskKeyCommand({ key: 'ArrowDown', code: 'Numpad2', shiftKey: true }, ctx), null);
@@ -239,4 +253,62 @@ test('W6-P-N03: Global modifier/modal/editable/IME guards (Ctrl+C safe), Enter/S
     assert.deepEqual(resolveDeskKeyCommand({ key: 'z', code: 'KeyZ', ctrlKey: true }, off), { type: 'undo' });
     assert.deepEqual(resolveDeskKeyCommand({ key: 'y', code: 'KeyY', ctrlKey: true }, off), { type: 'redo' });
   }
+});
+
+// ============================================================================
+// W5-S5-03: Live forced-colors Luminance/Woodcut Sync & 125-200% Zoom Tiers
+// ============================================================================
+
+test('W5-S5-03: parseCssRgb, computeRelativeLuminance, computeWoodcutInvert & buildForcedColorsCanvasPalette', () => {
+  assert.deepEqual(parseCssRgb('rgb(0, 0, 0)'), { r: 0, g: 0, b: 0 });
+  assert.deepEqual(parseCssRgb('rgba(255, 255, 255, 1)'), { r: 255, g: 255, b: 255 });
+  assert.deepEqual(parseCssRgb('#1C1815'), { r: 28, g: 24, b: 21 });
+  assert.deepEqual(parseCssRgb('#f3e'), { r: 255, g: 51, b: 238 });
+  assert.equal(parseCssRgb('invalid'), null);
+
+  assert.equal(computeRelativeLuminance({ r: 0, g: 0, b: 0 }), 0);
+  assert.ok(Math.abs(computeRelativeLuminance({ r: 255, g: 255, b: 255 }) - 1) < 1e-6);
+  assert.ok(computeRelativeLuminance('#1C1815') < 0.05);
+  assert.ok(computeRelativeLuminance('#F3E9D2') > 0.75);
+
+  // Dark HCM overrides even saved 'daylight' theme -> woodcut invert TRUE
+  assert.equal(computeWoodcutInvert({ forcedColorsActive: true, osCanvasRgb: 'rgb(0, 0, 0)', theme: 'daylight' }), true);
+  assert.equal(computeWoodcutInvert({ forcedColorsActive: true, osCanvasRgb: 'rgb(32, 32, 32)', theme: 'daylight' }), true);
+  // Light HCM overrides even saved 'night_lamp' theme -> woodcut invert FALSE
+  assert.equal(computeWoodcutInvert({ forcedColorsActive: true, osCanvasRgb: 'rgb(255, 255, 255)', theme: 'night_lamp' }), false);
+  // Non-HCM follows theme polarity
+  assert.equal(computeWoodcutInvert({ forcedColorsActive: false, osCanvasRgb: 'rgb(0, 0, 0)', theme: 'daylight' }), false);
+  assert.equal(computeWoodcutInvert({ forcedColorsActive: false, osCanvasRgb: 'rgb(255, 255, 255)', theme: 'night_lamp' }), true);
+
+  const fcPal = buildForcedColorsCanvasPalette({
+    canvas: 'rgb(0, 0, 0)', canvasText: 'rgb(255, 255, 255)',
+    highlight: 'rgb(26, 235, 255)', highlightText: 'rgb(0, 0, 0)',
+    buttonBorder: 'rgb(255, 255, 255)', grayText: 'rgb(63, 242, 63)', linkText: 'rgb(255, 255, 0)',
+  });
+  assert.equal(fcPal.cell_bg, 'rgb(0, 0, 0)');
+  assert.equal(fcPal.given_digit, 'rgb(255, 255, 255)');
+  assert.equal(fcPal.player_digit, 'rgb(255, 255, 0)');
+  assert.equal(fcPal.focus_ring, 'rgb(26, 235, 255)');
+  assert.equal(fcPal.m_alpha_vein, 'rgb(255, 255, 255)');
+  assert.equal(fcPal.grid_hairline, 'rgb(63, 242, 63)');
+  assert.equal(buildForcedColorsCanvasPalette(null), null);
+});
+
+test('W5-S5-03: resolveActionBarZoomTier (16px icons >=19px rem, hidden >=22px rem) & CSS a11y rules', () => {
+  assert.equal(resolveActionBarZoomTier(16), 'standard');
+  assert.equal(resolveActionBarZoomTier(18.9), 'standard');
+  assert.equal(resolveActionBarZoomTier(19), 'compact_icon');
+  assert.equal(resolveActionBarZoomTier(20), 'compact_icon'); // 125% zoom
+  assert.equal(resolveActionBarZoomTier(21.9), 'compact_icon');
+  assert.equal(resolveActionBarZoomTier(22), 'text_only');
+  assert.equal(resolveActionBarZoomTier(24), 'text_only'); // 150% zoom
+  assert.equal(resolveActionBarZoomTier(32), 'text_only'); // 200% zoom
+
+  const css = fs.readFileSync(path.join(ROOT, 'src/styles/broadsheet.css'), 'utf8');
+  assert.match(css, /html\[data-woodcut-invert="true"\] \.woodcut-img\{filter:url\(#hsg-night-woodcut\)\}/);
+  assert.match(css, /\.act-label\{font-size:\.6875rem/);
+  assert.match(css, /html\[data-zoom-tier="compact_icon"\] \.keycap-action \.icon\{width:16px;height:16px\}/);
+  assert.match(css, /html\[data-zoom-tier="text_only"\] \.keycap-action \.icon[^{]*\{display:none\}/);
+  assert.match(css, /@media \(forced-colors:active\)\{[\s\S]*ButtonBorder[\s\S]*3px solid Highlight/);
+  assert.equal(/Numpad-Only/i.test(fs.readFileSync(path.join(ROOT, 'src/ui/broadsheet-ui.js'), 'utf8')), false);
 });
