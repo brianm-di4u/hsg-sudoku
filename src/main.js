@@ -69,7 +69,10 @@ const cv = createBroadsheetCanvas({
       const dt = prevRafTs >= 0 ? Math.max(0, ts - prevRafTs) : 16.67;
       const fn = pendingCanvasCb; prevRafTs = ts; pendingCanvasCb = null;
       fsm.stepLive(dt); fn?.();
-      if (!cv.perfStats().rAFActive) prevRafTs = -1;
+      if (!cv.perfStats().rAFActive) {
+        prevRafTs = -1;
+        if (!fsm.isIdle() || !uim.isIdle()) pumpUiLoop();
+      }
     });
     return rafId;
   } : null,
@@ -153,6 +156,7 @@ function syncCanvasBoard(dirtyCells) {
 function refreshDesk(dirtyCells) {
   if (currentScreen !== 'cover') syncCanvasBoard(dirtyCells);
   ui.render(currentScreen);
+  pumpUiLoop();
 }
 
 function applyTheme(nextTheme, persist = true, { tugLamp = false } = {}) {
@@ -334,12 +338,19 @@ function openDrawerFlow(name, openerEl = null) {
   const res = fsm.openDrawer(fsmName);
   if (fsmName === 'scrapbook') au.enterScrapbookReprise(); else au.enterPauseMuffle();
   ui.openDrawerUi(drawerName, openerEl);
+  pumpUiLoop();
   return res;
 }
 
 function closeDrawerFlow() {
   const res = fsm.closeDrawer();
   gs.setDrawerAutoPaused(false);
+  if (currentScreen === 'settings' || currentScreen === 'scrapbook' || currentScreen === 'editions') {
+    const snap = fsm.getSnapshot();
+    currentScreen = snap.deskPhase === DESK_PHASES.COVER_IDLE
+      ? 'cover'
+      : (gs.getState().solved ? 'solved' : (snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN ? 'paused' : 'desk'));
+  }
   au.exitPauseOrDrawer(); ui.closeDrawerUi(); ui.render(currentScreen); return res;
 }
 
@@ -386,16 +397,19 @@ const ACTS = {
     const dk = gs.getState().consultDock, snap = fsm.getSnapshot();
     if (dk?.kind === 'HINT_A' && (dk.stage || 1) >= 2) {
       if (snap.deskPhase === DESK_PHASES.HINT_INSPECT_B) fsm.openHintInspect({ stage: 2, compactSheet: true });
-      refreshDesk(); return { ok: true, stage: 2, cappedAtStage2: true, hint: dk.hint };
+      refreshDesk(); return { ok: true, stage: 2, cappedAtStage2: true, hint: dk.hint, hintMs: 0 };
     }
+    const nowPerf = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const t0 = nowPerf();
     const r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint();
+    const hintMs = Number((nowPerf() - t0).toFixed(3));
     if (r?.ok) {
       fsm.openHintInspect({ stage: r.stage || 1, compactSheet: true });
       const h = r.hint;
       const msg = r.stage === 2 ? (h?.stage2?.explainText || h?.stage1?.nudgeText) : (h?.kind === 'stage0' ? h?.summary : h?.stage1?.nudgeText);
       if (msg) ui.announce('polite', msg);
     }
-    refreshDesk(); return r;
+    refreshDesk(); return r ? { ...r, hintMs } : r;
   },
   applyHint() {
     const r = gs.applyActiveHint();
@@ -544,14 +558,20 @@ function getStateSnapshot() {
 }
 
 function goToScene(name = 'cover') {
-  const next = name || 'cover'; scrubMode = false; currentScreen = next;
+  const next = name || 'cover'; scrubMode = false;
   if (next === 'cover') {
+    currentScreen = 'cover';
     gs.leaveDesk();
+    gs.setDrawerAutoPaused(false);
     fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.COVER_IDLE });
     ui.closeDrawerUi(); ui.render('cover'); au.updateGameContext({ phase: DESK_PHASES.COVER_IDLE });
     return getStateSnapshot();
   }
   ensureActivePuzzle(); computeAndApplyLayout(false);
+  if ((next === 'desk' || next === 'paused' || next === 'solved') && fsm.getSnapshot().activeDrawer) {
+    closeDrawerFlow();
+  }
+  currentScreen = next;
   const ph = fsm.getSnapshot().deskPhase;
   if (next === 'desk' || next === 'paused') {
     if (ph === DESK_PHASES.COVER_IDLE) { gs.enterDesk(); fsm.openDesk(); fsm.flushToSettled('scene'); }
