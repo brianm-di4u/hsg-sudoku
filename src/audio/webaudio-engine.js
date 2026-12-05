@@ -2,675 +2,421 @@
 // Imports strictly L0 (config, prng, rig-context) & pure kinematics LUTs from L3 glyph-rigs.js.
 
 import { BUDGETS, DEFAULT_PREFS } from '../core/config.js';
-import { mulberry32 } from '../core/prng.js';
-import { rigContext as defaultRigContext } from '../core/rig-context.js';
-import { DIGIT_DURATIONS_MS, NOTE_DURATIONS_MS, getAudioStrokeLut } from '../render/glyph-rigs.js';
+import { mulberry32 as m32 } from '../core/prng.js';
+import { rigContext as defRig } from '../core/rig-context.js';
+import { DIGIT_DURATIONS_MS as DD, NOTE_DURATIONS_MS as ND, getAudioStrokeLut as gLut } from '../render/glyph-rigs.js';
 
-const F = Object.freeze;
-const cl01 = (v) => Math.min(1, Math.max(0, Number.isFinite(Number(v)) ? Number(v) : 0));
-const dbG = (db) => Math.pow(10, db / 20);
-const nTh = (t) => (t === 'night_lamp' ? 'night_lamp' : 'daylight');
+const O = Object, F = O.freeze, M = Math, mx = M.max, mn = M.min, ab = M.abs, G = globalThis, DL = 'daylight', NL = 'night_lamp';
+const cl01 = (v) => mn(1, mx(0, Number.isFinite(+v) ? +v : 0)), dbG = (d) => M.pow(10, d / 20), nTh = (t) => (t === NL ? NL : DL);
+const ct = (c) => c?.currentTime || 0, sv = (p, v, t) => p?.setValueAtTime?.(v, t), lr = (p, v, t) => p?.linearRampToValueAtTime?.(v, t), er = (p, v, t) => p?.exponentialRampToValueAtTime?.(v, t);
+const FT = { l: 'lowpass', h: 'highpass', b: 'bandpass', p: 'peaking' }, tryC = (f) => { try { f(); } catch {} };
+const { sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV } = DEFAULT_PREFS;
 
-export const LIMITER_KNEE = BUDGETS.audioLimiterLinearKnee; // 0.70
-export const LIMITER_CEILING = BUDGETS.audioLimiterCeiling; // 0.851 (-1.40 dBFS, CD-WF6-09)
-export const LIMITER_HEADROOM = +(LIMITER_CEILING - LIMITER_KNEE).toFixed(6); // 0.151
-export const LIMITER_K = 4.0;
-export const LIMITER_PRESCALE = 1 / LIMITER_K; // 0.25
+export const LIMITER_KNEE = BUDGETS.audioLimiterLinearKnee;
+export const LIMITER_CEILING = BUDGETS.audioLimiterCeiling;
+export const LIMITER_HEADROOM = +(LIMITER_CEILING - LIMITER_KNEE).toFixed(6);
+export const LIMITER_K = 4;
+export const LIMITER_PRESCALE = .25;
 export const LIMITER_CURVE_POINTS = 4096;
 export const LIMITER_OVERSAMPLE = '2x';
 export const LIMITER_WORST_GIBBS_FACTOR = 1.0895;
-
-export const BUS_TRIMS = F({ sfx: 0.62, ui: 0.45, music: 0.30, ambience: 0.30, roomReturn: 0.20 });
-export const AUDIO_DEFAULTS = F({
-  sfxEnabled: DEFAULT_PREFS.sfxEnabled, sfxVolume: DEFAULT_PREFS.sfxVolume,
-  musicEnabled: DEFAULT_PREFS.musicEnabled, musicVolume: DEFAULT_PREFS.musicVolume,
-});
-export const ROOM_PROFILES = F({
-  daylight: F({ tapsMs: F([6.8, 14, 23, 34]), hpfHz: 240, lpfHz: 3600, wet: 0.14 }),
-  night_lamp: F({ tapsMs: F([5.2, 11, 19, 29]), hpfHz: 240, lpfHz: 2400, wet: 0.20 }),
-});
+const BT = F({ sfx: .62, ui: .45, music: .3, ambience: .3, roomReturn: .2 });
+export const BUS_TRIMS = BT;
+export const AUDIO_DEFAULTS = F({ sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV });
+const mkRm = (t, lpfHz, wet) => F({ tapsMs: F(t), hpfHz: 240, lpfHz, wet });
+export const ROOM_PROFILES = F({ [DL]: mkRm([6.8, 14, 23, 34], 3600, .14), [NL]: mkRm([5.2, 11, 19, 29], 2400, .2) });
 const MAJ = F([0, 2, 4, 5, 7, 9, 11]), DOR = F([0, 2, 3, 5, 7, 9, 10]);
-export const ACTIVE_KEY_REGISTRY = F({
-  daylight: F({ id: 'daylight', name: 'D Major / B Dorian', rootMidi: 62, bassRootMidi: 38, major: MAJ, dorian: DOR, bpmBase: 68, musicLpHz: 4200 }),
-  night_lamp: F({ id: 'night_lamp', name: 'G Major / E Dorian', rootMidi: 67, bassRootMidi: 43, major: MAJ, dorian: DOR, bpmBase: 66, musicLpHz: 2600 }),
-});
-export const AUDIO_MUSIC_STATES = F(Object.fromEntries(
-  'S0_COVER_STILLNESS S1_OPENING_BREEZE S2_DEEP_FOCUS S3_DOMINO_FLOW S4_EDITION_RESOLVED S5a_PAUSED_MUFFLE S5b_AUDIO_AUDITION S5c_SCRAPBOOK_REPRISE'
-    .split(' ').map((k) => [k, k]),
-));
-export const S5_PROFILES = F({
-  S5a_PAUSED_MUFFLE: F({ db: -10, gain: +dbG(-10).toFixed(6), lpfHz: 900, rampMs: 250 }),
-  S5b_AUDIO_AUDITION: F({ db: 0, gain: 1.0, lpfHz: 20000, rampMs: 150 }),
-  S5c_SCRAPBOOK_REPRISE: F({ db: -6, gain: +dbG(-6).toFixed(6), lpfHz: 3200, rampMs: 220 }),
-});
+const mkKey = (id, name, rootMidi, bassRootMidi, bpmBase, musicLpHz) => F({ id, name, rootMidi, bassRootMidi, major: MAJ, dorian: DOR, bpmBase, musicLpHz });
+const AK = F({ [DL]: mkKey(DL, 'D Major / B Dorian', 62, 38, 68, 4200), [NL]: mkKey(NL, 'G Major / E Dorian', 67, 43, 66, 2600) });
+export const ACTIVE_KEY_REGISTRY = AK;
+const [S0, S1, S2, S3, S4, S5a, S5b, S5c] = 'S0_COVER_STILLNESS S1_OPENING_BREEZE S2_DEEP_FOCUS S3_DOMINO_FLOW S4_EDITION_RESOLVED S5a_PAUSED_MUFFLE S5b_AUDIO_AUDITION S5c_SCRAPBOOK_REPRISE'.split(' ');
+export const AUDIO_MUSIC_STATES = F(O.fromEntries([S0, S1, S2, S3, S4, S5a, S5b, S5c].map((k) => [k, k])));
+const mkS5 = (db, lpfHz, rampMs) => F({ db, gain: +dbG(db).toFixed(6), lpfHz, rampMs });
+const S5 = F({ [S5a]: mkS5(-10, 900, 250), [S5b]: mkS5(0, 20000, 150), [S5c]: mkS5(-6, 3200, 220) });
+export const S5_PROFILES = S5;
 export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, protected: 2, engineTotal: 10 });
 export const SLIDER_AUDITION_THROTTLE_MS = 180;
+export const VEIN_HUM_COOLDOWN_MS = 180;
+export const SELECT_MIN_INTERVAL_MS = 35;
 export const TRACE_RING_SIZE = 64;
 export const SUSPEND_RAMP_MS = 30;
 export const RESUME_RAMP_MS = 40;
 export const THEME_CROSSFADE_MS = 250;
-export const MUSIC_TRACK_IDS = F(['veranda_day', 'study_night', 'crux_focus', 'victory_suite']);
-export const AMBIENCE_IDS = F(['veranda_breeze', 'lamp_hum', 'sfx_foley_reel']);
+const MT = F(['veranda_day', 'study_night', 'crux_focus', 'victory_suite']), AM = F(['veranda_breeze', 'lamp_hum', 'sfx_foley_reel']);
+export const MUSIC_TRACK_IDS = MT;
+export const AMBIENCE_IDS = AM;
+const SX = F('inscribe_digit pencil_note_add pencil_note_remove eraser_rub eraser_bulk_rub given_refusal conflict_duplicate conflict_vein_arc proofread_clean proofread_error undo_redo cell_select vein_focus_hum digit_retire house_complete vein_complete hint_nudge hint_explain paper_fold ui_keycap pencil_toggle lamp_pullchain stamp_victory clipping_shear'.split(' ').map((s) => `sfx_${s}`));
+export const CANONICAL_SFX_IDS = SX;
+const MX = F(['mix:victory_cascade', 'mix:rapid_notes_music']);
+export const STRESS_MIX_IDS = MX;
+const LANE_OF = { inscribe_digit: 'graphite', pencil_note_add: 'note', pencil_note_remove: 'note', eraser_rub: 'eraser', eraser_bulk_rub: 'eraser' };
 
-const MS = AUDIO_MUSIC_STATES;
-
-export const midiToHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
-export function resolveScaleMidi(th, deg, oct = 0, mode = 'major') {
-  const k = ACTIVE_KEY_REGISTRY[nTh(th)], sc = mode === 'dorian' ? k.dorian : k.major;
-  return (mode === 'dorian' ? k.rootMidi - 3 : k.rootMidi) + sc[((deg % 7) + 7) % 7] + (Math.floor(deg / 7) + oct) * 12;
-}
-export function computeColumnPan(col) {
-  const c = Number.isFinite(Number(col)) ? Math.min(8, Math.max(0, Number(col))) : 4;
-  return +(((c - 4) / 4) * 0.28).toFixed(4);
-}
-export function evalLimiterTransfer(x) {
-  const ax = Math.abs(x);
-  return ax <= LIMITER_KNEE ? x : Math.sign(x) * (LIMITER_KNEE + LIMITER_HEADROOM * Math.tanh((ax - LIMITER_KNEE) / LIMITER_HEADROOM));
-}
-export function buildLimiterCurve(pts = LIMITER_CURVE_POINTS) {
-  const n = Math.max(4, pts | 0), out = new Float32Array(n), d = n - 1;
-  for (let i = 0; i < n; i++) out[i] = evalLimiterTransfer(LIMITER_K * ((2 * i) / d - 1));
-  return out;
-}
-export function createRagGrainBuffer(ctx, seed = 0x5A3D1924) {
-  const sr = Math.max(8000, Math.round(ctx.sampleRate || 44100));
-  const buf = ctx.createBuffer(1, sr, sr), ch = buf.getChannelData(0), rng = mulberry32(seed >>> 0);
-  for (let i = 0, lp = 0; i < sr; i++) { lp = 0.22 * lp + 0.78 * (rng() * 2 - 1); ch[i] = Math.max(-1, Math.min(1, lp * 1.15)); }
-  return buf;
-}
-export function rampParam(p, val, dur, t0) {
+const hz = (m) => 440 * M.pow(2, (m - 69) / 12);
+export const midiToHz = hz;
+const rsm = (th, d, o = 0, md = 'major') => { const k = AK[nTh(th)]; return (md === 'dorian' ? k.rootMidi - 3 : k.rootMidi) + (md === 'dorian' ? k.dorian : k.major)[((d % 7) + 7) % 7] + (M.floor(d / 7) + o) * 12; };
+export const resolveScaleMidi = rsm;
+const cPan = (c) => +(((mn(8, mx(0, Number.isFinite(+c) ? +c : 4)) - 4) / 4) * .28).toFixed(4);
+export const computeColumnPan = cPan;
+export const evalLimiterTransfer = (x) => { const a = ab(x); return a <= LIMITER_KNEE ? x : M.sign(x) * (LIMITER_KNEE + LIMITER_HEADROOM * M.tanh((a - LIMITER_KNEE) / LIMITER_HEADROOM)); };
+export const buildLimiterCurve = (pts = 4096) => { const n = mx(4, pts | 0), o = new Float32Array(n), d = n - 1; for (let i = 0; i < n; i++) o[i] = evalLimiterTransfer(4 * ((2 * i) / d - 1)); return o; };
+export const createRagGrainBuffer = (ctx, seed = 0x5A3D1924) => {
+  const sr = mx(8000, M.round(ctx.sampleRate || 44100)), b = ctx.createBuffer(1, sr, sr), ch = b.getChannelData(0), r = m32(seed >>> 0);
+  for (let i = 0, lp = 0; i < sr; i++) { lp = .22 * lp + .78 * (r() * 2 - 1); ch[i] = mx(-1, mn(1, lp * 1.15)); }
+  return b;
+};
+const rp = (p, v, dur, t0) => {
   if (!p) return;
-  const t = Math.max(0, Number(t0) || 0), d = Math.max(0, Number(dur) || 0), cur = Number.isFinite(p.value) ? p.value : val;
-  p.cancelScheduledValues?.(t);
-  p.setValueAtTime?.(cur, t);
-  if (d <= 0 || !p.linearRampToValueAtTime) { if (p.setValueAtTime) p.setValueAtTime(val, t); else p.value = val; }
-  else p.linearRampToValueAtTime(val, t + d);
-}
+  const t = mx(0, +t0 || 0), d = mx(0, +dur || 0);
+  p.cancelScheduledValues?.(t); sv(p, Number.isFinite(p.value) ? p.value : v, t);
+  d <= 0 || !p.linearRampToValueAtTime ? (p.setValueAtTime ? sv(p, v, t) : (p.value = v)) : lr(p, v, t + d);
+};
+export const rampParam = rp;
 
-const mkG = (c, v, dst) => { const g = c.createGain(); g.gain.value = v; if (dst) g.connect(dst); return g; };
-const mkF = (c, ty, f, q, gd, dst) => {
-  const n = c.createBiquadFilter(); n.type = ty; n.frequency.value = f;
-  if (q !== undefined && n.Q) n.Q.value = q;
-  if (gd !== undefined && n.gain) n.gain.value = gd;
-  if (dst) n.connect(dst);
-  return n;
-};
-const mkP = (c, pan, dst) => {
-  if (!c.createStereoPanner || Math.abs(pan) < 1e-4) return dst;
-  const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); p.connect(dst); return p;
-};
-const chainF = (c, dst, specs) => specs.reduce((d, [ty, f, q, gd]) => mkF(c, ty, f, q, gd, d), dst);
-const envAD = (p, t0, pk, att, dur) => {
-  p.setValueAtTime(0.0001, t0);
-  p.linearRampToValueAtTime(Math.max(0.0002, pk), t0 + att);
-  p.exponentialRampToValueAtTime(0.0001, t0 + Math.max(att + 0.005, dur));
-};
-const mkO = (c, ty, f, dst, t0, end, det = 0) => {
-  const o = c.createOscillator(); o.type = ty; o.frequency.value = f;
-  if (det && o.detune) o.detune.value = det;
-  o.connect(dst); o.start(t0); o.stop(end); return o;
-};
-const mkN = (g, dst, t0, end, off = 0) => {
-  const n = g.ctx.createBufferSource(); n.buffer = g.ragBuffer; n.loop = true;
-  n.connect(dst); n.start(t0, ((off % 0.94) + 0.94) % 0.94); n.stop(end); return n;
-};
-
-function mkRoom(c, prof, inp, out) {
-  const lpf = mkF(c, 'lowpass', prof.lpfHz, 0.7, 0), hpf = mkF(c, 'highpass', prof.hpfHz, 0.7, 0, lpf);
-  const wetGain = mkG(c, prof.wet, out), delays = [];
+const mkG = (c, v, d) => { const g = c.createGain(); g.gain.value = v; d && g.connect(d); return g; };
+const mkF = (c, ty, f, q, gd, d) => { const n = c.createBiquadFilter(); n.type = FT[ty] || ty; n.frequency.value = f; q != null && n.Q && (n.Q.value = q); gd != null && n.gain && (n.gain.value = gd); d && n.connect(d); return n; };
+const mkP = (c, pn, d) => { if (!c.createStereoPanner || ab(pn) < 1e-4) return d; const p = c.createStereoPanner(); p.pan.value = mx(-1, mn(1, pn)); p.connect(d); return p; };
+const chF = (c, d, sp) => sp.reduce((x, s) => mkF(c, s[0], s[1], s[2], s[3], x), d);
+const env = (p, t, pk, a, d) => { sv(p, 1e-4, t); lr(p, mx(2e-4, pk), t + a); er(p, 1e-4, t + mx(a + .005, d)); };
+const vEnv = (c, dst, t, pk, a, d) => { const e = mkG(c, 1e-4, dst); env(e.gain, t, pk, a, d); return e; };
+const swp = (p, a, b, t, d) => { if (b && b !== a) { sv(p, a, t); er(p, b, t + d); } };
+const mkO = (c, ty, f, d, t, e, dt = 0) => { const o = c.createOscillator(); o.type = ty === 'r' ? 'triangle' : 'sine'; o.frequency.value = f; dt && o.detune && (o.detune.value = dt); o.connect(d); o.start(t); o.stop(e); return o; };
+const oG = (c, ty, f, gv, d, t, e, dt = 0) => mkO(c, ty, f, mkG(c, gv, d), t, e, dt);
+const mkN = (g, d, t, e, o = 0) => { const n = g.ctx.createBufferSource(); n.buffer = g.ragBuffer; n.loop = true; n.connect(d); n.start(t, ((o % .94) + .94) % .94); n.stop(e); return n; };
+const tone = (c, dst, t, ty, f0, f1, pk, a, d, st) => { const e = vEnv(c, dst, t, pk, a, d), o = mkO(c, ty, f0, e, t, t + d + .025); swp(o.frequency, f0, f1, t, d); st?.push(o); return e; };
+const nB = (g, dst, t, f0, f1, q, pk, a, d, o, st) => { const fl = mkF(g.ctx, 'b', f0, q, 0, dst); swp(fl.frequency, f0, f1, t, d); const e = vEnv(g.ctx, fl, t, pk, a, d); st?.push(mkN(g, e, t, t + d + .02, o)); return e; };
+const mkRoom = (c, pf, inp, out, on) => {
+  const lpf = mkF(c, 'l', pf.lpfHz, .7, 0), hpf = mkF(c, 'h', pf.hpfHz, .7, 0, lpf), wetGain = mkG(c, on ? pf.wet : 0, out);
   inp.connect(hpf);
-  const pans = [-0.35, 0.35, -0.25, 0.25], gs = [0.34, 0.28, 0.22, 0.16];
-  for (let i = 0; i < prof.tapsMs.length; i++) {
-    const d = c.createDelay(0.1); d.delayTime.value = prof.tapsMs[i] / 1000;
-    lpf.connect(d); d.connect(mkG(c, gs[i], mkP(c, pans[i], wetGain))); delays.push(d);
-  }
-  return { hpf, lpf, wetGain, delays, baseWet: prof.wet };
-}
+  return { hpf, lpf, wetGain, baseWet: pf.wet, delays: pf.tapsMs.map((ms, i) => { const d = c.createDelay(.1); d.delayTime.value = ms / 1000; lpf.connect(d); d.connect(mkG(c, [.34,.28,.22,.16][i], mkP(c, [-.35,.35,-.25,.25][i], wetGain))); return d; }) };
+};
 
 export function buildAudioGraph(ctx, lv = {}, opts = {}) {
   let th = nTh(opts.theme || lv.theme);
-  const sL = lv.sfxEnabled === false ? 0 : cl01(lv.sfx ?? AUDIO_DEFAULTS.sfxVolume);
-  const mL = lv.musicEnabled === false ? 0 : cl01(lv.music ?? AUDIO_DEFAULTS.musicVolume);
-  const aL = lv.ambienceEnabled === false ? 0 : cl01(lv.ambience ?? lv.music ?? AUDIO_DEFAULTS.musicVolume);
-
-  const masterGate = mkG(ctx, 1, ctx.destination);
-  const limiter = ctx.createWaveShaper();
-  limiter.curve = buildLimiterCurve(LIMITER_CURVE_POINTS); limiter.oversample = LIMITER_OVERSAMPLE; limiter.connect(masterGate);
-  const preScaleGain = mkG(ctx, LIMITER_PRESCALE, limiter);
-  const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.value = -6; compressor.knee.value = 6; compressor.ratio.value = 8;
-  compressor.attack.value = 0.003; compressor.release.value = 0.09; compressor.connect(preScaleGain);
-  const masterSum = mkG(ctx, 1, compressor);
-
-  const roomReturnTrim = mkG(ctx, BUS_TRIMS.roomReturn, masterSum), roomSend = mkG(ctx, 1);
-  const roomDay = mkRoom(ctx, ROOM_PROFILES.daylight, roomSend, roomReturnTrim);
-  const roomNight = mkRoom(ctx, ROOM_PROFILES.night_lamp, roomSend, roomReturnTrim);
-  roomDay.wetGain.gain.value = th === 'daylight' ? roomDay.baseWet : 0;
-  roomNight.wetGain.gain.value = th === 'night_lamp' ? roomNight.baseWet : 0;
-
-  const sfxTrim = mkG(ctx, BUS_TRIMS.sfx, masterSum); sfxTrim.connect(roomSend);
-  const sfxBus = mkG(ctx, sL, chainF(ctx, sfxTrim, [['lowpass', 9500, 0.7, 0], ['peaking', 3100, 2.2, -2.5], ['highpass', 160, 0.7, 0]]));
-  const stampBus = mkG(ctx, sL, sfxTrim);
-  const uiTrim = mkG(ctx, BUS_TRIMS.ui, masterSum), uiBus = mkG(ctx, sL, uiTrim);
-
-  const musicTrim = mkG(ctx, BUS_TRIMS.music, masterSum); musicTrim.connect(roomSend);
-  const musicDuckGain = mkG(ctx, 1, musicTrim), musicStateGain = mkG(ctx, 1, musicDuckGain);
-  const musicStateFilter = mkF(ctx, 'lowpass', 20000, 0.7, 0, musicStateGain);
-  const musicPolarityLpf = mkF(ctx, 'lowpass', ACTIVE_KEY_REGISTRY[th].musicLpHz, 0.7, 0, musicStateFilter);
-  const musicBus = mkG(ctx, mL, chainF(ctx, musicPolarityLpf, [['peaking', 2400, 1.4, -3], ['peaking', 1150, 1.1, -2], ['peaking', 260, 1.0, -3]]));
-  const ambienceTrim = mkG(ctx, BUS_TRIMS.ambience, masterSum), ambienceBus = mkG(ctx, aL, ambienceTrim);
-  const ragBuffer = createRagGrainBuffer(ctx, opts.seed ?? 0x5A3D1924);
-
-  const setLevels = (nx = {}, rs = 0.02) => {
-    const t = ctx.currentTime || 0;
-    if ('sfx' in nx || 'sfxEnabled' in nx) {
-      const g = nx.sfxEnabled === false ? 0 : cl01(nx.sfx ?? sfxBus.gain.value);
-      rampParam(sfxBus.gain, g, rs, t); rampParam(stampBus.gain, g, rs, t); rampParam(uiBus.gain, g, rs, t);
-    }
-    if ('music' in nx || 'musicEnabled' in nx) rampParam(musicBus.gain, nx.musicEnabled === false ? 0 : cl01(nx.music ?? musicBus.gain.value), rs, t);
-    if ('ambience' in nx || 'ambienceEnabled' in nx) rampParam(ambienceBus.gain, nx.ambienceEnabled === false ? 0 : cl01(nx.ambience ?? ambienceBus.gain.value), rs, t);
-  };
-  const setTheme = (nx, ms = THEME_CROSSFADE_MS) => {
-    th = nTh(nx);
-    const t = ctx.currentTime || 0, d = Math.max(0, ms / 1000), n = th === 'night_lamp';
-    rampParam(roomDay.wetGain.gain, n ? 0 : roomDay.baseWet, d, t);
-    rampParam(roomNight.wetGain.gain, n ? roomNight.baseWet : 0, d, t);
-    rampParam(musicPolarityLpf.frequency, ACTIVE_KEY_REGISTRY[th].musicLpHz, d, t);
-  };
-  const setStateFilter = (g, f, ms = 150) => {
-    const t = ctx.currentTime || 0, d = Math.max(0, ms / 1000);
-    rampParam(musicStateGain.gain, g, d, t); rampParam(musicStateFilter.frequency, f, d, t);
-  };
-  const duckMusic = (db, att = 20, rel = 450, at = null) => {
-    const t = at ?? (ctx.currentTime || 0), a = Math.max(0.005, att / 1000), p = musicDuckGain.gain;
-    p.cancelScheduledValues?.(t); p.setValueAtTime?.(Math.max(0.0001, p.value || 1), t);
-    p.linearRampToValueAtTime?.(dbG(-Math.abs(db)), t + a);
-    p.linearRampToValueAtTime?.(1, t + a + Math.max(0.05, rel / 1000));
-  };
-
+  const g0 = (v, d) => mkG(ctx, v, d), gL = (o, k, df) => (o[k + 'Enabled'] === false ? 0 : cl01(o[k] ?? df)), td = (m) => [ct(ctx), mx(0, m / 1000)];
+  const [sL, mL, aL] = [['sfx', dSV], ['music', dMV], ['ambience', lv.music ?? dMV]].map(([k, df]) => gL(lv, k, df));
+  const mg = g0(1, ctx.destination), lm = ctx.createWaveShaper(); lm.curve = buildLimiterCurve(4096); lm.oversample = LIMITER_OVERSAMPLE; lm.connect(mg);
+  const ps = g0(.25, lm), cp = ctx.createDynamicsCompressor();
+  for (const [k, v] of [['threshold',-6],['knee',6],['ratio',8],['attack',.003],['release',.09]]) cp[k].value = v;
+  cp.connect(ps);
+  const mS = g0(1, cp), rT = g0(BT.roomReturn, mS), rS = g0(1), rD = mkRoom(ctx, ROOM_PROFILES[DL], rS, rT, th === DL), rN = mkRoom(ctx, ROOM_PROFILES[NL], rS, rT, th === NL);
+  const sxT = g0(BT.sfx, mS); sxT.connect(rS);
+  const sb = g0(sL, chF(ctx, sxT, [['l',9500,.7,0],['p',3100,2.2,-2.5],['h',160,.7,0]])), st = g0(sL, sxT), uiT = g0(BT.ui, mS), ub = g0(sL, uiT);
+  const mT = g0(BT.music, mS); mT.connect(rS);
+  const md = g0(1, mT), ms = g0(1, md), mf = mkF(ctx, 'l', 20000, .7, 0, ms), mp = mkF(ctx, 'l', AK[th].musicLpHz, .7, 0, mf);
+  const mb = g0(mL, chF(ctx, mp, [['p',2400,1.4,-3],['p',1150,1.1,-2],['p',260,1,-3]])), aT = g0(BT.ambience, mS), ab0 = g0(aL, aT);
   return {
-    ctx, sampleRate: ctx.sampleRate, hasConvolver: false, ragBuffer,
-    sfxBus, stampBus, uiBus, musicBus, ambienceBus, sfxTrim, uiTrim, musicTrim, ambienceTrim, roomReturnTrim,
-    roomDay, roomNight, musicPolarityLpf, musicStateFilter, musicStateGain, musicDuckGain,
-    compressor, preScaleGain, limiter, masterGate, getTheme: () => th, setLevels, setTheme, setStateFilter, duckMusic,
+    ctx, sampleRate: ctx.sampleRate, hasConvolver: false, ragBuffer: createRagGrainBuffer(ctx, opts.seed ?? 0x5A3D1924),
+    sfxBus: sb, stampBus: st, uiBus: ub, musicBus: mb, ambienceBus: ab0, sfxTrim: sxT, uiTrim: uiT, musicTrim: mT, ambienceTrim: aT,
+    roomReturnTrim: rT, roomDay: rD, roomNight: rN, musicPolarityLpf: mp, musicStateFilter: mf, musicStateGain: ms, musicDuckGain: md,
+    compressor: cp, preScaleGain: ps, limiter: lm, masterGate: mg, getTheme: () => th,
+    setLevels(nx = {}, rs = .02) {
+      const t = ct(ctx);
+      [['sfx',sb,st,ub],['music',mb],['ambience',ab0]].forEach(([k,...bs]) => {
+        if (k in nx || (k + 'Enabled') in nx) { const v = gL(nx, k, bs[0].gain.value); bs.forEach((b) => rp(b.gain, v, rs, t)); }
+      });
+    },
+    setTheme(nx, m = 250) { th = nTh(nx); const [t, d] = td(m), n = th === NL; rp(rD.wetGain.gain, n ? 0 : rD.baseWet, d, t); rp(rN.wetGain.gain, n ? rN.baseWet : 0, d, t); rp(mp.frequency, AK[th].musicLpHz, d, t); },
+    setStateFilter(gv, f, m = 150) { const [t, d] = td(m); rp(ms.gain, gv, d, t); rp(mf.frequency, f, d, t); },
+    duckMusic(db, att = 20, rel = 450, at = null) { const t = at ?? ct(ctx), a = mx(.005, att / 1000), p = md.gain; p.cancelScheduledValues?.(t); sv(p, mx(1e-4, p.value || 1), t); lr(p, dbG(-ab(db)), t + a); lr(p, 1, t + a + mx(.05, rel / 1000)); },
   };
 }
 
 function synthGraphite(g, t0, o = {}) {
-  const c = g.ctx, d = o.digit >= 1 && o.digit <= 9 ? o.digit : 4, rm = Boolean(o.reducedMotion || o.shortAdsr);
-  const lut = o.lut || getAudioStrokeLut(d, (o.variant | 0) % 3);
-  const dur = rm ? 0.06 : Math.max(0.06, (o.durationMs || lut.durationMs || DIGIT_DURATIONS_MS[d] || 190) / 1000);
-  const j = o.jitter || { bp: 1, dec: 1, gain: 1, offset: 0 }, dst = mkP(c, computeColumnPan(o.col ?? 4), g.sfxBus);
-  const src = c.createBufferSource(); src.buffer = g.ragBuffer; src.loop = true;
-  const bF = mkF(c, 'bandpass', 2850 * j.bp, 1.5, 0), wF = mkF(c, 'bandpass', 300 * j.bp, 2.2, 0), tF = mkF(c, 'bandpass', 6200 * j.bp, 1.8, 0);
-  const bE = mkG(c, 0.0001, dst), wE = mkG(c, 0.0001, dst), tE = mkG(c, 0.0001, dst);
-  src.connect(bF); bF.connect(bE); src.connect(wF); wF.connect(wE); src.connect(tF); tF.connect(tE);
+  const c = g.ctx, d = o.digit >= 1 && o.digit <= 9 ? o.digit : 4, rm = !!(o.reducedMotion || o.shortAdsr);
+  const lut = o.lut || gLut(d, (o.variant | 0) % 3), dur = rm ? .06 : mx(.06, (o.durationMs || lut.durationMs || DD[d] || 190) / 1000);
+  const j = o.jitter || { bp: 1, gain: 1, offset: 0 }, dst = mkP(c, cPan(o.col ?? 4), g.sfxBus), endSec = t0 + dur + .025;
+  const fs = [[2850, 1.5], [300, 2.2], [6200, 1.8]].map(([f, q]) => mkF(c, 'b', f * j.bp, q, 0));
+  const es = fs.map((fl) => { const e = mkG(c, 1e-4, dst); fl.connect(e); return e; });
+  const src = mkN(g, fs[0], t0, endSec, j.offset); src.connect(fs[1]); src.connect(fs[2]);
   const gs = (o.gainScale ?? 1) * j.gain;
-  if (rm || !lut?.speedCurve || !bE.gain.setValueCurveAtTime) {
-    envAD(bE.gain, t0, 0.42 * gs, 0.008, dur); envAD(wE.gain, t0, 0.18 * gs, 0.008, dur); envAD(tE.gain, t0, 0.12 * gs, 0.006, dur * 0.85);
+  if (rm || !lut?.speedCurve || !es[0].gain.setValueCurveAtTime) {
+    [[.42,.008,dur],[.18,.008,dur],[.12,.006,dur*.85]].forEach(([pk,a,dd],i)=>env(es[i].gain,t0,pk*gs,a,dd));
   } else {
-    const sc = lut.speedCurve, n = sc.length, bC = new Float32Array(n), wC = new Float32Array(n), tC = new Float32Array(n), fC = new Float32Array(n);
+    const sc = lut.speedCurve, n = sc.length, cs = [0,1,2,3].map(() => new Float32Array(n));
     for (let i = 0; i < n; i++) {
-      const s = sc[i], u = i / (n - 1), tap = u < 0.08 ? u / 0.08 : (u > 0.88 ? (1 - u) / 0.12 : 1);
-      const e = s <= 1e-4 ? 0.0001 : Math.max(0.0001, (0.28 + 0.72 * s) * tap * gs);
-      bC[i] = Math.max(0.0001, 0.44 * e); wC[i] = Math.max(0.0001, 0.22 * e); tC[i] = Math.max(0.0001, 0.18 * e);
-      fC[i] = Math.max(1200, Math.min(4400, (2100 + 1650 * s) * j.bp));
+      const s = sc[i], u = i / (n - 1), tp = u < .08 ? u / .08 : u > .88 ? (1 - u) / .12 : 1, e = s <= 1e-4 ? 1e-4 : mx(1e-4, (.28 + .72 * s) * tp * gs);
+      [.44,.22,.18].forEach((w,k)=>{ cs[k][i]=mx(1e-4,w*e); }); cs[3][i] = mx(1200, mn(4400, (2100 + 1650 * s) * j.bp));
     }
-    bE.gain.setValueCurveAtTime(bC, t0, dur); wE.gain.setValueCurveAtTime(wC, t0, dur); tE.gain.setValueCurveAtTime(tC, t0, dur);
-    bF.frequency.setValueCurveAtTime?.(fC, t0, dur);
+    es.forEach((e, i) => e.gain.setValueCurveAtTime(cs[i], t0, dur)); fs[0].frequency.setValueCurveAtTime?.(cs[3], t0, dur);
   }
-  const endSec = t0 + dur + 0.025; src.start(t0, j.offset % 0.95); src.stop(endSec);
-  return { endSec, gainNode: bE, stopNodes: [src], durSec: dur };
+  return { endSec, gainNode: es[0], stopNodes: [src], durSec: dur };
 }
 
-// 4 Zero-Percussion Diegetic Chamber Voices (WF-4 Section 4A: Piano, Guitar, Upright Bass, Mineral Bell)
-function voicePiano(g, t0, midi, dur, vel, pan, th) {
-  const c = g.ctx, f = midiToHz(midi), lp = mkF(c, 'lowpass', th === 'night_lamp' ? 1650 : 2400, 0.7, 0, mkP(c, pan, g.musicBus));
-  lp.frequency.setValueAtTime(th === 'night_lamp' ? 1650 : 2400, t0);
-  lp.frequency.exponentialRampToValueAtTime(th === 'night_lamp' ? 380 : 520, t0 + Math.max(0.18, dur));
-  const env = mkG(c, 0.0001, lp), end = t0 + dur + 0.28; envAD(env.gain, t0, vel, 0.008, dur + 0.22);
-  mkO(c, 'triangle', f, mkG(c, 0.55, env), t0, end, -3.5);
-  mkO(c, 'triangle', f, mkG(c, 0.55, env), t0, end, 3.5);
-  mkO(c, 'sine', f * 2, mkG(c, 0.316, env), t0, end);
-  const nE = mkG(c, 0.0001, mkF(c, 'bandpass', 1400, 1.2, 0, lp));
-  envAD(nE.gain, t0, vel * 0.24, 0.002, 0.014); mkN(g, nE, t0, t0 + 0.025, (midi % 13) * 0.06);
-}
-function voiceGuitar(g, t0, midi, dur, vel, pan) {
-  const c = g.ctx, f = midiToHz(midi), body = mkF(c, 'peaking', 195, 2, 3.5, mkP(c, pan, g.musicBus));
-  const env = mkG(c, 0.0001, body), end = t0 + dur + 0.22; envAD(env.gain, t0, vel, 0.004, dur + 0.16);
-  mkO(c, 'triangle', f, env, t0, end); mkO(c, 'sine', f * 3, mkG(c, 0.20, env), t0, end);
-  const nE = mkG(c, 0.0001, mkF(c, 'bandpass', 2200, 1.4, 0, body));
-  envAD(nE.gain, t0, vel * 0.20, 0.002, 0.022); mkN(g, nE, t0, t0 + 0.032, (midi % 11) * 0.07);
-}
-function voiceBass(g, t0, midi, dur, vel) {
-  const c = g.ctx, f = midiToHz(midi), lp = mkF(c, 'lowpass', 320, 0.8, 0, g.musicBus);
-  const env = mkG(c, 0.0001, lp), end = t0 + dur + 0.18; envAD(env.gain, t0, vel, 0.01, dur + 0.12);
-  mkO(c, 'sine', f, mkG(c, 0.74, env), t0, end); mkO(c, 'triangle', f, mkG(c, 0.34, env), t0, end);
-  const tE = mkG(c, 0.0001, lp); envAD(tE.gain, t0, vel * 0.26, 0.003, 0.032);
-  const th = mkO(c, 'sine', 140, tE, t0, t0 + 0.04); th.frequency.setValueAtTime(140, t0); th.frequency.exponentialRampToValueAtTime(75, t0 + 0.03);
-}
-function voiceBell(g, t0, midi, dur, vel, pan, dst) {
-  const c = g.ctx, f = midiToHz(midi), env = mkG(c, 0.0001, mkP(c, pan, dst || g.musicBus)), end = t0 + dur + 0.06;
-  envAD(env.gain, t0, vel, 0.018, dur);
-  mkO(c, 'sine', f, env, t0, end); mkO(c, 'sine', f * 3, mkG(c, 0.126, env), t0, end);
-}
+const vPiano = (g, t, m, d, v, p, th, dst) => {
+  const c = g.ctx, f = hz(m), hi = th === NL ? 1650 : 2400, lp = mkF(c, 'l', hi, .7, 0, mkP(c, p, dst || g.musicBus));
+  swp(lp.frequency, hi, th === NL ? 380 : 520, t, mx(.18, d));
+  const e = vEnv(c, lp, t, v, .008, d + .22), end = t + d + .28;
+  oG(c, 'r', f, .55, e, t, end, -3.5); oG(c, 'r', f, .55, e, t, end, 3.5); oG(c, 's', f * 2, .316, e, t, end);
+  nB(g, lp, t, 1400, 0, 1.2, v * .24, .002, .014, (m % 13) * .06);
+};
+const vGuitar = (g, t, m, d, v, p) => {
+  const c = g.ctx, f = hz(m), bd = mkF(c, 'p', 195, 2, 3.5, mkP(c, p, g.musicBus)), e = vEnv(c, bd, t, v, .004, d + .16), end = t + d + .22;
+  mkO(c, 'r', f, e, t, end); oG(c, 's', f * 3, .2, e, t, end); nB(g, bd, t, 2200, 0, 1.4, v * .2, .002, .022, (m % 11) * .07);
+};
+const vBass = (g, t, m, d, v) => {
+  const c = g.ctx, f = hz(m), lp = mkF(c, 'l', 320, .8, 0, g.musicBus), e = vEnv(c, lp, t, v, .01, d + .12), end = t + d + .18;
+  oG(c, 's', f, .74, e, t, end); oG(c, 'r', f, .34, e, t, end); tone(c, lp, t, 's', 140, 75, v * .26, .003, .032);
+};
+const vBell = (g, t, m, d, v, p, dst, st) => {
+  const c = g.ctx, f = hz(m), e = vEnv(c, mkP(c, p, dst || g.musicBus), t, v, .018, d), end = t + d + .06;
+  st?.push(mkO(c, 's', f, e, t, end), oG(c, 's', f * 3, .126, e, t, end)); return e;
+};
 
-// 16 Markov parlor cells across A1-A4, B1-B6, C1-C4, D1-D2 ([chordDeg, bassSteps, melodyPairs, nextPool]).
-const MARKOV_CELLS = F([
-  [0, [0, 4], [[0, 4], [3, 2], [5, 0]], [1, 2, 4, 5]],
-  [5, [0, 4], [[0, 5], [2, 4], [6, 2]], [2, 3, 5, 6]],
-  [3, [0, 4], [[0, 3], [3, 5], [6, 4]], [0, 3, 4, 7]],
-  [4, [0, 4], [[1, 6], [4, 4], [6, 2]], [0, 1, 5, 8]],
-  [0, [0, 4], [[0, 2], [4, 4], [6, 5]], [5, 6, 7, 9]],
-  [1, [0, 4], [[0, 3], [2, 1], [5, 4]], [4, 6, 8, 9]],
-  [4, [0, 4], [[1, 4], [3, 2], [6, 1]], [4, 7, 8, 5]],
-  [5, [0, 4], [[0, 5], [3, 4], [5, 2]], [4, 5, 9, 10]],
-  [2, [0, 4], [[0, 4], [2, 6], [5, 4]], [5, 6, 9, 11]],
-  [3, [0, 4], [[0, 5], [4, 3], [6, 2]], [4, 6, 7, 14]],
-  [0, [0, 2, 4, 6], [[0, 4], [2, 5], [4, 7], [6, 6]], [11, 12, 13, 4]],
-  [3, [0, 2, 4, 6], [[0, 5], [3, 4], [5, 3], [7, 2]], [10, 12, 13, 5]],
-  [4, [0, 2, 4, 6], [[0, 6], [2, 4], [4, 2], [6, 4]], [10, 11, 13, 6]],
-  [5, [0, 2, 4, 6], [[0, 7], [2, 5], [5, 4], [7, 2]], [10, 11, 12, 7]],
-  [0, [0, 4], [[0, 2], [2, 4], [4, 6], [6, 4]], [15, 0, 4, 9]],
-  [3, [0, 4], [[0, 5], [3, 3], [5, 2], [7, 0]], [14, 1, 5, 7]],
-]);
+const rD = (N, a, b) => (N.rm ? a : b);
+const CUES = {
+  pencil_note_add:    (N,T) => { const d = rD(N, .045, (ND[N.o.digit] || 95) / 1000); N(5600,6800,1.8,.28,d); T(1900,1650,.08,d*.7); return d + .02; },
+  pencil_note_remove: (N) => { const d = rD(N, .045, .065); N(3400,1800,1.4,.25,d); return d + .02; },
+  eraser_rub:         (N,T) => N.rm ? (N(950,1300,1.1,.36,.07), T(180,130,.18,.055), .09) : ([[0,780,1480,.36,0],[.055,1020,1340,.31,.13],[.11,1260,1200,.26,.26]].forEach(([t,a,b,pk,o])=>{ N(a,b,1,pk,.052,t,0,o); N(6400,5800,2.2,.06,.016,t+.018,0,o+.4); }), T(185,135,.2,.12), .185),
+  eraser_bulk_rub:    (N,T) => { const d = rD(N, .07, .22); N(680,1420,.85,.4,d); T(168,120,.22,d*.75); return d + .03; },
+  given_refusal:      (N,T) => (T(340,290,.36,.072,0,0,'r'), T(790,710,.22,.055), N(1100,850,2,.16,.022), .09),
+  conflict_duplicate: (N,T,K) => (N(540,960,1.3,.34,.21), K(0,.22,.15,.012,-1), K(0,.2,.14,.022,-1,1), .23),
+  conflict_vein_arc:  (N,T,K,B,D) => (D(), CUES.conflict_duplicate(N,T,K), T(195,148,.32,.23), .26),
+  proofread_clean:    (N,T,K) => (N(3200,4200,2.2,.2,.045), K(0,.24,.15,.01), K(4,.26,.18,.07), .27),
+  proofread_error:    (N,T,K) => (N(2500,4600,2,.3,.055), N(4400,2600,2,.28,.06,.058,0,.2), K(2,.2,.11,.01), K(0,.22,.12,.065), .21),
+  undo_redo:          (N) => (N(N.o.isRedo?1600:2800, N.o.isRedo?3000:1300, 1.3, .26, .075, 0, 1), .095),
+  cell_select:        (N) => (N(1850,1450,1.5,.09,.028,0,1), .04),
+  vein_focus_hum:     (N,T,K,B) => (B(0,.18,.16), B(4,.16,.1,.02), .24),
+  digit_retire:       (N,T,K) => (N(3000,5200,2,.24,.08,0,1), K(4,.2,.12,.015,0,0,1), .15),
+  house_complete:     (N,T,K,B,D) => (D(), N(950,2600,1.1,.26,.24), [0,2,4].forEach((d,i)=>K(d,.22,.28,i*.032)), .36),
+  vein_complete:      (N,T,K,B,D) => (D(), B(0,.42,.28,0,0,-.15), B(4,.42,.28,.055), B(0,.42,.28,.11,1,.15), .56),
+  hint_nudge:         (N,T,K) => (N(1450,1900,1.5,.18,.06), K(0,.18,.11,.01,0,0,0,'s'), K(2,.18,.12,.055,0,0,0,'s'), .19),
+  hint_explain:       (N,T,K) => (N(1600,2400,1.4,.2,.08), [0,2,4].forEach((d,i)=>K(d,.2,.14,i*.045)), .25),
+  paper_fold:         (N,T) => { const d = rD(N, .055, .145); N(1300,3400,.9,.32,d,0,1); T(320,190,.14,d*.65,0,1); return d + .03; },
+  ui_keycap:          (N,T) => (T(420,260,.26,.042,0,1,'r'), N(2200,1800,1.8,.2,.02,0,1), .06),
+  pencil_toggle:      (N,T) => (T(680,540,.26,.036,0,1,'r'), T(1450,1280,.2,.034,.018,1), .07),
+  lamp_pullchain:     (N,T) => ([[3400,2800,.26,.018,0],[5800,5200,.18,.014,0],[2900,2300,.28,.026,.022],[4900,4200,.18,.022,.022],[1600,1450,.14,.032,.022,'r']].forEach(([a,b,pk,d,t,ty='s'])=>T(a,b,pk,d,t,1,ty)), .07),
+  stamp_victory:      (N,T,K,B,D) => (D(8,30,1100), [[68,42,.56,.22,'s'],[136,84,.44,.17,'r'],[220,145,.28,.12,'r']].forEach(([a,b,pk,d,ty])=>T(a,b,pk,d,0,2,ty)), N(1800,1200,1.4,.3,.055), .95),
+  clipping_shear:     (N,T) => { const d = rD(N, .06, .145), s = d * .86; N(2800,6800,2.6,.34,d*.88,0,1); T(4600,3900,.24,.02,s,1); T(7400,6400,.16,.016,s,1); return d + .03; },
+};
 
-const TRACK_CFG = F({
-  veranda_day:   F({ theme: 'daylight',   bpm: 68, pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],     mode: 'major',  piano: 0.56, guitar: 0.54, bass: 0.68, bell: 0,    tag: false }),
-  study_night:   F({ theme: 'night_lamp', bpm: 64, pool: [4, 5, 6, 7, 8, 9, 14, 15],          mode: 'dorian', piano: 0.62, guitar: 0.40, bass: 0.64, bell: 0,    tag: false }),
-  crux_focus:    F({ theme: 'daylight',   bpm: 72, pool: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13],  mode: 'major',  piano: 0.56, guitar: 0.52, bass: 0.70, bell: 0.36, tag: false }),
-  victory_suite: F({ theme: 'daylight',   bpm: 64, pool: [14, 15, 0, 1, 2, 4, 5, 7, 9],       mode: 'major',  piano: 0.64, guitar: 0.36, bass: 0.62, bell: 0.40, tag: true  }),
-});
-
-function pickMarkovCell(cfg, p1, p2, rng) {
-  const lc = p1 >= 0 ? MARKOV_CELLS[p1] : null;
-  const c = (lc ? lc[3].filter((i) => cfg.pool.includes(i)) : cfg.pool).filter((i) => i !== p1 && i !== p2);
-  const pl = c.length ? c : cfg.pool.filter((i) => i !== p1);
-  return pl[(rng() * pl.length) | 0];
-}
-
-function scheduleBar(g, cfg, th, ci, t, capSec, bar, rng, pitches, sigs, visit = 0) {
-  const key = ACTIVE_KEY_REGISTRY[th], beat = 60 / cfg.bpm, step = beat / 2;
-  const [chDeg, bSt, mel] = MARKOV_CELLS[ci];
-  const shift = visit === 0 ? 0 : (visit % 2 === 1 ? 1 : -1) * (1 + ((visit >> 1) % 2));
-  const octS = (visit >= 2 && (bar % 3 === 1)) ? 1 : 0;
-  const rb = key.bassRootMidi + key.major[((chDeg % 7) + 7) % 7], sig = [ci];
-  let notes = 0;
-  for (let i = 0; i < bSt.length; i++) {
-    const bt = t + bSt[i] * step; if (bt >= capSec) break;
-    const bm = i % 2 ? rb + 7 : rb;
-    voiceBass(g, bt, bm, beat * 0.95, cfg.bass * (i === 0 ? 1 : 0.84));
-    pitches?.add(bm); notes++;
-  }
-  const chM = [0, 2, 4].map((o) => resolveScaleMidi(th, chDeg + o, 0, cfg.mode));
-  for (const cs of [0, 4]) {
-    const ct = t + cs * step; if (ct >= capSec) break;
-    for (let k = 0; k < 3; k++) {
-      const nt = Math.max(0.01, ct + (rng() * 0.024 - 0.012) + k * 0.014);
-      if (cfg.guitar > 0 && cs === 4) voiceGuitar(g, nt, chM[k], beat * 1.15, cfg.guitar * 0.56, -0.22 + k * 0.22);
-      else voicePiano(g, nt, chM[k], beat * 1.45, cfg.piano * 0.58, -0.2 + k * 0.2, th);
-      pitches?.add(chM[k]); notes++;
-    }
-  }
-  for (let i = 0; i < mel.length; i++) {
-    const [rawSt, dg] = mel[i];
-    const st = (visit > 0 && i === 1) ? Math.min(7, rawSt + (visit % 2 === 1 ? 1 : -1)) : rawSt;
-    const nt = Math.max(0.01, t + st * step + (rng() * 0.032 - 0.016));
-    if (nt >= capSec) break;
-    const ed = dg + (i === mel.length - 1 ? shift : (visit >= 2 && i === 0 ? 1 : 0));
-    const m = resolveScaleMidi(th, ed, octS, cfg.mode);
-    if (cfg.guitar > 0 && (bar + i) % 2 === 0) voiceGuitar(g, nt, m, beat, cfg.guitar * (0.86 + rng() * 0.14), -0.18 + (i % 3) * 0.18);
-    else voicePiano(g, nt, m, beat * 1.2, cfg.piano * (0.86 + rng() * 0.14), -0.15 + (i % 3) * 0.15, th);
-    pitches?.add(m); notes++; sig.push(`${st}:${ed}:${octS}`);
-  }
-  if (visit > 0 && t + 7 * step < capSec) {
-    const pm = resolveScaleMidi(th, chDeg + (visit % 5), octS, cfg.mode);
-    voicePiano(g, t + 7 * step, pm, beat * 0.75, cfg.piano * 0.62, 0.12, th);
-    pitches?.add(pm); notes++; sig.push(`p${visit}:${chDeg + (visit % 5)}`);
-  }
-  if (cfg.bell > 0 && bar > 0 && bar % 8 === 4 && t + beat < capSec - 0.4) {
-    const bm = resolveScaleMidi(th, chDeg + 4, 1, cfg.mode);
-    voiceBell(g, t + beat, bm, 1.9, cfg.bell, 0.22); pitches?.add(bm); notes++; sig.push('B');
-  }
-  sigs?.add(sig.join(','));
-  return { barDur: beat * 4, notes };
+export function synthCue(g, id, t0, o = {}) {
+  const k = id?.startsWith('sfx_') ? id.slice(4) : id, fn = CUES[k];
+  if (!fn || k === 'inscribe_digit') return synthGraphite(g, t0, o);
+  const c = g.ctx, th = nTh(o.theme || g.getTheme?.()), j = o.jitter || { bp: 1, gain: 1, offset: .1 }, pan = cPan(o.col ?? 4);
+  const bs = [mkP(c, pan, g.sfxBus), mkP(c, pan, g.uiBus), g.stampBus], st = [];
+  let gn = null; const kp = (e) => (gn ||= e);
+  const N = (f0, f1, q, pk, d, dt = 0, b = 0, of = 0) => kp(nB(g, bs[b], t0 + dt, f0 * j.bp, f1 * j.bp, q, pk * j.gain, d > .15 ? .01 : .004, d, j.offset + of, st));
+  N.o = o; N.rm = !!(o.reducedMotion || o.shortAdsr);
+  const dur = fn(N,
+    (f0, f1, pk, d, dt = 0, b = 0, ty = 's') => { const s = b === 2 ? 1 : j.bp, gs = b === 2 ? 1 : j.gain; kp(tone(c, bs[b], t0 + dt, ty, f0 * s, f1 * s, pk * gs, d > .15 ? .008 : .002, d, st)); },
+    (dg, pk, d, dt = 0, oc = 0, sm = 0, b = 0, ty = 'r') => { const f = hz(rsm(th, dg, oc) + sm); kp(tone(c, bs[b], t0 + dt, ty, f, f, pk * j.gain, .005, d, st)); },
+    (dg, d, pk, dt = 0, oc = 0, pn = 0) => kp(vBell(g, t0 + dt, rsm(th, dg, oc), d, pk * j.gain, pn || pan, g.sfxBus, st)),
+    (db = 3.5, a = 20, r = 450) => g.duckMusic?.(db, a, r, t0),
+  );
+  if (k === 'stamp_victory') [0,2,4,6,8].forEach((dg, i) => vPiano(g, t0 + .09 + i * .045, rsm(th, dg), .65, .24, -.18 + i * .09, th, g.sfxBus));
+  return { endSec: t0 + dur, gainNode: gn, stopNodes: st, durSec: dur };
 }
 
-export function scheduleMusicPiece(g, trackName, seconds, seed = 0x1924A1) {
-  const cfg = TRACK_CFG[trackName] || TRACK_CFG.veranda_day, th = cfg.theme, key = ACTIVE_KEY_REGISTRY[th];
-  const rng = mulberry32(seed >>> 0), sigs = new Set(), pitches = new Set(), seen = new Uint8Array(16);
-  let t = 0.05, bar = 0, p1 = -1, p2 = -1, notes = 0;
-  if (cfg.tag) {
-    for (const [d, o, off] of [[0, 0, 0], [2, 0, 0.06], [4, 0, 0.12], [6, 0, 0.2], [1, 1, 0.28]]) {
-      const m = resolveScaleMidi(th, d, o, 'major');
-      voicePiano(g, t + off, m, 3.2, cfg.piano * 0.85, -0.18 + off, th); pitches.add(m); notes++;
-    }
-    const bm = resolveScaleMidi(th, 4, 1, 'major');
-    voiceBell(g, t + 0.15, bm, 2.8, cfg.bell, 0.15); voiceBass(g, t, key.bassRootMidi, 3.4, cfg.bass);
-    pitches.add(bm); pitches.add(key.bassRootMidi); notes += 2; sigs.add('S4_MAJ9_TAG'); t += 3.6; bar++;
+const B2 = [0, 4], B4 = [0, 2, 4, 6], hex = (s) => [...s].map((h) => parseInt(h, 16));
+const CELLS = '0,0,043250,1245;5,0,052462,2356;3,0,033564,0347;4,0,164462,0158;0,0,024465,5679;1,0,032154,4689;4,0,143261,4785;5,0,053452,459a;2,0,042654,569b;3,0,054362,467e;0,1,04254766,bcd4;3,1,05345372,acd5;4,1,06244264,abd6;5,1,07255472,abc7;0,0,02244664,f049;3,0,05335270,e157'
+  .split(';').map((s) => { const [c, b, m, nx] = s.split(','); return [+c, +b ? B4 : B2, [...m].map(Number), hex(nx)]; });
+const TCFG = [
+  [DL, 68, hex('0123456789'), 'major', .56, .54, .68, 0, 0], [NL, 64, hex('456789ef'), 'dorian', .62, .4, .64, 0, 0],
+  [DL, 72, hex('456789abcd'), 'major', .56, .52, .7, .36, 0], [DL, 64, hex('ef0124579'), 'major', .64, .36, .62, .4, 1],
+];
+const pickCell = (cf, p1, p2, r) => { const pl = cf[2], c = (p1 >= 0 ? CELLS[p1][3].filter((i) => pl.includes(i)) : pl).filter((i) => i !== p1 && i !== p2), s = c.length ? c : pl.filter((i) => i !== p1); return s[(r() * s.length) | 0]; };
+function schedBar(g, cf, th, ci, t, cap, b, r, pt, sg, vi = 0) {
+  const [, bm, , md, pv, gv, bv, bl] = cf, ky = AK[th], bt = 60 / bm, sp = bt / 2, [cD, bS, ml] = CELLS[ci];
+  const sh = vi ? (vi & 1 ? 1 : -1) * (1 + ((vi >> 1) & 1)) : 0, oS = vi >= 2 && b % 3 === 1 ? 1 : 0;
+  const rb = ky.bassRootMidi + ky.major[((cD % 7) + 7) % 7], s0 = [ci]; let ns = 0;
+  const add = (m) => { pt?.add(m); ns++; }, pl = (iG, nt, m, bd, vv, pn) => (iG ? vGuitar(g, nt, m, bd, vv, pn) : vPiano(g, nt, m, bd, vv, pn, th), add(m));
+  bS.forEach((s, i) => { const x = t + s * sp; if (x < cap) { const m = i & 1 ? rb + 7 : rb; vBass(g, x, m, bt * .95, bv * (i ? .84 : 1)); add(m); } });
+  for (const cs of B2) {
+    const c0 = t + cs * sp; if (c0 >= cap) break;
+    [0, 2, 4].forEach((o, k) => pl(gv > 0 && cs === 4, mx(.01, c0 + r() * .024 - .012 + k * .014), rsm(th, cD + o, 0, md), bt * (cs ? 1.15 : 1.45), cs ? gv * .56 : pv * .58, -.2 + k * .2));
   }
-  while (t < seconds - 0.1) {
-    const ci = pickMarkovCell(cfg, p1, p2, rng); p2 = p1; p1 = ci;
-    const v = seen[ci]++;
-    const r = scheduleBar(g, cfg, th, ci, t, seconds - 0.08, bar++, rng, pitches, sigs, v);
-    notes += r.notes; t += r.barDur;
+  for (let i = 0; i < ml.length; i += 2) {
+    const j = i >> 1, st = vi > 0 && j === 1 ? mn(7, ml[i] + (vi & 1 ? 1 : -1)) : ml[i], nt = mx(.01, t + st * sp + r() * .032 - .016);
+    if (nt >= cap) continue;
+    const ed = ml[i + 1] + (i === ml.length - 2 ? sh : vi >= 2 && !j ? 1 : 0), v = .86 + r() * .14, iG = gv > 0 && ((b + j) & 1) === 0;
+    pl(iG, nt, rsm(th, ed, oS, md), bt * (iG ? 1 : 1.2), (iG ? gv : pv) * v, -.16 + (j % 3) * .16); s0.push(`${st}:${ed}:${oS}`);
   }
-  return { formBars: bar, distinctBars: sigs.size, pitches: pitches.size, notes, track: trackName, theme: th };
+  if (vi > 0 && t + 7 * sp < cap) { pl(0, t + 7 * sp, rsm(th, cD + (vi % 5), oS, md), bt * .75, pv * .62, .12); s0.push(`p${vi}`); }
+  if (bl > 0 && b > 0 && b % 8 === 4 && t + bt < cap - .4) { const m = rsm(th, cD + 4, 1, md); vBell(g, t + bt, m, 1.9, bl, .22); add(m); s0.push('B'); }
+  sg?.add(s0.join(',')); return { barDur: bt * 4, notes: ns };
+}
+export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1) {
+  const cf = TCFG[mx(0, MT.indexOf(name))], th = cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
+  let t = .05, b = 0, p1 = -1, p2 = -1, ns = 0; const add = (m) => { pt.add(m); ns++; };
+  if (cf[8]) {
+    [[0,0],[2,.06],[4,.12],[6,.2],[8,.28]].forEach(([d, f]) => { const m = rsm(th, d); vPiano(g, t + f, m, 3.2, cf[4] * .85, -.18 + f, th); add(m); });
+    const bm = rsm(th, 4, 1), br = AK[th].bassRootMidi; vBell(g, t + .15, bm, 2.8, cf[7], .15); vBass(g, t, br, 3.4, cf[6]);
+    add(bm); add(br); sg.add('TAG'); t += 3.6; b++;
+  }
+  while (t < sec - .1) { const ci = pickCell(cf, p1, p2, r); p2 = p1; p1 = ci; const q = schedBar(g, cf, th, ci, t, sec - .08, b++, r, pt, sg, sn[ci]++); ns += q.notes; t += q.barDur; }
+  return { formBars: b, distinctBars: sg.size, pitches: pt.size, notes: ns, track: name, theme: th };
+}
+const schedAmb = (g, nm, sec) => {
+  const c = g.ctx, e = mx(.5, sec);
+  if (nm === AM[1]) { mkN(g, mkF(c, 'l', 480, .7, 0, mkG(c, .14, g.ambienceBus)), 0, e); oG(c, 's', 120, .065, g.ambienceBus, 0, e); }
+  else { const gn = mkG(c, .16, g.ambienceBus); mkN(g, mkF(c, 'b', 520, .65, 0, gn), 0, e); oG(c, 's', .14, .05, gn.gain, 0, e); }
+  return { bed: nm, targetDbfs: -38 };
+};
+const schedReel = (g, sec, rm) => {
+  const sq = [[1,1],[4,3],[5,5],[8,7]].map(([d,c])=>[SX[0],d,c]).concat(SX.slice(1).map((id,i)=>[id,(i%9)+1,i%9])), sp = mn(1.08, (sec - .4) / sq.length);
+  let k = 0; for (let i = 0; i < sq.length; i++) { const t = .15 + i * sp; if (t >= sec - .25) break; synthCue(g, sq[i][0], t, { digit: sq[i][1], col: sq[i][2], reducedMotion: rm }); k++; }
+  return { reel: true, cuesScheduled: k, spacingSec: +sp.toFixed(3) };
+};
+const schedMix = (g, nm, sec, sd) => {
+  const v = nm === MX[0], m = scheduleMusicPiece(g, MT[v ? 2 : 0], sec, sd);
+  if (v) { [[0,.05,8,3],[0,.14,4,6],[14,.16,4,4],[15,.2,4,4],[22,.275,4,4],[23,mn(sec-.25,1.25),4,5]].forEach(([ix,t,d,c])=>synthCue(g,SX[ix],t,{digit:d,col:c})); return { mix: nm, music: m, sfxCount: 6 }; }
+  let k = 0; for (let t = .06; t < sec - .25; t += .28, k++) { synthCue(g, SX[k % 3 ? 1 : 0], t, { digit: [4,5,8,2,7][k % 5], col: k % 9 }); k % 4 === 2 && synthCue(g, SX[7], t + .04, { col: (k + 2) % 9 }); k % 5 === 3 && synthCue(g, SX[19], t + .02, { col: k % 9 }); }
+  return { mix: nm, music: m, sfxCount: k };
+};
+
+export function encodeWavBase64(L, R, sr) {
+  const n = L.length, b = new Uint8Array(44 + n * 4), v = new DataView(b.buffer), i16 = (x) => M.round(mx(-1, mn(1, x)) * 32767);
+  [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']].forEach(([a, s]) => [...s].forEach((c, i) => (b[a + i] = c.charCodeAt(0))));
+  [[4,36+n*4],[16,16],[24,sr],[28,sr*4],[40,n*4]].forEach(([a, x]) => v.setUint32(a, x, 1));
+  [[20,1],[22,2],[32,4],[34,16]].forEach(([a, x]) => v.setUint16(a, x, 1));
+  for (let i = 0; i < n; i++) { v.setInt16(44 + i * 4, i16(L[i]), 1); v.setInt16(46 + i * 4, i16(R[i]), 1); }
+  if (typeof Buffer !== 'undefined') return Buffer.from(b).toString('base64');
+  let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s);
+}
+export function analyzeAudioBuffer(L, R, sr, sec, { wantWav: wW = false, built = null, name = '', levels: lv = null } = {}) {
+  const n = L.length, secs = [], sq = (x, k = n) => M.sqrt(x / mx(1, k)); let pk = 0, md = 0, sd = 0, rn = 0, lg = 0, cp = 0;
+  for (let s = 0; s * sr < n; s++) {
+    const end = mn(n, (s + 1) * sr); let e = 0;
+    for (let i = s * sr; i < end; i++) { const l = L[i], r = R[i], a = .5 * (l + r), d = .5 * (l - r), p = mx(ab(l), ab(r)); if (p > pk) pk = p; if (p >= 1) cp++; e += a * a; sd += d * d; }
+    md += e; const r = sq(e, end - s * sr); secs.push(+r.toFixed(5));
+    if (r < .001) { if (++rn > lg) lg = rn; } else rn = 0;
+  }
+  const rms = sq(md), db = (x) => +(20 * M.log10(mx(x, 1e-9))).toFixed(1);
+  return { name, seconds: sec, sampleRate: sr, levels: lv, peak: +pk.toFixed(4), rms: +rms.toFixed(4), peakDb: db(pk), rmsDb: db(rms), clippedSamples: cp, longestSilence: lg, stereo: +(sq(sd) / (rms || 1)).toFixed(3), secs, built, wav: wW ? encodeWavBase64(L, R, sr) : null };
+}
+export function resolveRenderLevels(opts, fvOvr) {
+  const fv = fvOvr !== undefined ? fvOvr : (G.window?.__FV || G.__FV || null), o = opts?.levels || opts || {};
+  if (!fv && !(opts && O.keys(opts).some((k) => /^(levels|(sfx|music)(Enabled)?|ambience)$/.test(k)))) return { sfx: dSV, music: dMV, ambience: dMV, sfxEnabled: true, musicEnabled: true, ambienceEnabled: true, nominal: true };
+  const m = { ...(fv || {}), ...o }, sfx = cl01(m.sfx ?? dSV), music = cl01(m.music ?? dMV), en = (k) => m[k + 'Enabled'] !== false;
+  return { sfx, music, ambience: cl01(m.ambience ?? music), sfxEnabled: en('sfx'), musicEnabled: en('music'), ambienceEnabled: en('ambience'), nominal: false };
 }
 
-function scheduleAmbienceBed(g, name, seconds) {
-  const c = g.ctx, end = Math.max(0.5, seconds);
-  if (name === 'lamp_hum') {
-    mkN(g, mkF(c, 'lowpass', 480, 0.7, 0, mkG(c, 0.14, g.ambienceBus)), 0, end, 0);
-    mkO(c, 'sine', 120, mkG(c, 0.065, g.ambienceBus), 0, end);
-    return { bed: name, targetDbfs: -38 };
+export function createWebAudioEngine(o0 = {}) {
+  const rig = o0.rigContext || defRig, now = typeof o0.nowMs === 'function' ? o0.nowMs : () => Date.now();
+  const Ctor = o0.AudioContext !== undefined ? o0.AudioContext : (G.AudioContext || G.webkitAudioContext || null);
+  const sT = o0.setTimeout || setTimeout, cT = o0.clearTimeout || clearTimeout;
+
+  let ctx = null, g = null, av = false, unl = false, nRes = false, ep = 0, sTm = null, mTm = null, us = null;
+  let th = nTh(o0.theme ?? rig.theme), rm = !!(o0.reducedMotion ?? rig.reducedMotion), pn = o0.pureNewsprint !== undefined ? !!o0.pureNewsprint : null;
+  let sEn = o0.sfxEnabled ?? dSE, sV = cl01(o0.sfxVolume ?? dSV), mEn = o0.musicEnabled ?? dME, mV = cl01(o0.musicVolume ?? dMV);
+  let mSt = S0, pSt = S1, lA = -Infinity, lV = -Infinity, lS = -Infinity, nT = 0, mB = 0, mP1 = -1, mP2 = -1, pA = 0, rH = 0, rC = 0, rS = 0, lJ = -1;
+  const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], protected: [] };
+  const rng = m32((o0.seed ?? 0xC4121924) >>> 0), jSl = [[.92,.89,.05],[1.07,1.08,.31],[.96,.95,.59],[1.09,1.04,.81]];
+
+  const jit = () => { let i = (rng() * 4) | 0; if (i === lJ) i = (i + 1) & 3; lJ = i; const [bp, gain, o] = jSl[i]; return { bp, gain, offset: (o + ((rng() * 16) | 0) * .058) % .94 }; };
+  const rec = (e) => { const r = { seq: ++rS, timeMs: e.timeMs ?? now(), theme: th, musicState: mSt, reducedMotion: rm, limiterCeiling: LIMITER_CEILING, ...e }; ring[rH] = r; rH = (rH + 1) & 63; rC < 64 && rC++; return r; };
+  const clrS = () => { sTm && (cT(sTm), sTm = null); }, stopMT = () => { mTm && (cT(mTm), mTm = null); }, startMT = () => { if (!mTm && mEn && ctx?.state === 'running') { mTm = sT(tickM, 50); mTm?.unref?.(); } };
+  const lvObj = () => ({ sfxEnabled: sEn, sfx: sEn ? sV : 0, musicEnabled: mEn, music: mEn ? mV : 0, ambienceEnabled: mEn, ambience: mEn ? mV : 0, theme: th });
+  const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && ctx?.state === 'running' ? startMT() : stopMT(); };
+  function tickM() {
+    mTm = null; if (!mEn || !g || ctx?.state !== 'running' || (mSt === S5a && pA > 0 && now() - pA >= 30000)) return;
+    const tn = ct(ctx); if (nT < tn - .05) nT = tn + .03;
+    const cf = TCFG[mSt === S3 ? 2 : mSt === S4 || mSt === S5c ? 3 : th === NL ? 1 : 0];
+    if (nT < tn + .12) { const ci = pickCell(cf, mP1, mP2, rng); mP2 = mP1; mP1 = ci; nT += schedBar(g, cf, th, ci, nT, nT + 10, mB++, rng).barDur; }
+    mTm = sT(tickM, 50); mTm?.unref?.();
   }
-  const gn = mkG(c, 0.16, g.ambienceBus);
-  mkN(g, mkF(c, 'bandpass', 520, 0.65, 0, gn), 0, end, 0);
-  mkO(c, 'sine', 0.14, mkG(c, 0.05, gn.gain), 0, end);
-  return { bed: name, targetDbfs: -38 };
-}
-
-function bytesToBase64(bytes) {
-  if (typeof Buffer !== 'undefined') return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
-export function encodeWavBase64(L, R, sampleRate) {
-  const n = L.length, bytes = new Uint8Array(44 + n * 4), v = new DataView(bytes.buffer);
-  const wStr = (at, s) => { for (let i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i); };
-  wStr(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); wStr(8, 'WAVEfmt '); v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 4, true);
-  v.setUint16(32, 4, true); v.setUint16(34, 16, true); wStr(36, 'data'); v.setUint32(40, n * 4, true);
-  for (let i = 0; i < n; i++) {
-    v.setInt16(44 + i * 4, Math.round(Math.max(-1, Math.min(1, L[i])) * 32767), true);
-    v.setInt16(46 + i * 4, Math.round(Math.max(-1, Math.min(1, R[i])) * 32767), true);
-  }
-  return bytesToBase64(bytes);
-}
-
-export function analyzeAudioBuffer(L, R, sampleRate, seconds, { wantWav = false, built = null, name = '', levels = null } = {}) {
-  const n = L.length;
-  let peak = 0, mid = 0, side = 0, run = 0, longest = 0, clipped = 0;
-  const secs = [];
-  for (let s = 0; s * sampleRate < n; s++) {
-    const end = Math.min(n, (s + 1) * sampleRate); let e = 0;
-    for (let i = s * sampleRate; i < end; i++) {
-      const li = L[i], ri = R[i], a = 0.5 * (li + ri), d = 0.5 * (li - ri), p = Math.max(Math.abs(li), Math.abs(ri));
-      if (p > peak) peak = p;
-      if (p >= 1.0) clipped++;
-      e += a * a; side += d * d;
-    }
-    mid += e; const r = Math.sqrt(e / Math.max(1, end - s * sampleRate)); secs.push(+r.toFixed(5));
-    if (r < 0.001) { run++; if (run > longest) longest = run; } else run = 0;
-  }
-  const rms = Math.sqrt(mid / Math.max(1, n)), db = (x) => +(20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
-  return {
-    name, seconds, sampleRate, levels,
-    peak: +peak.toFixed(4), rms: +rms.toFixed(4), peakDb: db(peak), rmsDb: db(rms),
-    clippedSamples: clipped, longestSilence: longest,
-    stereo: +(Math.sqrt(side / Math.max(1, n)) / (rms || 1)).toFixed(3),
-    secs, built, wav: wantWav ? encodeWavBase64(L, R, sampleRate) : null,
-  };
-}
-
-export function resolveRenderLevels(opts, fvOverride) {
-  const fv = fvOverride !== undefined ? fvOverride : ((typeof globalThis !== 'undefined' && (globalThis.window?.__FV || globalThis.__FV)) || null);
-  const oLv = opts?.levels || opts || {};
-  const hasO = Boolean(opts && ('levels' in opts || 'sfx' in opts || 'music' in opts || 'ambience' in opts || 'sfxEnabled' in opts || 'musicEnabled' in opts));
-  if (!fv && !hasO) {
-    // W6-P-N01: Ignore saved user mute / musicEnabled:false when opts & window.__FV are omitted.
-    return {
-      sfx: AUDIO_DEFAULTS.sfxVolume, music: AUDIO_DEFAULTS.musicVolume, ambience: AUDIO_DEFAULTS.musicVolume,
-      sfxEnabled: true, musicEnabled: true, ambienceEnabled: true, nominal: true,
-    };
-  }
-  const m = { ...(fv || {}), ...oLv };
-  const sfx = cl01(m.sfx ?? AUDIO_DEFAULTS.sfxVolume), music = cl01(m.music ?? AUDIO_DEFAULTS.musicVolume);
-  return {
-    sfx, music, ambience: cl01(m.ambience ?? music),
-    sfxEnabled: m.sfxEnabled !== false, musicEnabled: m.musicEnabled !== false, ambienceEnabled: m.ambienceEnabled !== false,
-    nominal: false,
-  };
-}
-
-export function createWebAudioEngine(opts = {}) {
-  const rig = opts.rigContext || defaultRigContext;
-  const Ctor = opts.AudioContext !== undefined ? opts.AudioContext : (typeof globalThis !== 'undefined' ? (globalThis.AudioContext || globalThis.webkitAudioContext) : null);
-  const nowMsFn = typeof opts.nowMs === 'function' ? opts.nowMs : () => Date.now();
-  const setTm = opts.setTimeout || setTimeout, clrTm = opts.clearTimeout || clearTimeout;
-
-  let ctx = null, graph = null, avail = false, unlocked = false, needsRes = false, epoch = 0, sTm = null, mTm = null, unsub = null;
-  let th = nTh(opts.theme ?? rig.theme), rm = Boolean(opts.reducedMotion ?? rig.reducedMotion), pn = Boolean(opts.pureNewsprint ?? rig.pureNewsprint);
-  let sfxEn = opts.sfxEnabled ?? AUDIO_DEFAULTS.sfxEnabled, sfxVol = cl01(opts.sfxVolume ?? AUDIO_DEFAULTS.sfxVolume);
-  let musEn = opts.musicEnabled ?? AUDIO_DEFAULTS.musicEnabled, musVol = cl01(opts.musicVolume ?? AUDIO_DEFAULTS.musicVolume);
-  let mSt = MS.S0_COVER_STILLNESS, preSt = MS.S1_OPENING_BREEZE, lastAud = -Infinity, mNextT = 0, mBar = 0, mP1 = -1, mP2 = -1, mPauseAt = 0;
-
-  const ring = new Array(TRACE_RING_SIZE), lanes = { graphite: [], note: [], eraser: [], protected: [] };
-  let rHead = 0, rCnt = 0, rSeq = 0, lJit = -1;
-  const rng = mulberry32((opts.seed ?? 0xC4121924) >>> 0);
-  const jSl = [[0.92, 0.95, 0.89, 0.05], [1.07, 1.04, 1.08, 0.31], [0.96, 1.05, 0.95, 0.59], [1.09, 0.94, 1.04, 0.81]];
-
-  const nextJit = () => { let i = (rng() * 4) | 0; if (i === lJit) i = (i + 1) & 3; lJit = i; const [bp, dec, gain, o] = jSl[i]; return { bp, dec, gain, offset: (o + ((rng() * 16) | 0) * 0.058) % 0.94 }; };
-  const rec = (e) => {
-    const r = { seq: ++rSeq, timeMs: e.timeMs ?? nowMsFn(), theme: th, musicState: mSt, reducedMotion: rm, limiterCeiling: LIMITER_CEILING, ...e };
-    ring[rHead] = r; rHead = (rHead + 1) % TRACE_RING_SIZE; if (rCnt < TRACE_RING_SIZE) rCnt++; return r;
-  };
-  const audioTrace = () => { const out = [], st = rCnt < TRACE_RING_SIZE ? 0 : rHead; for (let i = 0; i < rCnt; i++) out.push(ring[(st + i) % TRACE_RING_SIZE]); return out; };
-  const syncLv = (r = 0.02) => {
-    graph?.setLevels({ sfxEnabled: sfxEn, sfx: sfxEn ? sfxVol : 0, musicEnabled: musEn, music: musEn ? musVol : 0, ambienceEnabled: musEn, ambience: musEn ? musVol : 0 }, r);
-    if (musEn && ctx?.state === 'running') startMusicTick(); else stopMusicTick();
-  };
-  const stopMusicTick = () => { if (mTm) { clrTm(mTm); mTm = null; } };
-  function tickMusic() {
-    mTm = null;
-    if (!musEn || !ctx || !graph || ctx.state !== 'running') return;
-    if (mSt === MS.S5a_PAUSED_MUFFLE && mPauseAt > 0 && (nowMsFn() - mPauseAt) >= 30000) return;
-    const tNow = ctx.currentTime || 0;
-    if (mNextT < tNow - 0.05) mNextT = tNow + 0.03;
-    const tk = mSt === MS.S3_DOMINO_FLOW ? 'crux_focus' : (mSt === MS.S4_EDITION_RESOLVED || mSt === MS.S5c_SCRAPBOOK_REPRISE ? 'victory_suite' : (th === 'night_lamp' ? 'study_night' : 'veranda_day'));
-    const cfg = TRACK_CFG[tk];
-    if (mNextT < tNow + 0.12) {
-      const ci = pickMarkovCell(cfg, mP1, mP2, rng); mP2 = mP1; mP1 = ci;
-      mNextT += scheduleBar(graph, cfg, th, ci, mNextT, mNextT + 10, mBar++, rng).barDur;
-    }
-    mTm = setTm(tickMusic, 50);
-  }
-  const startMusicTick = () => { if (!mTm && musEn && ctx?.state === 'running') mTm = setTm(tickMusic, 50); };
-  const applyStF = (s, ms = null) => { if (!graph) return; const p = S5_PROFILES[s]; graph.setStateFilter(p ? p.gain : 1, p ? p.lpfHz : 20000, ms ?? p?.rampMs ?? 150); };
-  const isS5 = (s) => s in S5_PROFILES;
-  const safeRes = () => { if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) try { ctx.resume?.()?.catch?.(() => {}); } catch {} };
-  const maybeAud = (aud) => { if (aud && (mSt === MS.S5a_PAUSED_MUFFLE || mSt === MS.S5c_SCRAPBOOK_REPRISE)) setMusicState(MS.S5b_AUDIO_AUDITION); };
-
-  function ensureCtx() {
-    if (ctx) return true;
-    if (!Ctor) { avail = false; return false; }
+  const apStF = (s, ms = null) => { const p = S5[s]; g?.setStateFilter(p ? p.gain : 1, p ? p.lpfHz : 20000, ms ?? p?.rampMs ?? 150); };
+  const sRes = () => { (ctx?.state === 'suspended' || ctx?.state === 'interrupted') && tryC(() => ctx.resume?.()?.catch?.(() => {})); };
+  const sms = (nx, { rampMs: rM } = {}) => { if (!(nx in AUDIO_MUSIC_STATES)) return mSt; if ((nx in S5) && !(mSt in S5)) pSt = mSt; mSt = nx; pA = nx === S5a ? now() : 0; apStF(nx, rM ?? null); nx !== S5a && startMT(); rec({ cueId: 'music_state', nextState: nx }); return mSt; };
+  const mAud = (a) => { a && (mSt === S5a || mSt === S5c) && sms(S5b); };
+  const ePn = (p) => (p && 'pureNewsprint' in p ? !!p.pureNewsprint : pn !== null ? pn : !!rig.pureNewsprint);
+  const resG = () => { clrS(); ep++; sRes(); rp(g.masterGate.gain, 1, .04, ct(ctx)); startMT(); };
+  const ensCtx = () => {
+    if (ctx) return true; if (!Ctor) return av = false;
     try {
-      ctx = new Ctor();
-      graph = buildAudioGraph(ctx, { sfxEnabled: sfxEn, sfx: sfxVol, musicEnabled: musEn, music: musVol, ambienceEnabled: musEn, ambience: musVol, theme: th }, { theme: th, seed: opts.seed });
-      avail = true;
-      ctx.addEventListener?.('statechange', () => {
-        if (!ctx) return;
-        if (ctx.state === 'interrupted' || ctx.state === 'suspended') needsRes = true;
-        else if (ctx.state === 'running') { needsRes = false; unlocked = true; }
-      });
-      applyStF(mSt, 0); return true;
-    } catch { ctx = graph = null; avail = false; return false; }
-  }
-
-  function unlock() {
-    if (!ensureCtx()) return false;
-    if (sTm) { clrTm(sTm); sTm = null; }
-    epoch++; safeRes();
-    rampParam(graph.masterGate.gain, 1, RESUME_RAMP_MS / 1000, ctx.currentTime || 0);
-    unlocked = true; needsRes = ctx.state !== 'running'; startMusicTick(); return true;
-  }
-  function handleTabHide(imm = false) {
-    const ep = ++epoch; stopMusicTick(); if (sTm) { clrTm(sTm); sTm = null; }
-    if (!ctx || !graph) return { epoch: ep, immediate: imm };
-    const t = ctx.currentTime || 0;
-    if (imm) { rampParam(graph.masterGate.gain, 0.0001, 0, t); try { ctx.suspend?.(); } catch {} needsRes = true; return { epoch: ep, immediate: true }; }
-    rampParam(graph.masterGate.gain, 0.0001, SUSPEND_RAMP_MS / 1000, t);
-    sTm = setTm(() => { sTm = null; if (ep === epoch && ctx?.state === 'running') { try { ctx.suspend?.(); } catch {} needsRes = true; } }, SUSPEND_RAMP_MS + 5);
-    return { epoch: ep, immediate: false };
-  }
-  function handleTabReturn() {
-    const ep = ++epoch; if (sTm) { clrTm(sTm); sTm = null; }
-    if (!ctx || !graph) return { epoch: ep };
-    safeRes(); rampParam(graph.masterGate.gain, 1, RESUME_RAMP_MS / 1000, ctx.currentTime || 0);
-    needsRes = false; startMusicTick(); return { epoch: ep };
-  }
-  function attachLifecycleListeners(env = {}) {
-    detachLifecycleListeners();
-    const w = env.window || (typeof window !== 'undefined' ? window : null), d = env.document || (typeof document !== 'undefined' ? document : null);
-    const cl = [], on = (el, ev, fn, cap) => { if (el?.addEventListener) { el.addEventListener(ev, fn, cap); cl.push(() => el.removeEventListener?.(ev, fn, cap)); } };
-    on(w, 'pointerdown', unlock, { capture: true }); on(w, 'keydown', unlock, { capture: true });
-    on(d, 'visibilitychange', () => (d.visibilityState === 'hidden' || d.hidden ? handleTabHide(false) : handleTabReturn()));
-    on(w, 'blur', () => handleTabHide(false)); on(w, 'focus', handleTabReturn); on(w, 'pagehide', () => handleTabHide(true));
-    unsub = () => { for (const f of cl) f(); unsub = null; };
-    return { attached: cl.length > 0 };
-  }
-  const detachLifecycleListeners = () => { if (unsub) unsub(); };
-
-  const stopV = (v, sec = 0.011) => {
-    if (!v || !ctx) return;
-    const t = ctx.currentTime || 0;
-    if (v.gainNode?.gain) rampParam(v.gainNode.gain, 0.0001, sec, t);
-    for (const n of v.stopNodes || []) try { n.stop?.(t + sec + 0.005); } catch {}
+      ctx = new Ctor(); g = buildAudioGraph(ctx, lvObj(), { theme: th, seed: o0.seed }); av = true;
+      ctx.addEventListener?.('statechange', () => { if (!ctx) return; if (ctx.state === 'interrupted' || ctx.state === 'suspended') nRes = true; else if (ctx.state === 'running') { nRes = false; unl = true; } });
+      apStF(mSt, 0); return true;
+    } catch { ctx = g = null; return av = false; }
   };
-  const regV = (ln, v) => {
-    const t = ctx?.currentTime || 0, a = lanes[ln], cap = VOICE_CEILINGS[ln] || 2;
-    for (let i = a.length - 1; i >= 0; i--) if (a[i].endSec <= t) a.splice(i, 1);
-    while (a.length >= cap) stopV(a.shift(), 0.011);
-    a.push(v);
+  const stopV = (v, s = .011) => { if (!v || !ctx) return; const t = ct(ctx); v.gainNode?.gain && rp(v.gainNode.gain, 1e-4, s, t); (v.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + s + .005))); };
+  const regV = (k, v) => { const t = ct(ctx), a = ln[k], cap = VOICE_CEILINGS[k] || 2; for (let i = a.length - 1; i >= 0; i--) if (a[i].endSec <= t) a.splice(i, 1); while (a.length >= cap) stopV(a.shift(), .011); a.push(v); };
+  const unlock = () => { if (!ensCtx()) return false; resG(); unl = true; nRes = ctx.state !== 'running'; return true; };
+  const hide = (im = false) => {
+    const e = ++ep, imm = !!im; stopMT(); clrS(); if (!g) return { epoch: e, immediate: imm };
+    const susp = () => { tryC(() => ctx.suspend?.()); nRes = true; };
+    rp(g.masterGate.gain, 1e-4, imm ? 0 : .03, ct(ctx));
+    if (imm) susp(); else { sTm = sT(() => { sTm = null; if (e === ep && ctx?.state === 'running') susp(); }, 35); sTm?.unref?.(); }
+    return { epoch: e, immediate: imm };
   };
-  const chokeVoice = (cell, kind = 'stroke', ms = 11) => {
-    const a = lanes[kind === 'note' ? 'note' : (kind === 'eraser' ? 'eraser' : 'graphite')]; let n = 0;
-    for (let i = a.length - 1; i >= 0; i--) if (cell == null || a[i].cell === cell) { stopV(a[i], Math.max(0.005, ms / 1000)); a.splice(i, 1); n++; }
-    rec({ cueId: 'audio_choke', cell, kind, chokeMs: ms, choked: n }); return n;
+  const ret = () => (!g ? { epoch: ++ep } : (resG(), nRes = false, { epoch: ep }));
+  const apTh = (nx, ms = 250) => { th = nTh(nx); g?.setTheme(th, ms); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
+  const setRm = (v) => { rm = !!v; rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
+  const setP = (id, k, v, r, au) => { au && mAud(1); syncLv(r); rec({ cueId: id, [k]: v }); return au !== undefined ? { [k]: v, musicState: mSt } : { [k]: v }; };
+  const playCue = (id, p = {}) => {
+    const col = p.col ?? 4, pan = cPan(col), r0 = !!(p.reducedMotion ?? p.shortAdsr ?? rm), tm = p.timeMs ?? now(), k = id.slice(4);
+    const sup = (reason) => (rec({ cueId: id, col, pan, gain: 0, suppressed: true, reason, reducedMotion: r0 }), { played: false, suppressed: true, reason });
+    if (!sEn || sV <= 0) return sup('sfx_muted');
+    if ((k === 'digit_retire' || k === 'vein_focus_hum') && ePn(p)) return sup('pure_newsprint');
+    if (k === 'vein_focus_hum') { if (p.prevVein && p.nextVein) return sup('vein_same_state'); if (tm - lV < 180) return sup('vein_hum_cooldown'); lV = tm; }
+    if (k === 'clipping_shear' && (('newlyUnlockedClipping' in p && p.newlyUnlockedClipping == null) || p.clippingId === null)) return sup('no_new_clipping');
+    if (k === 'cell_select') { if (tm - lS < 35) return sup('select_rate_limit'); lS = tm; }
+    const lane = LANE_OF[k] || 'protected'; let sc = false;
+    if (g && ctx?.state === 'running') { regV(lane, { cell: p.cell ?? -1, ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion: r0, jitter: jit() }) }); sc = true; }
+    rec({ cueId: id, lane, col, pan, gain: sV, suppressed: false, scheduled: sc, reducedMotion: r0, auditionTap: !!p.auditionTap });
+    return { played: true, scheduled: sc, lane, pan, reducedMotion: r0 };
   };
-
-  function setMusicState(nx, { rampMs } = {}) {
-    if (!(nx in MS)) return mSt;
-    if (isS5(nx) && !isS5(mSt)) preSt = mSt;
-    mSt = nx; mPauseAt = nx === MS.S5a_PAUSED_MUFFLE ? nowMsFn() : 0; applyStF(nx, rampMs ?? null);
-    if (nx !== MS.S5a_PAUSED_MUFFLE) startMusicTick();
-    rec({ cueId: 'music_state', nextState: nx }); return mSt;
-  }
-  const enterPauseMuffle = () => setMusicState(MS.S5a_PAUSED_MUFFLE);
-  const enterAudioAudition = () => setMusicState(MS.S5b_AUDIO_AUDITION);
-  const enterScrapbookReprise = () => setMusicState(MS.S5c_SCRAPBOOK_REPRISE);
-  const exitPauseOrDrawer = () => setMusicState(preSt || MS.S1_OPENING_BREEZE);
-
-  const setMusicEnabled = (en, { audition = true } = {}) => { musEn = Boolean(en); maybeAud(audition); syncLv(0.04); rec({ cueId: 'pref_music_enabled', musicEnabled: musEn, musicState: mSt }); return { musicEnabled: musEn, musicState: mSt }; };
-  const setMusicVolume = (v, { audition = true } = {}) => { musVol = cl01(v); maybeAud(audition); syncLv(0.03); rec({ cueId: 'pref_music_volume', musicVolume: musVol, musicState: mSt }); return { musicVolume: musVol, musicState: mSt }; };
-  const setSfxEnabled = (en) => { sfxEn = Boolean(en); syncLv(0.02); rec({ cueId: 'pref_sfx_enabled', sfxEnabled: sfxEn }); return { sfxEnabled: sfxEn }; };
-  const setSfxVolume = (v, { audition = true, nowMs } = {}) => {
-    sfxVol = cl01(v); maybeAud(audition); syncLv(0.02);
-    let auditionFired = false; const tMs = nowMs ?? nowMsFn();
-    if (audition && sfxEn && sfxVol > 0 && (tMs - lastAud) >= SLIDER_AUDITION_THROTTLE_MS) {
-      lastAud = tMs; playCue('sfx_inscribe_digit', { digit: 7, col: 4, shortAdsr: true, auditionTap: true, timeMs: tMs }); auditionFired = true;
-    }
-    return { sfxVolume: sfxVol, musicState: mSt, auditionFired };
-  };
-  const applyTheme = (nx, ms = THEME_CROSSFADE_MS) => { th = nTh(nx); graph?.setTheme(th, ms); rec({ cueId: 'apply_theme', theme: th, activeKey: ACTIVE_KEY_REGISTRY[th].name }); return ACTIVE_KEY_REGISTRY[th]; };
-  const setReducedMotion = (v) => { rm = Boolean(v); rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
-  const setPureNewsprint = (v) => { pn = Boolean(v); return pn; };
-
-  function updateGameContext({ phase, progress = 0, emptyCells = 81, conflicts = 0, relaxedMode = false, pureNewsprint: pIn, hintActive = false } = {}) {
-    if (pIn !== undefined) pn = Boolean(pIn);
-    if (phase === 'COVER_IDLE') return setMusicState(MS.S0_COVER_STILLNESS);
-    if (phase?.startsWith('VICTORY_') || phase === 'SOLVED_SUMMARY') return setMusicState(MS.S4_EDITION_RESOLVED);
-    if (phase === 'PAUSED_CURTAIN') return mSt === MS.S5b_AUDIO_AUDITION ? mSt : enterPauseMuffle();
-    const dom = !relaxedMode && !pn && conflicts === 0 && (progress >= 0.78 || emptyCells <= 16);
-    setMusicState(dom ? MS.S3_DOMINO_FLOW : (progress <= 0.25 ? MS.S1_OPENING_BREEZE : MS.S2_DEEP_FOCUS));
-    if (hintActive && graph) graph.setStateFilter(dbG(-3), 1600, 140);
-    return mSt;
-  }
-
-  function playCue(cueId, p = {}) {
-    const col = p.col ?? 4, pan = computeColumnPan(col), isRm = Boolean(p.reducedMotion ?? p.shortAdsr ?? rm);
-    if (!sfxEn || sfxVol <= 0) { rec({ cueId, col, pan, gain: 0, suppressed: true, reason: 'sfx_muted', reducedMotion: isRm }); return { played: false, suppressed: true, reason: 'sfx_muted' }; }
-    let scheduled = false;
-    if (graph && ctx?.state === 'running' && cueId === 'sfx_inscribe_digit') {
-      regV('graphite', { cell: p.cell ?? -1, ...synthGraphite(graph, ctx.currentTime || 0, { ...p, reducedMotion: isRm, jitter: nextJit() }) });
-      scheduled = true;
-    }
-    rec({ cueId, col, pan, gain: sfxVol, suppressed: false, scheduled, reducedMotion: isRm, auditionTap: Boolean(p.auditionTap) });
-    return { played: true, scheduled, pan, reducedMotion: isRm };
-  }
-
-  const logTrace = (e = {}) => rec({ suppressedLive: true, ...e });
-  const onSystemBarrier = (r, o = {}) => {
-    if (r === 'visibilitychange' || r === 'blur') handleTabHide(false);
-    else if (r === 'pagehide') handleTabHide(true);
-    else if (r === 'pause' && mSt !== MS.S5b_AUDIO_AUDITION) enterPauseMuffle();
-    else if (r === 'reducedMotionChange' && 'reducedMotion' in o) setReducedMotion(o.reducedMotion);
-    else if (r === 'applyTheme' && o.theme) applyTheme(o.theme);
-    rec({ cueId: 'system_barrier', reason: r });
-  };
-  const getState = () => ({
-    audioAvailable: avail, unlocked, needsResume: needsRes, contextState: ctx ? ctx.state : 'uninitialized',
-    sampleRate: ctx ? ctx.sampleRate : null, suspendEpoch: epoch, theme: th, activeKey: ACTIVE_KEY_REGISTRY[th],
-    musicState: mSt, prePauseState: preSt, sfxEnabled: sfxEn, sfxVolume: sfxVol, musicEnabled: musEn, musicVolume: musVol,
-    reducedMotion: rm, pureNewsprint: pn, limiterCeiling: LIMITER_CEILING, limiterKnee: LIMITER_KNEE,
-    activeVoices: { graphite: lanes.graphite.length, note: lanes.note.length, eraser: lanes.eraser.length, protected: lanes.protected.length },
-  });
-  const dispose = () => {
-    detachLifecycleListeners(); stopMusicTick(); if (sTm) { clrTm(sTm); sTm = null; }
-    for (const k of Object.keys(lanes)) while (lanes[k].length) stopV(lanes[k].pop(), 0.005);
-    try { ctx?.close?.(); } catch {}
-    ctx = graph = null; avail = false;
-  };
-
-  function audioList() {
-    return {
-      music: [...MUSIC_TRACK_IDS],
-      ambience: [...AMBIENCE_IDS],
-      sfx: ['sfx_inscribe_digit'],
-    };
-  }
-
-  async function audioRender(name, seconds = 2, wantWav = false, renderOpts = undefined) {
-    const OC = renderOpts?.OfflineAudioContext || opts.OfflineAudioContext
-      || (typeof globalThis !== 'undefined' ? (globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext) : null);
-    if (!OC) throw new Error('OfflineAudioContext unavailable');
-    const sr = Math.max(8000, Math.round(renderOpts?.rate || 44100));
-    const dur = Math.max(0.25, Number(seconds) || (MUSIC_TRACK_IDS.includes(name) ? 64 : (AMBIENCE_IDS.includes(name) ? 30 : 1.5)));
-    const lv = resolveRenderLevels(renderOpts);
-    const renderTheme = nTh(renderOpts?.theme || (name === 'study_night' || name === 'lamp_hum' ? 'night_lamp' : th));
-    const oc = new OC(2, Math.ceil(sr * dur), sr);
-    const g = buildAudioGraph(oc, { ...lv, theme: renderTheme }, { theme: renderTheme, seed: renderOpts?.seed ?? 0x1924A1 });
-
-    let built = null;
-    if (MUSIC_TRACK_IDS.includes(name)) {
-      built = scheduleMusicPiece(g, name, dur, renderOpts?.seed ?? 0x1924A1);
-    } else if (name === 'sfx_foley_reel') {
-      const digits = [1, 4, 5, 8, 2, 3, 6, 7, 9];
-      let k = 0;
-      for (let t = 0.15; t < dur - 0.3; t += 1.08, k++) {
-        synthGraphite(g, t, { digit: digits[k % digits.length], col: k % 9, reducedMotion: Boolean(renderOpts?.reducedMotion) });
-      }
-      built = { reel: true, cuesScheduled: k, spacingSec: 1.08 };
-    } else if (AMBIENCE_IDS.includes(name)) {
-      built = scheduleAmbienceBed(g, name, dur);
-    } else {
-      synthGraphite(g, 0.05, { digit: renderOpts?.digit ?? 4, col: renderOpts?.col ?? 4, reducedMotion: Boolean(renderOpts?.reducedMotion) });
-      built = { cue: name };
-    }
-
-    const buf = await oc.startRendering();
-    const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
-    return analyzeAudioBuffer(L, R, sr, dur, { wantWav: Boolean(wantWav), built, name, levels: { sfx: lv.sfx, music: lv.music } });
-  }
 
   return {
-    unlock, attachLifecycleListeners, detachLifecycleListeners, handleTabHide, handleTabReturn,
-    applyTheme, setReducedMotion, setPureNewsprint, setSfxEnabled, setSfxVolume, setMusicEnabled, setMusicVolume,
-    setMusicState, enterPauseMuffle, enterAudioAudition, enterScrapbookReprise, exitPauseOrDrawer,
-    updateGameContext, playCue, chokeVoice, logTrace, audioTrace, audioList, audioRender,
-    onSystemBarrier, getState, getGraph: () => graph, dispose,
+    unlock, handleTabHide: hide, handleTabReturn: ret, detachLifecycleListeners: () => us?.(),
+    attachLifecycleListeners(env = {}) {
+      us?.();
+      const w = env.window || G.window, d = env.document || G.document, cl = [];
+      [[w,'pointerdown',unlock,{capture:true}],[w,'keydown',unlock,{capture:true}],[d,'visibilitychange',()=>d.visibilityState==='hidden'||d.hidden?hide(0):ret()],[w,'blur',()=>hide(0)],[w,'focus',ret],[w,'pagehide',()=>hide(1)]].forEach(([el,ev,fn,cap]) => {
+        el?.addEventListener && (el.addEventListener(ev, fn, cap), cl.push(() => el.removeEventListener?.(ev, fn, cap)));
+      });
+      us = () => { cl.forEach((f) => f()); us = null; }; return { attached: cl.length > 0 };
+    },
+    chokeVoice(cell, kind = 'stroke', ms = 11) {
+      const a = ln[kind === 'note' ? 'note' : kind === 'eraser' ? 'eraser' : 'graphite']; let n = 0;
+      for (let i = a.length - 1; i >= 0; i--) if (cell == null || a[i].cell === cell) { stopV(a[i], mx(.005, ms / 1000)); a.splice(i, 1); n++; }
+      rec({ cueId: 'audio_choke', cell, kind, chokeMs: ms, choked: n }); return n;
+    },
+    setMusicState: sms, enterPauseMuffle: () => sms(S5a), enterAudioAudition: () => sms(S5b), enterScrapbookReprise: () => sms(S5c), exitPauseOrDrawer: () => sms(pSt || S1),
+    setMusicEnabled: (en, { audition: au = true } = {}) => setP('pref_music_enabled', 'musicEnabled', mEn = !!en, .04, au),
+    setMusicVolume: (v, { audition: au = true } = {}) => setP('pref_music_volume', 'musicVolume', mV = cl01(v), .03, au),
+    setSfxEnabled: (en) => setP('pref_sfx_enabled', 'sfxEnabled', sEn = !!en, .02),
+    setSfxVolume(v, { audition: au = true, nowMs: nm } = {}) {
+      sV = cl01(v); mAud(au); syncLv(.02); let af = false; const tm = nm ?? now();
+      if (au && sEn && sV > 0 && tm - lA >= SLIDER_AUDITION_THROTTLE_MS) { lA = tm; playCue(SX[0], { digit: 7, col: 4, shortAdsr: true, auditionTap: true, timeMs: tm }); af = true; }
+      return { sfxVolume: sV, musicState: mSt, auditionFired: af };
+    },
+    applyTheme: apTh, setReducedMotion: setRm, setPureNewsprint: (v) => (pn = v == null ? null : !!v, ePn()),
+    updateGameContext({ phase: ph, progress: pr = 0, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false } = {}) {
+      if (pI !== undefined) pn = !!pI;
+      if (ph === 'COVER_IDLE') return sms(S0);
+      if (ph?.startsWith('VICTORY_') || ph === 'SOLVED_SUMMARY') return sms(S4);
+      if (ph === 'PAUSED_CURTAIN') return mSt === S5b ? mSt : sms(S5a);
+      sms(!rx && !ePn() && cf === 0 && (pr >= .78 || ec <= 16) ? S3 : pr <= .25 ? S1 : S2);
+      ha && g?.setStateFilter(dbG(-3), 1600, 140); return mSt;
+    },
+    playCue, playVictoryBeat2Shear: (clip, x = {}) => playCue(SX[23], { ...x, newlyUnlockedClipping: clip ?? null }),
+    logTrace: (e = {}) => rec({ suppressedLive: true, ...e }),
+    audioTrace() { const o = [], s = rC < 64 ? 0 : rH; for (let i = 0; i < rC; i++) o.push(ring[(s + i) & 63]); return o; },
+    onSystemBarrier(r, o = {}) {
+      if (r === 'visibilitychange' || r === 'blur') hide(0); else if (r === 'pagehide') hide(1);
+      else if (r === 'pause' && mSt !== S5b) sms(S5a);
+      else if (r === 'reducedMotionChange' && 'reducedMotion' in o) setRm(o.reducedMotion); else if (r === 'applyTheme' && o.theme) apTh(o.theme);
+      rec({ cueId: 'system_barrier', reason: r });
+    },
+    getState: () => ({
+      audioAvailable: av, unlocked: unl, needsResume: nRes, contextState: ctx?.state || 'uninitialized', sampleRate: ctx?.sampleRate ?? null,
+      suspendEpoch: ep, theme: th, activeKey: AK[th], musicState: mSt, prePauseState: pSt, sfxEnabled: sEn, sfxVolume: sV, musicEnabled: mEn, musicVolume: mV,
+      reducedMotion: rm, pureNewsprint: ePn(), limiterCeiling: LIMITER_CEILING, limiterKnee: LIMITER_KNEE,
+      activeVoices: O.fromEntries(O.entries(ln).map(([k, a]) => [k, a.length])),
+    }),
+    getGraph: () => g,
+    dispose() { us?.(); stopMT(); clrS(); O.values(ln).forEach((a) => { while (a.length) stopV(a.pop(), .005); }); tryC(() => ctx?.close?.()); ctx = g = null; av = false; },
+    audioList: () => ({ music: [...MT], ambience: [...AM], sfx: [...SX, ...MX] }),
+    async audioRender(name, sec = 2, wW = false, ro = undefined) {
+      const o = ro || {}, OC = o.OfflineAudioContext || o0.OfflineAudioContext || G.OfflineAudioContext || G.webkitOfflineAudioContext;
+      if (!OC) throw new Error('OfflineAudioContext unavailable');
+      const sr = mx(8000, M.round(o.rate || 44100)), mi = MT.indexOf(name), ai = AM.indexOf(name), iM = MX.includes(name), sd = o.seed ?? 0x1924A1, r0 = !!o.reducedMotion;
+      const dur = mx(.25, Number(sec) || (mi >= 0 ? 64 : ai >= 0 ? 30 : iM ? 4 : 1.5)), lv = resolveRenderLevels(ro), rTh = nTh(o.theme || (mi === 1 || ai === 1 ? NL : th));
+      const oc = new OC(2, M.ceil(sr * dur), sr), og = buildAudioGraph(oc, { ...lv, theme: rTh }, { theme: rTh, seed: sd });
+      const built = mi >= 0 ? scheduleMusicPiece(og, name, dur, sd) : ai === 2 ? schedReel(og, dur, r0) : ai >= 0 ? schedAmb(og, name, dur) : iM ? schedMix(og, name, dur, sd) : (synthCue(og, name, .05, { digit: o.digit ?? 4, col: o.col ?? 4, theme: rTh, reducedMotion: r0 }), { cue: name });
+      const buf = await oc.startRendering(), L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+      return analyzeAudioBuffer(L, R, sr, dur, { wantWav: !!wW, built, name, levels: { sfx: lv.sfx, music: lv.music } });
+    },
   };
 }

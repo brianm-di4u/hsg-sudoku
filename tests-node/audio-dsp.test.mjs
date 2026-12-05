@@ -2,14 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { BUDGETS, DEFAULT_PREFS } from '../src/core/config.js';
-import { createRigContext } from '../src/core/rig-context.js';
+import { createRigContext, updateRigContext } from '../src/core/rig-context.js';
 import { getAudioStrokeLut } from '../src/render/glyph-rigs.js';
+import { createMotionFsm, DESK_PHASES } from '../src/render/motion-fsm.js';
 import {
   ACTIVE_KEY_REGISTRY,
   AMBIENCE_IDS,
   AUDIO_DEFAULTS,
   AUDIO_MUSIC_STATES,
   BUS_TRIMS,
+  CANONICAL_SFX_IDS,
   LIMITER_CEILING,
   LIMITER_CURVE_POINTS,
   LIMITER_K,
@@ -20,8 +22,12 @@ import {
   MUSIC_TRACK_IDS,
   ROOM_PROFILES,
   S5_PROFILES,
+  SELECT_MIN_INTERVAL_MS,
   SLIDER_AUDITION_THROTTLE_MS,
+  STRESS_MIX_IDS,
   TRACE_RING_SIZE,
+  VEIN_HUM_COOLDOWN_MS,
+  VOICE_CEILINGS,
   analyzeAudioBuffer,
   buildAudioGraph,
   buildLimiterCurve,
@@ -34,6 +40,7 @@ import {
   rampParam,
   resolveRenderLevels,
   resolveScaleMidi,
+  synthCue,
 } from '../src/audio/webaudio-engine.js';
 
 function makeFakeParam(initial = 0) {
@@ -376,7 +383,7 @@ test('W6-S5-01: Capture-phase first-gesture unlock, iOS interrupted statechange 
   engine.dispose();
 });
 
-test('W6-S5-01: Partitioned S5a/S5b/S5c audio states, 150 ms unmuffled audition & >=180 ms throttled live SFX tap', () => {
+test('W6-S5-01: Partitioned S5a/S5b/S5c audio states, 150 ms unmuffled audition & >=180 ms throttled live SFX tap', (t) => {
   const { FakeAudioContext } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
   let clockMs = 1000;
   const engine = createWebAudioEngine({
@@ -384,6 +391,7 @@ test('W6-S5-01: Partitioned S5a/S5b/S5c audio states, 150 ms unmuffled audition 
     rigContext: createRigContext(),
     nowMs: () => clockMs,
   });
+  t.after(() => engine.dispose());
   engine.unlock();
   const g = engine.getGraph();
 
@@ -745,4 +753,148 @@ test('W6-P-N01: ambience sfx_foley_reel (30 s) paces cues with longestSilence <=
   assert.equal(an.peak, 0.25);
   assert.equal(an.clippedSamples, 0);
   assert.ok(an.wav === encodeWavBase64(bufL, bufR, 1000));
+});
+
+// ============================================================================
+// W6-S5-04: 24 Canonical audioList().sfx IDs, Stress Mixes,
+//           Pure Newsprint Retirement Mute & Gated Beat-2 Scissor Shear
+// ============================================================================
+
+test('W6-S5-04: audioList().sfx exposes all 24 canonical Foley IDs + 2 stress mixes and every cue renders non-silent < 0.95 at 1.0/1.0', async () => {
+  const SimOC = createSimOfflineAudioContextClass();
+  const engine = createWebAudioEngine({ AudioContext: null, OfflineAudioContext: SimOC });
+  const list = engine.audioList();
+
+  assert.equal(CANONICAL_SFX_IDS.length, 24);
+  assert.deepEqual([...STRESS_MIX_IDS], ['mix:victory_cascade', 'mix:rapid_notes_music']);
+  assert.equal(list.sfx.length, 26);
+  for (const required of ['sfx_lamp_pullchain', 'sfx_pencil_toggle', 'sfx_eraser_bulk_rub', 'sfx_stamp_victory', 'sfx_clipping_shear', 'sfx_digit_retire', 'mix:victory_cascade', 'mix:rapid_notes_music']) {
+    assert.ok(list.sfx.includes(required), `missing required audioList().sfx ID: ${required}`);
+  }
+
+  // Render all 24 canonical SFX cues at 1.0/1.0 full volume -> non-silent, peak < 0.95, 0 clipped
+  for (const cueId of CANONICAL_SFX_IDS) {
+    const res = await engine.audioRender(cueId, 1.1, false, { sfx: 1.0, music: 1.0, digit: 5, rate: 8000 });
+    assert.ok(res.peak > 0.005, `${cueId}: rendered silent (peak=${res.peak})`);
+    assert.ok(res.peak < BUDGETS.audioPeakGate, `${cueId}: full-volume peak=${res.peak} >= 0.95`);
+    assert.equal(res.clippedSamples, 0, `${cueId}: clippedSamples=${res.clippedSamples}`);
+    assert.equal(res.wav, null);
+  }
+
+  // Render sfx_foley_reel across 30 s -> schedules all 27 showcase cues (graphite 1/4/5/8 + 23 others)
+  const reel = await engine.audioRender('sfx_foley_reel', 30, false, { rate: 8000 });
+  assert.equal(reel.built.cuesScheduled, 27);
+  assert.ok(reel.longestSilence <= 1.2, `full 27-cue sfx_foley_reel longestSilence=${reel.longestSilence}`);
+  assert.ok(reel.peak > 0.05 && reel.peak < BUDGETS.audioPeakGate);
+
+  // Stress mixes at 1.0/1.0 full volume AND per-stem RMS > -40 dBFS verification (WF-6 Section 4.3)
+  for (const mixId of STRESS_MIX_IDS) {
+    const full = await engine.audioRender(mixId, 4.0, false, { sfx: 1.0, music: 1.0, rate: 8000 });
+    assert.ok(full.peak > 0.1 && full.peak < BUDGETS.audioPeakGate, `${mixId} full peak=${full.peak}`);
+    assert.equal(full.clippedSamples, 0, `${mixId} clippedSamples=${full.clippedSamples}`);
+    assert.ok(full.rmsDb > -40, `${mixId} full rmsDb=${full.rmsDb}`);
+
+    const musOnly = await engine.audioRender(mixId, 4.0, false, { sfx: 0.0, music: 1.0, rate: 8000 });
+    assert.ok(musOnly.rmsDb > -40, `${mixId} music-stem rmsDb=${musOnly.rmsDb} <= -40`);
+
+    const sfxOnly = await engine.audioRender(mixId, 4.0, false, { sfx: 1.0, music: 0.0, rate: 8000 });
+    assert.ok(sfxOnly.rmsDb > -40, `${mixId} sfx-stem rmsDb=${sfxOnly.rmsDb} <= -40`);
+  }
+});
+
+test('W6-S5-04: Cast-Iron stamp <180 Hz weight on stampBus, R4/R5/R6 orthogonality, Pure Newsprint suppression & gated Beat-2 scissor shear', (t) => {
+  const { FakeAudioContext } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+  const rig = createRigContext({ pureNewsprint: false });
+  let nowMs = 5000;
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, rigContext: rig, nowMs: () => nowMs });
+  t.after(() => engine.dispose());
+  engine.unlock();
+  const g = engine.getGraph();
+
+  // Verify sfx_stamp_victory routes <180 Hz fundamental & phone-speaker harmonic onto stampBus (bypassing 160 Hz HPF)
+  const nodesBefore = g.ctx.nodes.length;
+  synthCue(g, 'sfx_stamp_victory', 1.0, { theme: 'daylight' });
+  const stampOscs = g.ctx.nodes.slice(nodesBefore).filter((n) => n.kind === 'oscillator');
+  const stampFreqs = stampOscs.map((o) => o.frequency.value);
+  assert.ok(stampFreqs.some((f) => f <= 75), `expected <75 Hz sub desk mass in stampFreqs=${stampFreqs}`);
+  assert.ok(stampFreqs.some((f) => f >= 120 && f <= 160), `expected <180 Hz phone harmonic in stampFreqs=${stampFreqs}`);
+
+  // Verify Pure Newsprint suppresses sfx_digit_retire AND sfx_vein_focus_hum (CD-WF6-03)
+  const stdRetire = engine.playCue('sfx_digit_retire', { digit: 9 });
+  assert.equal(stdRetire.played, true);
+  assert.equal(stdRetire.suppressed, undefined);
+
+  engine.setPureNewsprint(true);
+  const pnRetire = engine.playCue('sfx_digit_retire', { digit: 9 });
+  assert.equal(pnRetire.played, false);
+  assert.equal(pnRetire.suppressed, true);
+  assert.equal(pnRetire.reason, 'pure_newsprint');
+
+  const pnHum = engine.playCue('sfx_vein_focus_hum', { prevVein: false, nextVein: true });
+  assert.equal(pnHum.played, false);
+  assert.equal(pnHum.reason, 'pure_newsprint');
+
+  // Re-enable Standard mode; verify live rigContext.pureNewsprint tracking AND payload override both suppress
+  engine.setPureNewsprint(null);
+  updateRigContext({ pureNewsprint: true }, rig);
+  assert.equal(engine.playCue('sfx_digit_retire', { digit: 8 }).reason, 'pure_newsprint');
+  updateRigContext({ pureNewsprint: false }, rig);
+  assert.equal(engine.playCue('sfx_digit_retire', { digit: 8, pureNewsprint: true }).reason, 'pure_newsprint');
+
+  // Verify sfx_vein_focus_hum state-edge & 180 ms cooldown
+  const h1 = engine.playCue('sfx_vein_focus_hum', { prevVein: false, nextVein: true, timeMs: 6000 });
+  assert.equal(h1.played, true);
+  assert.equal(engine.playCue('sfx_vein_focus_hum', { prevVein: true, nextVein: true, timeMs: 6300 }).reason, 'vein_same_state');
+  assert.equal(engine.playCue('sfx_vein_focus_hum', { prevVein: false, nextVein: true, timeMs: 6050 }).reason, 'vein_hum_cooldown');
+  assert.equal(engine.playCue('sfx_vein_focus_hum', { prevVein: false, nextVein: true, timeMs: 6000 + VEIN_HUM_COOLDOWN_MS }).played, true);
+
+  // Verify Victory Beat-2 sfx_clipping_shear gated strictly on newlyUnlockedClipping !== null (W6-S5-04, CD-WF6-07)
+  const gatedNull = engine.playVictoryBeat2Shear(null);
+  assert.equal(gatedNull.played, false);
+  assert.equal(gatedNull.suppressed, true);
+  assert.equal(gatedNull.reason, 'no_new_clipping');
+  assert.equal(engine.playCue('sfx_clipping_shear', { newlyUnlockedClipping: null }).reason, 'no_new_clipping');
+  assert.equal(engine.playCue('sfx_clipping_shear', { clippingId: null }).reason, 'no_new_clipping');
+
+  const gatedUnlocked = engine.playVictoryBeat2Shear({ id: 1, headline: 'Alpha Thrust Fault' });
+  assert.equal(gatedUnlocked.played, true);
+  assert.equal(gatedUnlocked.scheduled, true);
+
+  // Verify partitioned non-starving SFX voice lanes: graphite overflow NEVER steals protected lane (CD-WF4-11)
+  engine.playCue('sfx_house_complete', { col: 4 });
+  engine.playCue('sfx_conflict_vein_arc', { col: 2 });
+  assert.equal(engine.getState().activeVoices.protected, VOICE_CEILINGS.protected);
+  for (let i = 0; i < 6; i++) engine.playCue('sfx_inscribe_digit', { digit: 8, cell: i, col: i });
+  assert.equal(engine.getState().activeVoices.graphite, VOICE_CEILINGS.graphite, 'graphite lane capped at 2');
+  assert.equal(engine.getState().activeVoices.protected, VOICE_CEILINGS.protected, 'graphite bursts must NEVER steal protected lane');
+
+  // Verify chokeVoice chokes matching cell cleanly
+  assert.equal(engine.chokeVoice(5, 'stroke', 11), 1);
+
+  // Verify sfx_cell_select rate-limiter (35 ms floor)
+  assert.equal(engine.playCue('sfx_cell_select', { col: 1, timeMs: 7000 }).played, true);
+  assert.equal(engine.playCue('sfx_cell_select', { col: 2, timeMs: 7010 }).reason, 'select_rate_limit');
+  assert.equal(engine.playCue('sfx_cell_select', { col: 3, timeMs: 7000 + SELECT_MIN_INTERVAL_MS }).played, true);
+
+  // Live Motion FSM -> WebAudio Engine integration check (Victory with null vs unlocked clipping)
+  const fsmRig = createRigContext({ animClockMs: 0 });
+  const fsm = createMotionFsm({ rigContext: fsmRig, audio: engine, initialPhase: DESK_PHASES.DESK_ACTIVE });
+  const seqBeforeNull = engine.audioTrace().at(-1)?.seq || 0;
+  fsm.commitDigitStroke({ cell: 12, digit: 4 });
+  fsm.triggerVictory({ cell: 80, digit: 9, newlyUnlockedClipping: null });
+  for (let step = 0; step < 55; step++) fsm.stepLive(30);
+  const trAfterNull = engine.audioTrace().filter((e) => e.seq > seqBeforeNull);
+  assert.ok(trAfterNull.some((e) => e.cueId === 'sfx_stamp_victory' && !e.suppressed), 'stamp fired through FSM');
+  assert.ok(!trAfterNull.some((e) => e.cueId === 'sfx_clipping_shear' && !e.suppressed), 'scissor shear did not fire when newlyUnlockedClipping === null');
+
+  // Now trigger a fresh Victory WITH newlyUnlockedClipping: 1 -> scissor shear MUST fire at Beat-2
+  const fsmRig2 = createRigContext({ animClockMs: 0 });
+  const fsm2 = createMotionFsm({ rigContext: fsmRig2, audio: engine, initialPhase: DESK_PHASES.DESK_ACTIVE });
+  const seqBeforeUnlock = engine.audioTrace().at(-1)?.seq || 0;
+  fsm2.triggerVictory({ cell: 80, digit: 9, newlyUnlockedClipping: 1 });
+  for (let step = 0; step < 55; step++) fsm2.stepLive(30);
+  const trAfterUnlock = engine.audioTrace().filter((e) => e.seq > seqBeforeUnlock);
+  assert.ok(trAfterUnlock.some((e) => e.cueId === 'sfx_clipping_shear' && !e.suppressed), 'scissor shear MUST fire when newlyUnlockedClipping !== null');
+
+  engine.dispose();
 });
