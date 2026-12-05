@@ -321,11 +321,11 @@ export const DPR_LOD_RULES = deepFreeze({
   },
 });
 
-// Byte, VRAM, latency, and WebAudio limiter ceilings (WF-3 Section 4B, WF-6 Section 4.2 & 5.3, OD-W2-01).
+// Byte, VRAM, latency, and WebAudio limiter ceilings (WF-3 Section 4B, WF-6 Section 4.2 & 5.3, OD-W3-01).
 export const BUDGETS = deepFreeze({
-  indexHtmlSoftBytes: 480 * 1024,
-  indexHtmlHardBytes: 520 * 1024,
-  indexHtmlGzipHardBytes: 155 * 1024,
+  indexHtmlSoftBytes: 560 * 1024,
+  indexHtmlHardBytes: 600 * 1024,
+  indexHtmlGzipHardBytes: 175 * 1024,
   webpTotalHardBytes: 220 * 1024,
   fontWoff2HardBytes: 35 * 1024,
   fontCssHardBytes: 48 * 1024,

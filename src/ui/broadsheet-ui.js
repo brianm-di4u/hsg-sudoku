@@ -6,18 +6,12 @@
 import { PALETTES } from '../core/config.js';
 import { BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
 import { DAILY_TIERS, EDITION_TITLES, formatDateShort, formatDatelineShort, getDayOfWeekUtc, getFeaturedTierForDate } from '../core/daily.js';
+import { CLIPPING_BEATS, PRESS_CLIPPINGS, getBeatMeta, getClippingById } from '../data/clippings.js';
 import { BREAKPOINTS } from '../render/layout-metrics.js';
 import { DESK_PHASES } from '../render/motion-fsm.js';
 
 const TIER_LABELS = Object.freeze({ easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' });
 const TIER_COMPACT = Object.freeze({ easy: 'Easy', medium: 'Med', hard: 'Hard', expert: 'Exp' });
-
-const BEAT_META = Object.freeze([
-  { beat: 1, name: 'Geology & Thermal Springs', era: 'Est. 1832 · Reserve', start: 1, end: 7 },
-  { beat: 2, name: 'Bathhouse Row Landmarks', era: 'Est. 1915 · Row Press', start: 8, end: 14 },
-  { beat: 3, name: 'Civic & Avenue Dispatches', era: 'Est. 1924 · City Desk', start: 15, end: 21 },
-  { beat: 4, name: 'Ouachita Mountain Folklore', era: 'Est. 1936 · Sunday Folio', start: 22, end: 28 },
-]);
 
 export const ALPHA_BRIDGES = Object.freeze({
   r1: { label: 'R2 Bridge', cells: [10, 14], lineKind: 'row', lineIdx: 1, caption: 'Row 2 shares two Thermal Vein squares (R2C2 & R2C6). A digit confined to both clears Row 2 or the remaining 7 Vein squares.' },
@@ -311,7 +305,11 @@ export function createLiveAnnouncer({
   return { announce, reset, getStats, dispose: reset };
 }
 
-const getBeatForClipping = (id) => BEAT_META.find((b) => id >= b.start && id <= b.end) || BEAT_META[0];
+const getBeatForClipping = (id) => {
+  const clip = getClippingById(id);
+  const meta = getBeatMeta(clip ? clip.beat : 1);
+  return { beat: meta.id, name: meta.title, era: clip ? clip.eraStamp : meta.shortTitle, clip };
+};
 const getFocusableIn = (root) => (root
   ? Array.from(root.querySelectorAll('button:not([disabled]):not([hidden]),input:not([disabled]):not([hidden]),textarea:not([hidden]),[tabindex="0"]'))
     .filter((node) => !node.closest('[hidden]') && !node.closest('[inert]'))
@@ -805,8 +803,9 @@ export function createBroadsheetUi(deps = {}) {
         if (ledger?.currentStreak > 0) seals.appendChild(makeEl('span', 'seal-pill', `${ledger.currentStreak}-Day Streak`));
       }
       const clip = state.lastCompletion?.newlyUnlockedClipping ?? null;
-      setText('keepsake-clip-kicker', clip !== null ? `NEW PRESS CLIPPING #${String(clip).padStart(2, '0')} SNIPPED` : `PRESS CLIPPINGS · ${state.activeClipCount}/28 COLLECTED`);
-      setText('keepsake-clip-title', clip !== null ? `Open ${getBeatForClipping(clip).name} Dispatch` : 'View Scrapbook & Edition Ledger');
+      const clipRec = clip !== null ? getClippingById(clip) : null;
+      setText('keepsake-clip-kicker', clipRec ? `NEW PRESS CLIPPING #${String(clip).padStart(2, '0')} SNIPPED` : `PRESS CLIPPINGS · ${state.activeClipCount}/${PRESS_CLIPPINGS.length} COLLECTED`);
+      setText('keepsake-clip-title', clipRec ? clipRec.headline : 'View Scrapbook & Edition Ledger');
       const nextIsVein = !isVeinMode(state.mode);
       setText('keepsake-next-label', nextIsVein ? (veinSolvesOf(state) === 0 ? 'Try Alpha Primer' : 'Try Thermal Vein') : "Today's Classic");
       const nextIcon = byId('keepsake-next-btn')?.querySelector('svg');
@@ -878,11 +877,18 @@ export function createBroadsheetUi(deps = {}) {
     if (!selectedClippingId) { reader.hidden = true; return; }
     const unlocked = (state.unlockedClippings || []).includes(selectedClippingId), beat = getBeatForClipping(selectedClippingId);
     reader.hidden = false; reader.textContent = '';
-    if (unlocked) artLoader?.mountBeatWoodcut?.(reader, beat.beat, { label: '' });
-    reader.append(
-      makeEl('strong', '', unlocked ? `Clipping #${String(selectedClippingId).padStart(2, '0')} · ${beat.name}` : `Unclipped Silhouette #${String(selectedClippingId).padStart(2, '0')} (${beat.era})`),
-      makeEl('p', 'field-hint', unlocked ? 'Collected from a solved edition of The Central Avenue Press.' : 'Solve another Daily or Free Edition to shear this clipping into your scrapbook.'),
-    );
+    if (unlocked && beat.clip) {
+      artLoader?.mountBeatWoodcut?.(reader, beat.beat, { label: '' });
+      reader.append(
+        makeEl('strong', '', `#${String(selectedClippingId).padStart(2, '0')} · ${beat.clip.headline}`),
+        makeEl('p', 'field-hint', beat.clip.body),
+      );
+    } else {
+      reader.append(
+        makeEl('strong', '', `Unclipped Silhouette #${String(selectedClippingId).padStart(2, '0')} (${beat.era})`),
+        makeEl('p', 'field-hint', 'Solve another Daily or Free Edition to shear this clipping into your scrapbook.'),
+      );
+    }
   }
 
   function renderPressroom(state, screen) {
@@ -929,12 +935,16 @@ export function createBroadsheetUi(deps = {}) {
       if (gridEl) {
         const unlockedSet = new Set(state.unlockedClippings || []);
         gridEl.textContent = '';
-        for (let id = 1; id <= 28; id++) {
-          const beat = getBeatForClipping(id);
-          if (activeScrapbookBeat !== 'all' && String(beat.beat) !== activeScrapbookBeat) continue;
+        for (const clipRec of PRESS_CLIPPINGS) {
+          const id = clipRec.id;
+          const beatMeta = CLIPPING_BEATS[clipRec.beat - 1];
+          if (activeScrapbookBeat !== 'all' && String(clipRec.beat) !== activeScrapbookBeat) continue;
           const ok = unlockedSet.has(id), card = makeEl('button', `keycap clip-card ${ok ? 'is-unlocked' : 'is-locked'}`);
           card.type = 'button'; card.dataset.clipId = String(id);
-          card.append(makeEl('span', 'clip-era', ok ? `#${String(id).padStart(2, '0')} · ${beat.name}` : beat.era), makeEl('span', 'clip-headline', ok ? `Press Dispatch #${String(id).padStart(2, '0')}` : `Unclipped Folio #${String(id).padStart(2, '0')}`));
+          card.append(
+            makeEl('span', 'clip-era', ok ? `#${String(id).padStart(2, '0')} · ${clipRec.eraStamp}` : clipRec.eraStamp),
+            makeEl('span', 'clip-headline', ok ? clipRec.headline : `${beatMeta.shortTitle} · #${String(id).padStart(2, '0')}`),
+          );
           card.addEventListener('click', () => { selectedClippingId = id; renderScrapbookReader(state); });
           gridEl.appendChild(card);
         }

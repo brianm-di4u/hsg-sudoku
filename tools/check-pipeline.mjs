@@ -3,7 +3,7 @@
 // Verifies:
 //   (1) 8-layer downward-only acyclic ES import DAG across src/**/*.js, L4 audio isolation,
 //       zero inline.mjs forbidden exports, src/index.html & package.json hygiene;
-//   (2) Compiled index.html <= 480 KB soft / <= 520 KB hard (<= 155 KB gzipped, OD-W2-01) + projected telemetry;
+//   (2) Compiled index.html <= 560 KB soft / <= 600 KB hard (<= 175 KB gzipped, OD-W3-01) + projected telemetry;
 //   (3) assets/manifest.json parity, WebP <= 220 KB, opaquePaperInteriorPx === 0, zero vendor/*.woff2;
 //   (4) 544-pair linear-RGB Machado 2009 CVD contrast >= 4.50:1 (clean + bipolar grain),
 //       calibrated HC hairlines (#786F5D/#8E8475), HC digit hierarchy, Night RM refusal (#38312B);

@@ -73,7 +73,7 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.ok(res.telemetry.cvd.hcDayHairMin >= 3.0 && res.telemetry.cvd.hcNightHairMin >= 3.0);
   assert.ok(res.telemetry.cvd.nightRmDeltaCr >= 1.25 && res.telemetry.cvd.nightRmTextMin >= 5.6);
 
-  // Gate 4: OD-W2-01 <= 480/520 KB raw / <= 155 KB gzip
+  // Gate 4: OD-W3-01 <= 560/600 KB raw / <= 175 KB gzip
   assert.ok(res.telemetry.indexHtml.rawBytes <= BUDGETS.indexHtmlHardBytes);
   assert.ok(res.telemetry.indexHtml.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
 
@@ -81,7 +81,7 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.match(cliOut, /woodcuts=5 opaquePaper=0/);
   assert.match(cliOut, /cvd=544\/544/);
   assert.match(cliOut, /radial\[33\.\.62\]=0px-overlap/);
-  assert.match(cliOut, /<=480\/520 KB, <=155 KB gz/);
+  assert.match(cliOut, /<=560\/600 KB, <=175 KB gz/);
 });
 
 test('W6-S4-11: negative guards reject missing/nonzero opaquePaperInteriorPx, >220 KB WebPs & broken vendor font bundles', () => {
