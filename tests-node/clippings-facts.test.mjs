@@ -240,4 +240,9 @@ test('W3-S3-16: checkFacts negative mutation guards catch every forbidden patter
     assert.equal(rClaim.ok, false);
     assert.match(rClaim.errors.join('\n'), /must be "confirmed"/);
   }
+
+  // W3-S3-16 follow-up: curly-quoted sentence boundaries & zero UTF-8 mojibake in tools/check-facts.mjs
+  assert.equal(countSentences('Locals called it \u201Cthe row.\u201D Springs ran hot.'), 2);
+  assert.equal(countSentences('He wrote \u2018143 degrees.\u2019 Then it steamed.'), 2);
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'tools', 'check-facts.mjs'), 'utf8'), /â€/);
 });

@@ -82,7 +82,7 @@ export function countSentences(text) {
     .replace(/\b(?:U\.S|St|Mr|Mrs|Ms|Dr|Jr|Sr|No|Dec|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|vs|Ave|a\.m|p\.m)\./gi, (m) => m.replace(/\./g, '_'))
     .replace(/\b([A-Z])\.\s+(?=[A-Z])/g, '$1_ ');
   return masked
-    .split(/[.!?]+["â€']?(?:\s+|$)/)
+    .split(/[.!?]+["\u201D\'\u2019]?(?:\s+|$)/)
     .map((s) => s.trim())
     .filter(Boolean).length;
 }
@@ -268,7 +268,7 @@ export function checkFacts(opts = {}) {
     // Decision 64: Superior Bathhouse Brewery opened 2013, NEVER 2012
     for (const re of BANNED_SUPERIOR_2012) {
       if (re.test(combinedText)) {
-        errors.push(`${tag}: Decision 64 violation â€” Superior Bathhouse Brewery must use 2013, NEVER 2012`);
+        errors.push(`${tag}: Decision 64 violation — Superior Bathhouse Brewery must use 2013, NEVER 2012`);
         break;
       }
     }
@@ -312,7 +312,7 @@ export function checkFacts(opts = {}) {
       const m = combinedText.match(re);
       if (m) {
         if (c.id === 26) {
-          errors.push(`${tag}: OQ-WF3-01 violation â€” Beat-4 #26 must be setting-only with zero named gangsters ("${m[0]}")`);
+          errors.push(`${tag}: OQ-WF3-01 violation — Beat-4 #26 must be setting-only with zero named gangsters ("${m[0]}")`);
         } else if (c.requiresDecision52LineApproval !== true) {
           errors.push(`${tag}: unapproved gangster reference "${m[0]}" (requiresDecision52LineApproval !== true)`);
         }
