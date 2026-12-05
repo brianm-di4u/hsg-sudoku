@@ -795,11 +795,14 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     }
   }
 
-  // --- (3) assets/manifest.json Parity & Zero Raw vendor/*.woff2 ---
+  // --- (3) assets/manifest.json Parity, Woodcut opaquePaperInteriorPx === 0 & Zero Raw vendor/*.woff2 ---
   const assetsDir = path.join(rootDir, 'assets');
   const manifestPath = path.join(assetsDir, 'manifest.json');
   let webpTotalBytes = 0;
   let manifestAssetCount = 0;
+  let woodcutCount = 0;
+  let woodcutOpaquePaperMax = 0;
+  let parsedManifest = null;
 
   if (!fs.existsSync(manifestPath)) {
     failures.push('assets/manifest.json missing');
@@ -813,11 +816,25 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     if (manifest && (typeof manifest !== 'object' || Array.isArray(manifest))) {
       failures.push('assets/manifest.json must be a JSON object');
     } else if (manifest) {
+      parsedManifest = manifest;
       const diskWebps = walkFiles(assetsDir, (f) => f.endsWith('.webp'))
         .map((f) => path.basename(f))
         .sort();
       const manifestFiles = new Set();
       const assetKeys = [];
+      const artSpecPath = path.join(rootDir, 'art-src', 'art.json');
+      const woodcutNamesFromSpec = new Set();
+      let artSpec = null;
+      if (fs.existsSync(artSpecPath)) {
+        try {
+          artSpec = JSON.parse(fs.readFileSync(artSpecPath, 'utf8'));
+          for (const item of artSpec.items || []) {
+            if (item && item.keyPaperLuma) woodcutNamesFromSpec.add(item.name);
+          }
+        } catch (err) {
+          failures.push(`art-src/art.json invalid JSON: ${err.message}`);
+        }
+      }
 
       for (const [key, entry] of Object.entries(manifest)) {
         if (!entry || typeof entry !== 'object' || !('file' in entry)) continue;
@@ -833,7 +850,15 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         if (typeof entry.bytes === 'number' && entry.bytes !== actualBytes) {
           failures.push(`assets/manifest.json byte mismatch for ${entry.file}: manifest=${entry.bytes} disk=${actualBytes}`);
         }
-        if ('opaquePaperInteriorPx' in entry && entry.opaquePaperInteriorPx !== 0) {
+        const isWoodcut = woodcutNamesFromSpec.has(key) || key === 'masthead-engraving' || key.startsWith('clip-');
+        if (isWoodcut) {
+          woodcutCount++;
+          if (typeof entry.opaquePaperInteriorPx !== 'number' || entry.opaquePaperInteriorPx !== 0) {
+            const reported = entry.opaquePaperInteriorPx;
+            if (typeof reported === 'number' && reported > woodcutOpaquePaperMax) woodcutOpaquePaperMax = reported;
+            failures.push(`CD-WF6-05 violation: woodcut ${entry.file} must report opaquePaperInteriorPx === 0 (got ${reported})`);
+          }
+        } else if ('opaquePaperInteriorPx' in entry && entry.opaquePaperInteriorPx !== 0) {
           failures.push(`CD-WF6-05 violation: ${entry.file} has opaquePaperInteriorPx=${entry.opaquePaperInteriorPx} (must be 0)`);
         }
       }
@@ -850,9 +875,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         failures.push(`assets/*.webp total ${(webpTotalBytes / 1024).toFixed(2)} KB exceeds 220 KB hard budget`);
       }
 
-      const artSpecPath = path.join(rootDir, 'art-src', 'art.json');
-      if (fs.existsSync(artSpecPath)) {
-        const artSpec = JSON.parse(fs.readFileSync(artSpecPath, 'utf8'));
+      if (artSpec) {
         const specNames = (artSpec.items || []).map((i) => i.name).sort();
         const manNames = assetKeys.slice().sort();
         if (JSON.stringify(specNames) !== JSON.stringify(manNames)) {
@@ -863,6 +886,8 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
   }
 
   const vendorDir = path.join(rootDir, 'vendor');
+  let fontBundled = false;
+  let fontCssBytes = 0;
   if (fs.existsSync(vendorDir)) {
     const rawWoff2 = walkFiles(vendorDir, (f) => f.toLowerCase().endsWith('.woff2'));
     if (rawWoff2.length > 0) {
@@ -870,13 +895,37 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     }
     const fontCssPath = path.join(vendorDir, 'masthead-font.css');
     if (fs.existsSync(fontCssPath)) {
-      const fontCssBytes = fs.statSync(fontCssPath).size;
+      fontBundled = true;
+      fontCssBytes = fs.statSync(fontCssPath).size;
       if (fontCssBytes > budgets.fontCssHardBytes) {
         failures.push(`vendor/masthead-font.css ${(fontCssBytes / 1024).toFixed(2)} KB exceeds 48 KB budget`);
       }
-      if (!fs.existsSync(path.join(vendorDir, 'OFL.txt'))) {
-        failures.push('CD-WF3-10 violation: vendor/OFL.txt required whenever vendor/masthead-font.css is shipped');
+      const fontCssText = fs.readFileSync(fontCssPath, 'utf8');
+      if (/https?:\/\//i.test(fontCssText)) {
+        failures.push('CD-WF3-10 violation: vendor/masthead-font.css must contain zero external http(s):// URLs');
       }
+      const oflPath = path.join(vendorDir, 'OFL.txt');
+      if (!fs.existsSync(oflPath) || fs.statSync(oflPath).size === 0) {
+        failures.push('CD-WF3-10 violation: non-empty vendor/OFL.txt required whenever vendor/masthead-font.css is shipped');
+      }
+    }
+  }
+
+  if (parsedManifest && parsedManifest.mastheadFontCss) {
+    const cssRel = parsedManifest.mastheadFontCss;
+    if (typeof cssRel !== 'string' || !/^vendor\/[a-z0-9_-]+\.css$/i.test(cssRel)) {
+      failures.push(`CD-WF3-10 violation: assets/manifest.json mastheadFontCss must be a repo-local vendor/*.css path (got ${cssRel})`);
+    } else {
+      const resolvedCss = path.join(rootDir, cssRel);
+      if (!fs.existsSync(resolvedCss)) {
+        failures.push(`CD-WF3-10 violation: assets/manifest.json references missing ${cssRel}`);
+      }
+      if (!fs.existsSync(path.join(vendorDir, 'OFL.txt'))) {
+        failures.push('CD-WF3-10 violation: vendor/OFL.txt missing while manifest.mastheadFontCss is configured');
+      }
+    }
+    if (parsedManifest.mastheadFontStyle !== 'hybrid' && parsedManifest.mastheadFontStyle !== 'fraktur') {
+      failures.push(`CD-WF2-05 violation: manifest.mastheadFontStyle must be "hybrid" or "fraktur" (got ${parsedManifest.mastheadFontStyle})`);
     }
   }
 
@@ -892,7 +941,8 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     }
   }
 
-  telemetry.assets = { manifestAssetCount, webpTotalBytes };
+  telemetry.assets = { manifestAssetCount, webpTotalBytes, woodcutCount, woodcutOpaquePaperMax };
+  telemetry.vendor = { fontBundled, fontCssBytes, mastheadFontStyle: parsedManifest?.mastheadFontStyle || null };
 
   // --- (4) 544-Pair Linear-RGB Machado 2009 CVD Contrast + HC Hairlines + Night RM Refusal ---
   for (const [keyPath, hex] of collectHexStrings(palettes)) {
@@ -1188,6 +1238,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     ...walkFiles(path.join(rootDir, 'tools'), (f) => /\.(js|mjs|json)$/i.test(f)),
     ...walkFiles(path.join(rootDir, 'tests'), (f) => /\.(js|mjs|json)$/i.test(f)),
     ...walkFiles(path.join(rootDir, 'tests-node'), (f) => /\.(js|mjs|json)$/i.test(f)),
+    ...walkFiles(vendorDir, (f) => /\.(css|txt|json)$/i.test(f)),
   ];
   const crlfFiles = [];
   for (const f of lfCandidates) {
@@ -1238,7 +1289,7 @@ if (isMain) {
     `OK check-pipeline (${elapsedMs} ms): ` +
     `dag=${moduleCount} mods (acyclic L0..L7) | ` +
     `index.html=${rawKb} KB raw / ${gzKb} KB gz | proj=${projRawKb} KB raw / ${projGzKb} KB gz (<=${softLim}/${hardLim} KB, <=${gzLim} KB gz) [${subParts}] | ` +
-    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=220 KB) | ` +
+    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=220 KB, woodcuts=${assets.woodcutCount} opaquePaper=${assets.woodcutOpaquePaperMax}) | ` +
     `cvd=${cvd.totalPairs}/544 (Day>=${cvd.dayMinGrain}:1 Night>=${cvd.nightMinGrain}:1 HC-hair=${cvd.hcDayHairMin}/${cvd.hcNightHairMin}:1 RM-Night=${cvd.nightRmDeltaCr}x/${cvd.nightRmTextMin}:1) | ` +
     `radial[33..62]=0px-overlap (wall>=+${radialWorst.caretWallClear}px chamf>=+${radialWorst.caretChamferClear}px oval>=+${radialWorst.conflictVeinClear}px hint>=+${radialWorst.hintSideNoteClear}px)`,
   );
