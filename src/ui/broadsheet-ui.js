@@ -1,0 +1,796 @@
+// Layer 6: 16-Surface Folded Broadsheet UI Controller.
+// Drives Cover, Active Desk, 48/44/56px Post-Solve Ribbons, Single-Mount M-09 Controls,
+// 81 Flush Voronoi Cells, Unified Consult Dock, Pause Curtain, Edition Switcher & Pressroom.
+// Strictly imports Layers 0..5 only (downward-only acyclic DAG, inline.mjs safe).
+
+import { PALETTES } from '../core/config.js';
+import { BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, isVeinMode } from '../core/houses.js';
+import { DAILY_TIERS, EDITION_TITLES, formatDateShort, formatDatelineShort, getDayOfWeekUtc, getFeaturedTierForDate } from '../core/daily.js';
+import { BREAKPOINTS } from '../render/layout-metrics.js';
+import { DESK_PHASES } from '../render/motion-fsm.js';
+
+const TIER_LABELS = Object.freeze({ easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' });
+const TIER_COMPACT = Object.freeze({ easy: 'Easy', medium: 'Med', hard: 'Hard', expert: 'Exp' });
+
+const BEAT_META = Object.freeze([
+  { beat: 1, name: 'Geology & Thermal Springs', era: 'Est. 1832 · Reserve', start: 1, end: 7 },
+  { beat: 2, name: 'Bathhouse Row Landmarks', era: 'Est. 1915 · Row Press', start: 8, end: 14 },
+  { beat: 3, name: 'Civic & Avenue Dispatches', era: 'Est. 1924 · City Desk', start: 15, end: 21 },
+  { beat: 4, name: 'Ouachita Mountain Folklore', era: 'Est. 1936 · Sunday Folio', start: 22, end: 28 },
+]);
+
+export const ALPHA_BRIDGES = Object.freeze({
+  r1: { label: 'R2 Bridge', cells: [10, 14], lineKind: 'row', lineIdx: 1, caption: 'Row 2 shares two Thermal Vein squares (R2C2 & R2C6). A digit confined to both clears Row 2 or the remaining 7 Vein squares.' },
+  r7: { label: 'R8 Bridge', cells: [66, 70], lineKind: 'row', lineIdx: 7, caption: 'Row 8 shares two Thermal Vein squares (R8C4 & R8C8). Candidates locked to this bridge clear Row 8 or the Thermal Vein.' },
+  c1: { label: 'C2 Bridge', cells: [10, 46], lineKind: 'col', lineIdx: 1, caption: 'Column 2 intersects the Alpha Fault at R2C2 & R6C2, forming a vertical Vein-to-Column pointing bridge.' },
+  c7: { label: 'C8 Bridge', cells: [34, 70], lineKind: 'col', lineIdx: 7, caption: 'Column 8 intersects the Alpha Fault at R4C8 & R8C8, mirroring Column 2 across the 180-degree symmetric fault line.' },
+});
+
+export const CONTROLS_ORDER = Object.freeze({
+  desktop_landscape: Object.freeze(['digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'undo', 'redo', 'erase', 'pencil', 'hint', 'proofread']),
+  mobile_portrait: Object.freeze(['undo', 'redo', 'pencil', 'hint', 'proofread', 'digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'erase']),
+  tablet_portrait: Object.freeze(['digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'erase', 'undo', 'redo', 'pencil', 'hint', 'proofread']),
+});
+
+const ACTION_BUTTON_DEFS = Object.freeze([
+  ['undo', 'ic-undo', 'Undo', '', 'Z', 'Undo', ''],
+  ['redo', 'ic-redo', 'Redo', '', 'Y', 'Redo', ''],
+  ['erase', 'ic-erase', 'Erase', '', 'Del', 'Erase', 'keycap-erase'],
+  ['pencil', 'ic-pencil', 'Notes', '', 'N', 'Pencil notes', ''],
+  ['hint', 'ic-hint', 'Hint', '', 'H', 'Smart Hint', ''],
+  ['proofread', 'ic-proofread', 'Proofread', 'Check', 'C', 'Editorial Proofread', ''],
+]);
+
+export function getControlsOrderForBreakpoint(breakpoint) {
+  if (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT) return CONTROLS_ORDER.mobile_portrait;
+  if (breakpoint === BREAKPOINTS.TABLET_PORTRAIT) return CONTROLS_ORDER.tablet_portrait;
+  return CONTROLS_ORDER.desktop_landscape;
+}
+
+export function formatTimerClock(ms) {
+  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const hrs = Math.floor(sec / 3600), mins = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const s2 = s < 10 ? `0${s}` : String(s);
+  return hrs > 0 ? `${hrs}:${mins < 10 ? `0${mins}` : mins}:${s2}` : `${mins}:${s2}`;
+}
+
+export function getSealSummaryLabel(state) {
+  if (state.relaxedTouched) return 'Relaxed Edition';
+  if (state.pureNewsprintEligible && !state.restarted) return 'Pure Newsprint';
+  if (state.cleanInkEligible && !state.restarted) return 'Clean Ink';
+  return 'Press Edition';
+}
+
+export function buildOfflineShareCard(state) {
+  const modeTitle = isVeinMode(state.mode) ? 'Thermal Vein' : 'Classic';
+  const tierTitle = TIER_LABELS[state.tier] || state.tier;
+  const dateLabel = state.dateKey ? formatDateShort(state.dateKey) : 'Free Issue';
+  const timeLabel = state.relaxedTouched ? 'Relaxed' : formatTimerClock(state.elapsedMs);
+  const v = isVeinMode(state.mode) ? '◆' : '■';
+  return [
+    `The Central Avenue Press · ${dateLabel}`,
+    `${modeTitle} (${tierTitle}) · ${timeLabel} · ${getSealSummaryLabel(state)}`,
+    `${v} ■ ■`, `■ ${v} ■`, `■ ■ ${v}`,
+    'Central Avenue Sudoku · Hot Springs, Ark.',
+  ].join('\n');
+}
+
+const getBeatForClipping = (id) => BEAT_META.find((b) => id >= b.start && id <= b.end) || BEAT_META[0];
+const getFocusableIn = (root) => (root
+  ? Array.from(root.querySelectorAll('button:not([disabled]):not([hidden]),input:not([disabled]):not([hidden]),textarea:not([hidden]),[tabindex="0"]'))
+    .filter((node) => !node.closest('[hidden]'))
+  : []);
+
+export function createBroadsheetUi(deps = {}) {
+  const doc = deps.document || (typeof document !== 'undefined' ? document : null);
+  const win = deps.window || (typeof window !== 'undefined' ? window : null);
+  const { gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, actions = {} } = deps;
+
+  if (!doc) {
+    return {
+      render() {}, syncLayout() {}, applyThemeAttrs() {}, announce() {}, showToast() {},
+      openDrawerUi() {}, closeDrawerUi() {}, syncVictoryCeremony() {},
+      setOnboardingWhisper() {}, getOnboardingWhisper() { return null; },
+      setRung2Pulse() {}, getCellButtons() { return []; }, getControlButtonsOrder() { return []; }, dispose() {},
+    };
+  }
+
+  const root = doc.documentElement;
+  const themeMeta = doc.querySelector('meta[name="theme-color"]');
+  const idCache = new Map();
+  const byId = (id) => (idCache.has(id) ? idCache.get(id) : (idCache.set(id, doc.getElementById(id)), idCache.get(id)));
+  const setText = (id, text) => { const n = byId(id); if (n) n.textContent = text; };
+  const setHidden = (id, hidden) => { const n = byId(id); if (n) n.hidden = Boolean(hidden); };
+  const setPressed = (node, on) => { if (node) node.setAttribute('aria-pressed', on ? 'true' : 'false'); };
+  const setSwitch = (node, on) => {
+    if (!node) return;
+    node.setAttribute('aria-checked', on ? 'true' : 'false');
+    const st = node.querySelector('.sw-state');
+    if (st) st.textContent = on ? 'ON' : 'OFF';
+    else if (node.classList.contains('press-switch')) node.textContent = on ? 'ON' : 'OFF';
+  };
+  const makeEl = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+
+  let currentMetrics = null, currentOrderKey = '', activeEditionMode = 'classic';
+  let activePressroomTab = 'settings', activeScrapbookBeat = 'all', selectedClippingId = null;
+  let activeBridge = 'r1', drawerOpenerEl = null, coverWireDismissed = false, pendingPureTarget = null;
+  let toastTimer = null, onboardingWhisper = null, rung2PulseActive = false, lastAuditionMs = 0, lastScreenRendered = 'cover';
+
+  // 1. Mount 81 flush Voronoi gridcells once
+  const cellButtons = new Array(CELL_COUNT);
+  const gridOverlay = byId('grid-overlay');
+  if (gridOverlay) {
+    const frag = doc.createDocumentFragment();
+    for (let i = 0; i < CELL_COUNT; i++) {
+      const btn = makeEl('button', 'grid-cell');
+      btn.type = 'button'; btn.setAttribute('role', 'gridcell'); btn.dataset.cell = String(i);
+      btn.setAttribute('aria-rowindex', String(CELL_ROW[i] + 1));
+      btn.setAttribute('aria-colindex', String(CELL_COL[i] + 1));
+      btn.tabIndex = i === 0 ? 0 : -1;
+      cellButtons[i] = btn; frag.appendChild(btn);
+    }
+    gridOverlay.textContent = ''; gridOverlay.appendChild(frag);
+  }
+
+  // 2. Mount single-instance 15 M-09 controls once
+  const ctrlButtons = new Map();
+  const deskControls = byId('desk-controls');
+  if (deskControls) {
+    const parts = [];
+    for (let d = 1; d <= 9; d++) {
+      parts.push(`<button type="button" class="keycap keycap-digit" data-ctrl="digit" data-digit="${d}" aria-label="Digit ${d}"><span class="digit-num tabular">${d}</span><span class="digit-rem tabular">9</span><span class="digit-lock-pin" aria-hidden="true"></span><span class="digit-charge" aria-hidden="true"></span></button>`);
+    }
+    for (const [id, icon, label, compact, kbd, aria, extra] of ACTION_BUTTON_DEFS) {
+      const lbl = compact ? `<span class="act-label act-label-full">${label}</span><span class="act-label act-label-compact" aria-hidden="true">${compact}</span>` : `<span class="act-label">${label}</span>`;
+      const pr = id === 'pencil' ? ' aria-pressed="false"' : '';
+      parts.push(`<button type="button" class="keycap keycap-action ${extra}" data-ctrl="${id}" aria-label="${aria}"${pr}><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>${lbl}<span class="kbd-hint" aria-hidden="true">${kbd}</span></button>`);
+    }
+    deskControls.innerHTML = parts.join('');
+    for (const btn of deskControls.querySelectorAll('[data-ctrl]')) {
+      ctrlButtons.set(btn.dataset.ctrl === 'digit' ? `digit:${btn.dataset.digit}` : btn.dataset.ctrl, btn);
+    }
+  }
+
+  // 3. Mount Pressroom Tab 1 (3 Scotch-ruled sections) declaratively once
+  const rowHtml = (id, label, desc, act, arg = '') => `<div class="setting-row"><div class="setting-meta"><span class="setting-label">${label}</span><span class="setting-desc">${desc}</span></div><button id="${id}" type="button" class="press-switch" role="switch" aria-checked="false" aria-label="${label}" data-act="${act}"${arg ? ` data-arg="${arg}"` : ''}>OFF</button></div>`;
+  const segHtml = (label, key, opts) => `<div class="setting-block"><span class="setting-label">${label}</span><div class="segmented-group" role="group" aria-label="${label}">${opts.map(([v, t]) => `<button type="button" class="keycap seg-btn" data-pref="${key}" data-val="${v}" aria-pressed="false">${t}</button>`).join('')}</div></div>`;
+  const slipHtml = (id, cls, text, cLbl, cAct, cArg, okLbl, okAct, okCls = '', okId = '') => `<div id="${id}" class="inline-slip ${cls}" hidden><p${id === 'preview-pure-slip' ? ' id="preview-pure-text"' : ''} class="slip-text">${text}</p><div class="slip-actions"><button type="button" class="keycap keycap-sm" data-act="${cAct}"${cArg ? ` data-arg="${cArg}"` : ''}>${cLbl}</button><button${okId ? ` id="${okId}"` : ''} type="button" class="keycap keycap-sm ${okCls}" data-act="${okAct}">${okLbl}</button></div></div>`;
+
+  const settingsPanel = byId('panel-settings');
+  if (settingsPanel) {
+    settingsPanel.innerHTML = [
+      '<section class="scotch-section" data-section="edition-solving"><h3 class="section-heading">Edition &amp; Solving</h3>',
+      rowHtml('set-relaxed', 'Relaxed (Untimed)', 'Hides clock and urgency. Mid-solve marks Relaxed Edition.', 'togglePref', 'relaxedDefault'),
+      rowHtml('set-pure', 'Pure Newsprint', 'No peer highlights, digit counts, or auto-note cleanup.', 'requestPure'),
+      slipHtml('preview-pure-slip', 'slip-proofread', '', 'Cancel', 'cancelPure', '', 'Confirm', 'confirmPure'),
+      rowHtml('set-conflict', 'Conflict-First Marks', 'Circles visible duplicates without checking the solution.', 'togglePref', 'conflictFirst'),
+      rowHtml('set-autocheck', 'Auto-Check (Spoiler)', 'Compares entries to the key; forfeits Clean Ink.', 'requestAutoCheck'),
+      slipHtml('preview-autocheck-slip', 'slip-proofread', 'Auto-Check checks entries against the solution key and forfeits Clean Ink & Pure Newsprint.', 'Keep OFF', 'hideEl', 'preview-autocheck-slip', 'Enable Auto-Check', 'confirmAutoCheck'),
+      segHtml('Input Style', 'inputStyle', [['smart', 'Smart'], ['digit_first', 'Digit-First'], ['cell_first', 'Cell-First']]),
+      rowHtml('set-direct-desk', 'Open Directly to Desk', 'Skip the Front-Page Cover on future visits.', 'togglePref', 'openDirectToDesk'),
+      '</section><section class="scotch-section" data-section="comfort-accessibility"><h3 class="section-heading">Comfort &amp; Accessibility</h3>',
+      rowHtml('set-hc', 'High-Contrast Ink', 'Boosts digit contrast to AAA and clears board grain.', 'togglePref', 'highContrast'),
+      rowHtml('set-largeprint', 'Large Print (1.25×)', 'Enlarges copy, hints, drawers, and clippings.', 'togglePref', 'largePrint'),
+      segHtml('Motion', 'motionPref', [['system', 'System'], ['reduced', 'Reduced'], ['full', 'Full']]),
+      segHtml('Desk Handedness (Wide / Landscape)', 'deskHandedness', [['right', 'Right Rail'], ['left', 'Left Rail']]),
+      '<div class="kbd-disclosure-block"><button id="btn-kbd-disclosure" type="button" class="keycap disclosure-btn" aria-expanded="true" aria-controls="kbd-settings-body" data-act="toggleKbd"><span>Keyboard Controls</span><svg class="icon disclosure-chevron" aria-hidden="true"><use href="#ic-chevron"/></svg></button><div id="kbd-settings-body" class="kbd-settings-body">',
+      segHtml('Keyboard Preset', 'keyboardPreset', [['standard', 'Standard'], ['wasd', 'WASD'], ['arrows_numpad', 'Arrows + Numpad']]),
+      rowHtml('set-singlekey', 'Single-Key Shortcuts', 'Disable single-letter keys (N, H, C, P, M) for speech safety.', 'togglePref', 'singleKeyShortcuts'),
+      '</div></div></section><section class="scotch-section" data-section="issue-device"><h3 class="section-heading">Issue &amp; Device</h3><div class="device-actions">',
+      '<button id="set-btn-restart" type="button" class="keycap full-width-btn" data-act="showEl" data-arg="set-restart-confirm">Restart Active Issue</button>',
+      slipHtml('set-restart-confirm', 'slip-danger', 'Restarting clears placed digits and forfeits Clean Ink, Pure Newsprint, and Best Time.', 'Keep Progress', 'hideEl', 'set-restart-confirm', 'Restart Issue', 'confirmRestart', 'keycap-danger'),
+      '<button id="set-btn-clear-all" type="button" class="keycap keycap-danger-outline full-width-btn" data-act="clearStep1">Clear All Device Data</button>',
+      slipHtml('set-clear-step1', 'slip-danger', 'Erase all saved puzzles, streaks, ledgers, and clippings on this device?', 'Cancel', 'hideEl', 'set-clear-step1', 'Continue to Final Confirm', 'clearStep2', 'keycap-danger'),
+      slipHtml('set-clear-step2', 'slip-danger', 'Final confirmation: permanently removes local progress and cannot be undone.', 'Keep My Data', 'hideEl', 'set-clear-step2', 'Erase Everything', 'confirmClearAll', 'keycap-danger', 'set-clear-confirm'),
+      '</div></section>',
+    ].join('');
+    idCache.clear();
+  }
+
+  uim?.bindElements?.({
+    cover: byId('front-cover'), pauseCurtain: byId('pause-curtain'), flipStamp: byId('victory-flip-stamp'),
+    ribbonStamp: byId('solved-ribbon-stamp'), solvedRibbon: byId('solved-ribbon'),
+    keepsakeTray: byId('keepsake-tray'), beat2Card: byId('keepsake-clipping-btn'), beat3Row: byId('keepsake-beat3-row'),
+    lampIcons: Array.from(doc.querySelectorAll('.lamp-icon')),
+  });
+
+  function announce(politeness, text) {
+    const target = byId(politeness === 'assertive' ? 'sr-assertive' : 'sr-polite');
+    if (target && text) { target.textContent = ''; target.textContent = String(text); }
+  }
+
+  function showToast(message) {
+    const toast = byId('ui-toast');
+    if (!toast || !message) return;
+    toast.textContent = String(message); toast.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; toastTimer = null; }, 2200);
+    toastTimer?.unref?.();
+  }
+
+  function applyThemeAttrs(prefs, { reducedMotion = false, motionPref = 'system', tugLamp = false } = {}) {
+    const theme = prefs?.theme === 'night_lamp' ? 'night_lamp' : 'daylight';
+    const pal = PALETTES[theme];
+    Object.assign(root.dataset, {
+      theme, highContrast: String(Boolean(prefs?.highContrast)), largePrint: String(Boolean(prefs?.largePrint)),
+      pureNewsprint: String(Boolean(prefs?.pureNewsprint)), handedness: prefs?.deskHandedness === 'left' ? 'left' : 'right',
+      motion: reducedMotion ? 'reduced' : 'full', motionPref: motionPref || prefs?.motionPref || 'system',
+    });
+    root.style.colorScheme = pal.colorScheme;
+    themeMeta?.setAttribute('content', pal.themeColor);
+    if (tugLamp) { uim?.triggerPullChainTug?.(); au?.playCue?.('sfx_lamp_pullchain', { theme }); }
+  }
+
+  function syncControlsOrder(breakpoint) {
+    if (!deskControls) return;
+    const key = breakpoint === BREAKPOINTS.MOBILE_PORTRAIT ? 'p' : (breakpoint === BREAKPOINTS.TABLET_PORTRAIT ? 't' : 'd');
+    if (key === currentOrderKey) return;
+    currentOrderKey = key;
+    const focused = doc.activeElement, inside = Boolean(focused && deskControls.contains(focused));
+    for (const id of getControlsOrderForBreakpoint(breakpoint)) {
+      const btn = ctrlButtons.get(id); if (btn) deskControls.appendChild(btn);
+    }
+    if (inside) try { focused.focus({ preventScroll: true }); } catch {}
+  }
+
+  function bindActiveRibbonTarget() {
+    const isLand = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
+    uim?.bindElements?.({ ribbonStamp: byId(isLand ? 'land-solved-stamp' : 'solved-ribbon-stamp'), solvedRibbon: byId(isLand ? 'landscape-solved-ribbon' : 'solved-ribbon') });
+  }
+
+  function syncLayout(metrics) {
+    if (!metrics) return;
+    currentMetrics = metrics;
+    const bp = metrics.breakpoint, isWide = bp === BREAKPOINTS.DESKTOP_WIDE || bp === BREAKPOINTS.DESKTOP_TWO_COL;
+    Object.assign(root.dataset, {
+      bp, wide: String(isWide), tabletop: String(Boolean(metrics.showTabletop)),
+      narrowHeader: String(Boolean(metrics.emergencyNarrowHeader)), emergencyCompact: String(Boolean(metrics.emergencyCompact)),
+      compactDesktop: String(isWide && metrics.usableH < 620), midDesktop: String(isWide && metrics.usableH >= 620 && metrics.usableH < 760),
+      compactVeranda: String(bp === BREAKPOINTS.TABLET_PORTRAIT && metrics.usableH <= 620),
+      compactLandCover: String(bp === BREAKPOINTS.MOBILE_LANDSCAPE && metrics.viewportWidth < 720),
+      compactLandStrip: String(bp === BREAKPOINTS.MOBILE_LANDSCAPE && metrics.rightPaneWidthPx < 285),
+      shortCover: String(metrics.viewportHeight <= 600 || metrics.viewportWidth <= 355),
+      scrollFallback: String(bp === BREAKPOINTS.MOBILE_PORTRAIT && metrics.usableH < 500),
+    });
+    root.style.setProperty('--board-px', `${metrics.boardPx}px`);
+    root.style.setProperty('--canvas-top-offset', `${-metrics.topBleedPx}px`);
+    root.style.setProperty('--right-pane-w', `${metrics.rightPaneWidthPx || 242}px`);
+    root.style.setProperty('--header-h', `${metrics.headerHeightPx}px`);
+    const well = byId('board-well');
+    if (well) { well.style.width = `${metrics.boardPx}px`; well.style.height = `${metrics.boardPx}px`; }
+    for (let i = 0; i < CELL_COUNT; i++) {
+      const btn = cellButtons[i], vr = metrics.voronoiRect[i];
+      if (btn && vr) Object.assign(btn.style, { left: `${vr.x}px`, top: `${vr.y}px`, width: `${vr.width}px`, height: `${vr.height}px` });
+    }
+    syncControlsOrder(bp); bindActiveRibbonTarget();
+  }
+
+  function syncVictoryCeremony({ startMs, hasNewClipping = false } = {}) {
+    bindActiveRibbonTarget();
+    const isLand = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
+    const stampEl = byId(isLand ? 'land-solved-stamp' : 'solved-ribbon-stamp');
+    const localRect = cv?.getVictoryStampRect?.() || null, well = byId('board-well');
+    let srcRect = null, dstRect = null;
+    if (localRect && well) { const wr = well.getBoundingClientRect(); srcRect = { left: wr.left + localRect.x, top: wr.top + localRect.y, width: localRect.width, height: localRect.height }; }
+    if (stampEl) { const dr = stampEl.getBoundingClientRect(); if (dr.width > 0 && dr.height > 0) dstRect = { left: dr.left, top: dr.top, width: dr.width, height: dr.height }; }
+    return uim?.startVictoryCeremony?.({ startMs, hasNewClipping, sourceRect: srcRect, targetRect: dstRect });
+  }
+
+  const totalSolvesOf = (st) => (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
+  const veinSolvesOf = (st) => st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
+
+  function renderCover(state) {
+    const totalSolves = totalSolvesOf(state), slot = state.slots?.[state.activeSlotIndex];
+    const hasDraft = Boolean(slot && !slot.solved && (slot.placedCount > 0 || slot.notesCount > 0));
+    const featured = getFeaturedTierForDate(state.todayDateKey), dow = getDayOfWeekUtc(state.todayDateKey);
+    const isVeinDay = dow === 0 || dow >= 4;
+    setText('cover-cta-label', hasDraft ? `Continue · ${slot.label} (${slot.filledCount}/81)`
+      : (totalSolves === 0 ? "Start Here · Today's Easy Classic" : `Today's ${TIER_LABELS[featured]} ${isVeinDay ? 'Thermal Vein' : 'Classic'}`));
+    setText('cover-bypass-featured', `${EDITION_TITLES[featured]} (${TIER_LABELS[featured]})`);
+    setText('cover-bypass-vein-label', veinSolvesOf(state) === 0 ? 'Alpha Fault Primer' : 'Thermal Vein');
+    setPressed(byId('chip-relaxed'), Boolean(state.prefs.relaxedDefault));
+    setPressed(byId('chip-pure'), Boolean(state.prefs.pureNewsprint));
+    setPressed(byId('chip-night'), state.prefs.theme === 'night_lamp');
+    const showPure = totalSolves >= 1 || Boolean(state.prefs.pureNewsprint);
+    setHidden('chip-pure', !showPure);
+    setHidden('cover-pure-caption', !(showPure && state.prefs.pureNewsprint));
+    setText('cover-clippings-label', `Press Clippings ${state.activeClipCount}/28`);
+    const wireMsg = state.saveStatus?.bannerMessage || null, showWire = Boolean(wireMsg && !coverWireDismissed);
+    setHidden('cover-wire-banner', !showWire); setHidden('cover-engraving-slot', showWire);
+    if (showWire) setText('cover-wire-text', wireMsg);
+  }
+
+  function renderHeaders(state, snap, screen) {
+    const isVein = isVeinMode(state.mode), isSolved = screen === 'solved' || Boolean(state.solved);
+    const isLand = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
+    const isNarrow = Boolean(currentMetrics?.emergencyNarrowHeader), isCompactLand = Boolean(isLand && currentMetrics.rightPaneWidthPx < 285);
+    const modeBadge = isVein ? 'VEIN ▾' : 'CLASSIC ▾', dateline = formatDatelineShort(state.dateKey, state.tier, isNarrow);
+    const filled = state.grid.reduce((n, v) => n + (v > 0 ? 1 : 0), 0);
+    const timer = state.relaxedTouched ? 'Relaxed' : formatTimerClock(state.elapsedMs);
+    const fullAria = `Switch edition: ${isVein ? 'Thermal Vein' : 'Classic'} ${formatDatelineShort(state.dateKey, state.tier, false)}`;
+
+    for (const id of ['btn-edition', 'btn-land-edition']) {
+      const b = byId(id); if (b) { b.dataset.mode = isVein ? 'vein' : 'classic'; b.setAttribute('aria-label', fullAria); }
+    }
+    for (const p of ['hdr', 'land']) {
+      setText(`${p}-solved-count`, `${filled}/81`); setHidden(`${p}-vein-wrap`, !isVein);
+      setText(`${p}-vein-count`, `${state.veinProgress}/9`); setText(`${p}-timer`, timer);
+    }
+    setText('hdr-edition-l1', modeBadge); setText('hdr-edition-l2', state.isIntroSeed ? 'Alpha Primer' : dateline);
+    setHidden('hdr-pure-badge', !state.prefs.pureNewsprint || isNarrow);
+    setHidden('landscape-strip', !isLand);
+    const landIcon = byId('land-mode-icon');
+    if (landIcon) { landIcon.querySelector('use')?.setAttribute('href', isVein ? '#ic-vein-9dot' : '#ic-classic-grid'); landIcon.classList.toggle('icon-vein', isVein); }
+    setText('land-ed-l1', isCompactLand ? `${TIER_COMPACT[state.tier] || 'Easy'} ▾` : modeBadge);
+    setText('land-ed-l2', state.isIntroSeed ? 'Primer' : dateline);
+    setHidden('land-ed-l2', isCompactLand); setHidden('land-vein-count', isCompactLand);
+
+    const spareH = currentMetrics?.spareH ?? 80;
+    const isHintB = snap.deskPhase === DESK_PHASES.HINT_INSPECT_B && state.consultDock?.kind === 'HINT_A';
+    const isWhisperSwap = !isSolved && !isHintB && Boolean(onboardingWhisper) && state.consultDock?.kind === 'IDLE' && (currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || isLand) && spareH < 18;
+    const showSwap = !isSolved && (isHintB || isWhisperSwap), swapKind = isHintB ? 'hint' : 'whisper';
+    const swapText = isHintB ? (state.consultDock.hint?.stage1?.text || 'Smart Hint active — tap to reopen') : (onboardingWhisper?.text || '');
+
+    setHidden('active-header-bar', isSolved || showSwap); setHidden('header-swap-ribbon', !showSwap); setHidden('solved-ribbon', !isSolved);
+    setHidden('landscape-active-bar', !isLand || isSolved || showSwap); setHidden('landscape-swap-ribbon', !isLand || !showSwap); setHidden('landscape-solved-ribbon', !isLand || !isSolved);
+    if (byId('header-swap-ribbon')) byId('header-swap-ribbon').dataset.swapKind = swapKind;
+    if (byId('landscape-swap-ribbon')) byId('landscape-swap-ribbon').dataset.swapKind = swapKind;
+    if (showSwap) { setText('header-swap-text', swapText); setText('land-swap-text', swapText); }
+    setText('solved-ribbon-time', timer); setText('land-solved-time', timer); setText('solved-ribbon-seal', getSealSummaryLabel(state));
+  }
+
+  function renderGridAccessibility(state, snap) {
+    const sel = snap.selectedCell, tabCell = sel >= 0 ? sel : 0;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      const btn = cellButtons[i]; if (!btn) continue;
+      const val = state.grid[i] | 0;
+      btn.tabIndex = i === tabCell ? 0 : -1;
+      btn.setAttribute('aria-selected', i === sel ? 'true' : 'false');
+      const parts = [`Row ${CELL_ROW[i] + 1} Column ${CELL_COL[i] + 1}`];
+      if (isVeinMode(state.mode) && IS_VEIN_CELL[i]) parts.push('Thermal Vein');
+      if (val > 0) parts.push((state.givens[i] | 0) ? `given ${val}` : `entered ${val}`);
+      else {
+        const mask = gs.getVisibleNotes(i);
+        if (mask) { const ns = []; for (let d = 1; d <= 9; d++) if (mask & (1 << (d - 1))) ns.push(d); parts.push(`notes ${ns.join(' ')}`); }
+        else parts.push('empty');
+      }
+      if (state.conflicts[i] && state.prefs.conflictFirst) parts.push('conflict');
+      if (state.proofreadErrors[i]) parts.push('proofread error');
+      btn.setAttribute('aria-label', parts.join(', '));
+    }
+  }
+
+  function renderConsultDock(state, snap, screen) {
+    const dockEl = byId('consult-dock'), actsEl = byId('consult-actions');
+    if (!dockEl || !actsEl) return;
+    const isSolved = screen === 'solved' || Boolean(state.solved), dk = state.consultDock || { kind: 'IDLE' };
+    const isCompact = currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
+    if (isSolved || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN) { dockEl.hidden = true; dockEl.dataset.dockState = 'IDLE'; return; }
+    if (dk.kind === 'HINT_A' && snap.deskPhase === DESK_PHASES.HINT_INSPECT_B) { dockEl.hidden = true; dockEl.dataset.dockState = 'HINT_B'; return; }
+
+    const mountDock = (dockState, kicker, body, sub, buttons) => {
+      dockEl.hidden = false; dockEl.dataset.dockState = dockState;
+      setText('consult-kicker', kicker); setText('consult-body', body);
+      setHidden('consult-sub', !sub); if (sub) setText('consult-sub', sub);
+      actsEl.textContent = '';
+      for (const [label, cls, fn] of buttons) {
+        const b = makeEl('button', `keycap keycap-sm ${cls}`.trim(), label); b.type = 'button'; b.addEventListener('click', fn); actsEl.appendChild(b);
+      }
+    };
+
+    if (dk.kind === 'IDLE') {
+      if (onboardingWhisper && !(isCompact && (currentMetrics?.spareH ?? 80) < 18)) {
+        mountDock('ONBOARDING_WHISPER', onboardingWhisper.kicker || 'PRESS NOTE', onboardingWhisper.text, '', [['Got It', '', () => { onboardingWhisper = null; render(); }]]);
+      } else { dockEl.hidden = true; dockEl.dataset.dockState = 'IDLE'; }
+      return;
+    }
+    if (dk.kind === 'HINT_A' && dk.hint) {
+      const s2 = (dk.stage || 1) >= 2;
+      mountDock('HINT_A', `SMART HINT · ${dk.hint.techniqueLabel || 'DEDUCTION'}`, s2 ? (dk.hint.stage2?.text || dk.hint.stage1?.text || '') : (dk.hint.stage1?.text || ''),
+        s2 ? 'Applying this step inscribes the deduction on your sheet.' : '',
+        [s2 ? ['Apply Step', 'btn-primary-sm', () => actions.applyHint?.()] : ['Explain Why', 'btn-primary-sm', () => actions.advanceHint?.()], ['Let Me Try', '', () => actions.collapseHintToPad?.()]]);
+    } else if (dk.kind === 'PROOFREAD_ERRORS') {
+      const n = dk.wrongCells?.length || 0;
+      mountDock('PROOFREAD_ERRORS', 'EDITORIAL PROOFREAD', `${n} ${n === 1 ? 'square does' : 'squares do'} not match the press proof. Marked with copper proofread carets.`, '',
+        [['Clear Marked Errors', 'btn-primary-sm', () => actions.clearMarkedErrors?.()], ['Rewind to Last Clean', '', () => actions.rewindToLastClean?.()], ['Keep Working', '', () => actions.dismissConsult?.()]]);
+    } else if (dk.kind === 'PROOFREAD_CLEAN') {
+      mountDock('PROOFREAD_CLEAN', 'EDITORIAL PROOFREAD', 'Proofread Clean — every entered digit matches the edition key so far.', '', [['Continue', '', () => actions.dismissConsult?.()]]);
+    } else if (dk.kind === 'BOARD_FULL_CONFLICT') {
+      mountDock('BOARD_FULL_CONFLICT', 'DUPLICATE ON SHEET', 'All 81 squares are filled, but duplicate digits remain in at least one house.', '',
+        [['Jump to Clash', 'btn-primary-sm', () => actions.jumpToFirstClash?.()], ['Proofread Board', '', () => actions.proofread?.()]]);
+    }
+  }
+
+  function renderControlsAndTray(state, snap, screen) {
+    const isSolved = screen === 'solved' || Boolean(state.solved), bp = currentMetrics?.breakpoint;
+    const allowStrip = !isSolved && (bp === BREAKPOINTS.DESKTOP_WIDE || bp === BREAKPOINTS.DESKTOP_TWO_COL || ((currentMetrics?.spareH ?? 0) >= 24 && bp !== BREAKPOINTS.MOBILE_LANDSCAPE));
+    const whisper = !allowStrip ? '' : (snap.digitFirstLocked > 0 ? `Digit ${snap.digitFirstLocked} Locked · Tap cells to inscribe (Esc to release)` : (snap.pencilMode ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (state.prefs.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
+    setHidden('whisper-strip', !whisper); if (whisper) setText('whisper-strip-text', whisper);
+
+    if (deskControls) {
+      deskControls.hidden = isSolved || (snap.deskPhase === DESK_PHASES.HINT_INSPECT_A && currentMetrics?.hintDockMode === 'two_state');
+      const lp = fsm.getLongPressState(), dep = snap.depressedControl;
+      for (let d = 1; d <= 9; d++) {
+        const btn = ctrlButtons.get(`digit:${d}`); if (!btn) continue;
+        const info = state.digitPad?.[d - 1] || { remaining: 9, overCount: 0, overCountBadge: '', conflictUnderline: false, retired: false, showCount: true };
+        const locked = snap.digitFirstLocked === d;
+        btn.removeAttribute('disabled');
+        btn.classList.toggle('keycap--retired', Boolean(info.retired));
+        btn.classList.toggle('keycap--over', info.overCount > 0);
+        btn.classList.toggle('keycap--conflict', Boolean(info.conflictUnderline));
+        btn.classList.toggle('is-depressed', Boolean(dep && dep.controlId === 'digit' && dep.digit === d));
+        btn.dataset.retired = String(Boolean(info.retired)); btn.dataset.locked = String(locked); setPressed(btn, locked);
+        const rem = btn.querySelector('.digit-rem');
+        if (rem) rem.textContent = !info.showCount ? '' : (info.overCountBadge || (info.retired ? '✓' : String(info.remaining)));
+        const ch = btn.querySelector('.digit-charge');
+        if (ch) ch.style.transform = `scaleX(${((lp.active && lp.digit === d && lp.activeBar) ? lp.charge : 0).toFixed(3)})`;
+        btn.setAttribute('aria-label', `Digit ${d}${locked ? ', locked' : ''}${info.retired ? ', all 9 placed' : (info.overCount > 0 ? `, ${info.overCount} over` : (info.showCount ? `, ${info.remaining} remaining` : ''))}`);
+      }
+      for (const [k, dis] of [['undo', state.undoDepth <= 0], ['redo', state.redoDepth <= 0]]) {
+        const b = ctrlButtons.get(k); if (b) { b.disabled = dis; b.classList.toggle('is-disabled', dis); }
+      }
+      const pen = ctrlButtons.get('pencil');
+      if (pen) { setPressed(pen, Boolean(snap.pencilMode)); pen.dataset.rung2Pulse = String(rung2PulseActive && !snap.pencilMode); }
+      setPressed(ctrlButtons.get('hint'), snap.hintStage >= 1);
+    }
+
+    setHidden('keepsake-tray', !isSolved);
+    if (!isSolved) setHidden('keepsake-share-slip', true);
+    else {
+      const seals = byId('keepsake-seals-row');
+      if (seals) {
+        seals.textContent = ''; seals.appendChild(makeEl('span', 'seal-pill', getSealSummaryLabel(state)));
+        if (isVeinMode(state.mode)) seals.appendChild(makeEl('span', 'seal-pill is-vein', 'Alpha Fault 9/9'));
+        const ledger = isVeinMode(state.mode) ? state.ledgers?.vein : state.ledgers?.classic;
+        if (ledger?.currentStreak > 0) seals.appendChild(makeEl('span', 'seal-pill', `${ledger.currentStreak}-Day Streak`));
+      }
+      const clip = state.lastCompletion?.newlyUnlockedClipping ?? null;
+      setText('keepsake-clip-kicker', clip !== null ? `NEW PRESS CLIPPING #${String(clip).padStart(2, '0')} SNIPPED` : `PRESS CLIPPINGS · ${state.activeClipCount}/28 COLLECTED`);
+      setText('keepsake-clip-title', clip !== null ? `Open ${getBeatForClipping(clip).name} Dispatch` : 'View Scrapbook & Edition Ledger');
+      const nextIsVein = !isVeinMode(state.mode);
+      setText('keepsake-next-label', nextIsVein ? (veinSolvesOf(state) === 0 ? 'Try Alpha Primer' : 'Try Thermal Vein') : "Today's Classic");
+      const nextIcon = byId('keepsake-next-btn')?.querySelector('svg');
+      if (nextIcon) {
+        nextIcon.querySelector('use')?.setAttribute('href', nextIsVein ? '#ic-vein-9dot' : '#ic-classic-grid');
+        nextIcon.classList.toggle('icon-vein', nextIsVein);
+      }
+      if (!byId('keepsake-share-slip')?.hidden && byId('keepsake-share-text')) byId('keepsake-share-text').value = buildOfflineShareCard(state);
+    }
+
+    const isPaused = screen === 'paused' || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN;
+    setHidden('pause-curtain', !isPaused || screen === 'cover');
+    setText('pause-subtitle', snap.drawerAutoPaused ? 'Desk folded while drawer is open' : 'Clock paused · board concealed');
+    setPressed(byId('pause-sfx-toggle'), Boolean(state.prefs.sfxEnabled));
+    setPressed(byId('pause-music-toggle'), Boolean(state.prefs.musicEnabled));
+    setPressed(byId('pause-lamp-toggle'), state.prefs.theme === 'night_lamp');
+  }
+
+  function renderEditionSwitcher(state) {
+    if (byId('drawer-editions')?.hidden) return;
+    setPressed(byId('ed-mode-classic'), activeEditionMode === 'classic');
+    setPressed(byId('ed-mode-vein'), activeEditionMode === 'vein');
+    const pending = state.pendingConfirmation;
+    setHidden('editions-confirm-slip', !pending);
+    if (pending) { setText('editions-confirm-text', pending.message); setText('editions-confirm-keep', pending.keepLabel || 'Keep Draft'); setText('editions-confirm-go', pending.confirmLabel || 'Replace Draft'); }
+    const slotsEl = byId('editions-slots');
+    if (slotsEl) {
+      slotsEl.textContent = '';
+      ['Slot 1 · Classic Daily', 'Slot 2 · Thermal Vein Daily', 'Slot 3 · Free / Primer'].forEach((fallback, i) => {
+        const s = state.slots?.[i], btn = makeEl('button', 'keycap slot-btn'), meta = makeEl('span', 'slot-meta');
+        btn.type = 'button'; btn.disabled = !s; setPressed(btn, state.activeSlotIndex === i);
+        meta.append(makeEl('span', 'slot-title', s ? s.label : fallback), makeEl('span', 'slot-sub tabular', s ? (s.solved ? 'Solved · 81/81' : `${s.filledCount}/81${s.isStaleDate ? ' · Prior day' : ''}`) : 'Empty slot'));
+        btn.appendChild(meta); btn.addEventListener('click', () => { if (s) actions.switchSlot?.(i); }); slotsEl.appendChild(btn);
+      });
+    }
+    setText('ed-daily-heading', `Today's ${formatDateShort(state.todayDateKey)} ${activeEditionMode === 'vein' ? 'Thermal Vein' : 'Classic'} Daily`);
+    const featured = getFeaturedTierForDate(state.todayDateKey);
+    const fillTiers = (id, isDaily) => {
+      const box = byId(id); if (!box) return;
+      box.textContent = '';
+      for (const tier of DAILY_TIERS) {
+        const b = makeEl('button', 'keycap', isDaily ? `${TIER_LABELS[tier]}${tier === featured ? ' ★' : ''}` : `Free ${TIER_LABELS[tier]}`);
+        b.type = 'button';
+        if (isDaily) setPressed(b, state.dateKey === state.todayDateKey && state.mode === activeEditionMode && state.tier === tier);
+        b.addEventListener('click', () => (isDaily ? actions.openDailyEdition : actions.openFreeEdition)?.(activeEditionMode, tier));
+        box.appendChild(b);
+      }
+    };
+    fillTiers('ed-daily-tiers', true); fillTiers('ed-free-tiers', false);
+  }
+
+  function renderFieldNote() {
+    const diagram = byId('field-note-diagram'); if (!diagram) return;
+    const bridge = ALPHA_BRIDGES[activeBridge] || ALPHA_BRIDGES.r1, bSet = new Set(bridge.cells);
+    diagram.textContent = '';
+    for (let i = 0; i < CELL_COUNT; i++) {
+      const sq = makeEl('div', 'fn-cell'), inLine = bridge.lineKind === 'row' ? CELL_ROW[i] === bridge.lineIdx : CELL_COL[i] === bridge.lineIdx;
+      if (bSet.has(i)) { sq.classList.add('is-bridge'); sq.textContent = '×'; }
+      else if (IS_VEIN_CELL[i]) { sq.classList.add('is-vein'); sq.textContent = '•'; }
+      else if (inLine) sq.classList.add('is-line');
+      diagram.appendChild(sq);
+    }
+    setText('field-note-caption', bridge.caption);
+    for (const b of doc.querySelectorAll('.bridge-btn')) setPressed(b, b.dataset.bridge === activeBridge);
+  }
+
+  function renderScrapbookReader(state) {
+    const reader = byId('scrapbook-reader'); if (!reader) return;
+    if (!selectedClippingId) { reader.hidden = true; return; }
+    const unlocked = (state.unlockedClippings || []).includes(selectedClippingId), beat = getBeatForClipping(selectedClippingId);
+    reader.hidden = false; reader.textContent = '';
+    reader.append(
+      makeEl('strong', '', unlocked ? `Clipping #${String(selectedClippingId).padStart(2, '0')} · ${beat.name}` : `Unclipped Silhouette #${String(selectedClippingId).padStart(2, '0')} (${beat.era})`),
+      makeEl('p', 'field-hint', unlocked ? 'Collected from a solved edition of The Central Avenue Press.' : 'Solve another Daily or Free Edition to shear this clipping into your scrapbook.'),
+    );
+  }
+
+  function renderPressroom(state, screen) {
+    if (byId('drawer-pressroom')?.hidden) return;
+    const p = state.prefs;
+    for (const [id, val] of [
+      ['qs-sfx-toggle', p.sfxEnabled], ['qs-music-toggle', p.musicEnabled], ['qs-lamp-toggle', p.theme === 'night_lamp'],
+      ['set-relaxed', state.relaxedTouched || p.relaxedDefault], ['set-pure', p.pureNewsprint],
+      ['set-conflict', p.conflictFirst], ['set-autocheck', p.autoCheck], ['set-direct-desk', p.openDirectToDesk],
+      ['set-hc', p.highContrast], ['set-largeprint', p.largePrint], ['set-singlekey', p.singleKeyShortcuts],
+    ]) setSwitch(byId(id), Boolean(val));
+
+    for (const [slId, valId, raw] of [['qs-sfx-slider', 'qs-sfx-val', p.sfxVolume ?? 0.75], ['qs-music-slider', 'qs-music-val', p.musicVolume ?? 0.4]]) {
+      const pct = Math.round(raw * 100), sl = byId(slId);
+      if (sl && doc.activeElement !== sl) sl.value = String(pct);
+      setText(valId, `${pct}%`);
+    }
+
+    const tabConflict = state.saveStatus?.tabConflict, wireMsg = tabConflict ? tabConflict.message : state.saveStatus?.bannerMessage;
+    setHidden('pressroom-wire-banner', !wireMsg);
+    if (wireMsg) {
+      setText('pressroom-wire-text', tabConflict ? 'This edition was updated in another browser tab. Choose which draft to keep.' : wireMsg);
+      const wrap = byId('pressroom-wire-actions');
+      if (wrap) {
+        wrap.textContent = '';
+        if (tabConflict) for (const [ch, lbl, cls] of [['load_latest', 'Load Latest', 'btn-primary-sm'], ['keep_local', 'Keep Local', '']]) {
+          const b = makeEl('button', `keycap keycap-sm ${cls}`.trim(), lbl); b.type = 'button';
+          b.addEventListener('click', () => actions.resolveTabConflict?.(ch)); wrap.appendChild(b);
+        }
+      }
+    }
+
+    for (const id of ['settings', 'scrapbook', 'colophon']) {
+      byId(`tab-${id}`)?.setAttribute('aria-selected', String(activePressroomTab === id));
+      setHidden(`panel-${id}`, activePressroomTab !== id);
+    }
+    for (const seg of byId('panel-settings')?.querySelectorAll('.seg-btn[data-pref]') || []) setPressed(seg, p[seg.dataset.pref] === seg.dataset.val);
+
+    if (activePressroomTab === 'scrapbook') {
+      setHidden('scrapbook-back-row', !(screen === 'solved' || state.solved));
+      setText('scrapbook-count-badge', `${state.activeClipCount} / 28`);
+      for (const fBtn of byId('scrapbook-filters')?.querySelectorAll('.chip-filter') || []) setPressed(fBtn, fBtn.dataset.beat === activeScrapbookBeat);
+      const gridEl = byId('scrapbook-grid');
+      if (gridEl) {
+        const unlockedSet = new Set(state.unlockedClippings || []);
+        gridEl.textContent = '';
+        for (let id = 1; id <= 28; id++) {
+          const beat = getBeatForClipping(id);
+          if (activeScrapbookBeat !== 'all' && String(beat.beat) !== activeScrapbookBeat) continue;
+          const ok = unlockedSet.has(id), card = makeEl('button', `keycap clip-card ${ok ? 'is-unlocked' : 'is-locked'}`);
+          card.type = 'button'; card.dataset.clipId = String(id);
+          card.append(makeEl('span', 'clip-era', ok ? `#${String(id).padStart(2, '0')} · ${beat.name}` : beat.era), makeEl('span', 'clip-headline', ok ? `Press Dispatch #${String(id).padStart(2, '0')}` : `Unclipped Folio #${String(id).padStart(2, '0')}`));
+          card.addEventListener('click', () => { selectedClippingId = id; renderScrapbookReader(state); });
+          gridEl.appendChild(card);
+        }
+      }
+      renderScrapbookReader(state);
+      for (const [dlId, ledger] of [['ledger-classic-stats', state.ledgers?.classic], ['ledger-vein-stats', state.ledgers?.vein]]) {
+        const dl = byId(dlId); if (!dl || !ledger) continue;
+        dl.textContent = '';
+        for (const [k, v] of [
+          ['Editions Solved', String(ledger.totalSolves || 0)], ['Current Streak', `${ledger.currentStreak || 0} d`],
+          ['Best Streak', `${ledger.bestStreak || 0} d`], ['Clean Ink Seals', String(ledger.cleanInkSolves || 0)],
+          ['Pure Newsprint', String(ledger.pureNewsprintSolves || 0)],
+          ...DAILY_TIERS.map((t) => [`Best ${TIER_LABELS[t]}`, ledger.bestTimesMs?.[t] ? formatTimerClock(ledger.bestTimesMs[t]) : '—']),
+        ]) dl.append(makeEl('dt', '', k), makeEl('dd', 'tabular', v));
+      }
+    } else if (activePressroomTab === 'colophon') renderFieldNote();
+  }
+
+  function openDrawerUi(name, opener = null) {
+    drawerOpenerEl = opener || doc.activeElement;
+    const isEd = name === 'editions';
+    if (name === 'scrapbook' || name === 'ledgers') activePressroomTab = 'scrapbook';
+    else if (name === 'colophon') activePressroomTab = 'colophon';
+    else if (name === 'settings' || name === 'pressroom') activePressroomTab = 'settings';
+    setHidden('drawer-backdrop', false); setHidden('drawer-editions', !isEd); setHidden('drawer-pressroom', isEd);
+    uim?.trackMicroTransition?.(`drawer_open_${name}`, 160); render();
+    const first = getFocusableIn(byId(isEd ? 'drawer-editions' : 'drawer-pressroom'))[0];
+    if (first) try { first.focus({ preventScroll: true }); } catch {}
+  }
+
+  function closeDrawerUi() {
+    for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) setHidden(id, true);
+    if (drawerOpenerEl && doc.contains(drawerOpenerEl)) try { drawerOpenerEl.focus({ preventScroll: true }); } catch {}
+    drawerOpenerEl = null;
+  }
+
+  function render(explicitScreen) {
+    const state = gs.getState(), snap = fsm.getSnapshot();
+    const screen = explicitScreen || lastScreenRendered || state.screen || 'cover';
+    lastScreenRendered = screen;
+    const isCover = screen === 'cover';
+    setHidden('front-cover', !isCover); setHidden('broadsheet-desk', isCover);
+    applyThemeAttrs(state.prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref });
+    if (isCover) renderCover(state);
+    else { renderHeaders(state, snap, screen); renderGridAccessibility(state, snap); renderConsultDock(state, snap, screen); renderControlsAndTray(state, snap, screen); }
+    if (!snap.activeDrawer) { if (!byId('drawer-backdrop')?.hidden) closeDrawerUi(); }
+    else {
+      const isEd = snap.activeDrawer === 'editions';
+      setHidden('drawer-backdrop', false); setHidden('drawer-editions', !isEd); setHidden('drawer-pressroom', isEd);
+      if (isEd) renderEditionSwitcher(state); else renderPressroom(state, screen);
+    }
+  }
+
+  const kbdDiscBtn = byId('btn-kbd-disclosure');
+  if (kbdDiscBtn && byId('kbd-settings-body')) {
+    const isCoarse = Boolean(win?.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches);
+    kbdDiscBtn.setAttribute('aria-expanded', String(!isCoarse)); setHidden('kbd-settings-body', isCoarse);
+  }
+
+  const cleanups = [];
+  const on = (t, ev, fn) => { if (t?.addEventListener) { t.addEventListener(ev, fn); cleanups.push(() => t.removeEventListener(ev, fn)); } };
+  const guardKeepsake = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
+
+  on(byId('app-shell'), 'click', (ev) => {
+    const seg = ev.target.closest?.('.seg-btn[data-pref]');
+    if (seg) { actions.setPrefs?.({ [seg.dataset.pref]: seg.dataset.val }); return; }
+    const filter = ev.target.closest?.('.chip-filter[data-beat]');
+    if (filter) { activeScrapbookBeat = filter.dataset.beat || 'all'; render(); return; }
+    const bridge = ev.target.closest?.('.bridge-btn[data-bridge]');
+    if (bridge) { activeBridge = bridge.dataset.bridge || 'r1'; renderFieldNote(); return; }
+    const target = ev.target.closest?.('[data-act]');
+    if (!target || target.disabled) return;
+    const act = target.dataset.act, arg = target.dataset.arg;
+    const map = {
+      ackCoverWire: () => { coverWireDismissed = true; render(); },
+      startPrimary: () => actions.startPrimaryFromCover?.(), startFeatured: () => actions.startFeaturedFromCover?.(), startVein: () => actions.startVeinFromCover?.(),
+      togglePref: () => actions.togglePref?.(arg), toggleTheme: () => actions.toggleTheme?.({ tugLamp: true }),
+      openDrawer: () => actions.openDrawer?.(arg, target), closeDrawer: () => actions.closeDrawer?.(),
+      pause: () => actions.pause?.(), resume: () => actions.resume?.(), goToCover: () => { actions.closeDrawer?.(); actions.goToCover?.(); },
+      reopenHint: () => actions.reopenHintFromSwap?.(),
+      dismissSwap: () => { if (onboardingWhisper && gs.getState().consultDock?.kind === 'IDLE') { onboardingWhisper = null; render(); } else actions.dismissConsult?.(); },
+      showEl: () => setHidden(arg, false), hideEl: () => setHidden(arg, true),
+      confirmRestart: () => { setHidden('pause-restart-confirm', true); setHidden('set-restart-confirm', true); actions.closeDrawer?.(); actions.restart?.(); },
+      keepsakeClip: () => guardKeepsake(() => actions.openDrawer?.('scrapbook', target)),
+      keepsakeNext: () => guardKeepsake(() => actions.startNextFromKeepsake?.()),
+      keepsakeNew: () => guardKeepsake(() => actions.openDrawer?.('editions', target)),
+      keepsakeShare: () => guardKeepsake(() => { const s = byId('keepsake-share-slip'), tx = byId('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) s.hidden = !s.hidden; }),
+      selectShare: () => { byId('keepsake-share-text')?.focus(); byId('keepsake-share-text')?.select(); },
+      copyShare: () => {
+        const text = byId('keepsake-share-text')?.value || buildOfflineShareCard(gs.getState());
+        if (win?.navigator?.clipboard?.writeText) win.navigator.clipboard.writeText(text).then(() => showToast('Proof card copied')).catch(() => { byId('keepsake-share-text')?.select(); showToast('Press Ctrl+C to copy'); });
+        else { byId('keepsake-share-text')?.select(); showToast('Select and copy proof card text'); }
+      },
+      setEdMode: () => { activeEditionMode = arg === 'vein' ? 'vein' : 'classic'; render(); },
+      cancelPending: () => actions.cancelPendingEdition?.(), confirmPending: () => actions.confirmPendingEdition?.(), openIntroAlpha: () => actions.openIntroAlpha?.(),
+      setTab: () => { activePressroomTab = arg; if (arg === 'scrapbook') au?.enterScrapbookReprise?.(); render(); },
+      requestPure: () => {
+        const st = gs.getState(), nv = !st.prefs.pureNewsprint;
+        if (st.firstMoveArmed && !st.solved) { pendingPureTarget = nv; setText('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0.' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); setHidden('preview-pure-slip', false); }
+        else actions.setPrefs?.({ pureNewsprint: nv });
+      },
+      cancelPure: () => { pendingPureTarget = null; setHidden('preview-pure-slip', true); },
+      confirmPure: () => { const t = pendingPureTarget; pendingPureTarget = null; setHidden('preview-pure-slip', true); if (t !== null) actions.setPrefs?.({ pureNewsprint: t }); },
+      requestAutoCheck: () => { if (!gs.getState().prefs.autoCheck) setHidden('preview-autocheck-slip', false); else actions.setPrefs?.({ autoCheck: false }); },
+      confirmAutoCheck: () => { setHidden('preview-autocheck-slip', true); actions.setPrefs?.({ autoCheck: true }); },
+      toggleKbd: () => { const open = target.getAttribute('aria-expanded') === 'true'; target.setAttribute('aria-expanded', String(!open)); setHidden('kbd-settings-body', open); },
+      clearStep1: () => { setHidden('set-clear-step1', false); setHidden('set-clear-step2', true); },
+      clearStep2: () => { setHidden('set-clear-step1', true); setHidden('set-clear-step2', false); },
+      confirmClearAll: () => { setHidden('set-clear-step2', true); actions.clearAllData?.(); },
+    };
+    map[act]?.();
+  });
+
+  on(byId('qs-sfx-slider'), 'input', () => {
+    const val = Number(byId('qs-sfx-slider').value) / 100; setText('qs-sfx-val', `${Math.round(val * 100)}%`);
+    actions.setPrefs?.({ sfxVolume: val });
+    const now = Date.now(); if (now - lastAuditionMs >= 160) { lastAuditionMs = now; au?.playCue?.('sfx_ui_keycap', { audition: true }); }
+  });
+  on(byId('qs-music-slider'), 'input', () => {
+    const val = Number(byId('qs-music-slider').value) / 100; setText('qs-music-val', `${Math.round(val * 100)}%`);
+    actions.setPrefs?.({ musicVolume: val });
+  });
+
+  const boardPos = (ev) => { const r = gridOverlay.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+  on(gridOverlay, 'pointerdown', (ev) => {
+    if (ev.button > 0) return;
+    if (fsm.getSnapshot().deskPhase === DESK_PHASES.VICTORY_RIBBON_SETTLE) { actions.skipVictory?.(); return; }
+    const cBtn = ev.target.closest?.('.grid-cell');
+    const res = fsm.boardPointerDown({ pointerId: ev.pointerId, ...boardPos(ev), cell: cBtn ? Number(cBtn.dataset.cell) : undefined, pointerType: ev.pointerType || 'touch', metrics: currentMetrics });
+    if (res?.ok) { try { gridOverlay.setPointerCapture(ev.pointerId); } catch {} actions.onBoardInteraction?.(res); }
+  });
+  on(gridOverlay, 'pointermove', (ev) => { const res = fsm.boardPointerMove({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.gliding) actions.onBoardInteraction?.(res); });
+  on(gridOverlay, 'pointerup', (ev) => { const res = fsm.boardPointerUp({ pointerId: ev.pointerId, ...boardPos(ev), metrics: currentMetrics }); if (res?.ok) actions.onBoardInteraction?.(res); });
+  on(gridOverlay, 'pointercancel', (ev) => fsm.boardPointerCancel({ pointerId: ev.pointerId }));
+  on(gridOverlay, 'click', (ev) => {
+    if (ev.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
+    const cBtn = ev.target.closest?.('.grid-cell'); if (!cBtn) return;
+    const cell = Number(cBtn.dataset.cell), lock = fsm.getSnapshot().digitFirstLocked;
+    actions.onBoardInteraction?.(lock > 0 ? fsm.executeDigitOnCell(cell, lock) : fsm.selectCell(cell, { source: 'user', toggleDeselect: true }));
+  });
+
+  on(deskControls, 'pointerdown', (ev) => {
+    if (ev.button > 0) return;
+    const btn = ev.target.closest?.('[data-ctrl]'); if (!btn || btn.disabled) return;
+    const controlId = btn.dataset.ctrl, digit = controlId === 'digit' ? Number(btn.dataset.digit) : 0;
+    const res = fsm.controlsPointerDown({ pointerId: ev.pointerId, controlId, digit, x: ev.clientX, y: ev.clientY, pointerType: ev.pointerType || 'touch' });
+    if (res?.ok) { try { btn.setPointerCapture(ev.pointerId); } catch {} render(); }
+  });
+  on(deskControls, 'pointermove', (ev) => fsm.controlsPointerMove({ pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY }));
+  on(deskControls, 'pointerup', (ev) => {
+    const res = fsm.controlsPointerUp({ pointerId: ev.pointerId });
+    if (!res?.ok || res.cancelledBySlop) { render(); return; }
+    if (res.action === 'control_tap') actions.dispatchControl?.(res.controlId); else actions.onBoardInteraction?.(res);
+  });
+  on(deskControls, 'pointercancel', (ev) => { fsm.controlsPointerCancel({ pointerId: ev.pointerId }); render(); });
+  on(deskControls, 'click', (ev) => {
+    if (ev.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
+    const btn = ev.target.closest?.('[data-ctrl]'); if (!btn || btn.disabled) return;
+    if (btn.dataset.ctrl === 'digit') actions.onBoardInteraction?.(fsm.tapDigitPad(Number(btn.dataset.digit)));
+    else actions.dispatchControl?.(btn.dataset.ctrl);
+  });
+
+  const modMap = { Shift: 'shift', Control: 'ctrl', Meta: 'meta', Alt: 'alt' };
+  on(doc, 'keydown', (ev) => {
+    if (modMap[ev.key]) fsm.setModifier(modMap[ev.key], true);
+    const snap = fsm.getSnapshot(), state = gs.getState();
+    const modal = snap.activeDrawer === 'editions' ? byId('drawer-editions') : (snap.activeDrawer ? byId('drawer-pressroom') : (!byId('pause-curtain')?.hidden ? byId('pause-curtain') : null));
+    if (modal && ev.key === 'Tab') {
+      const items = getFocusableIn(modal);
+      if (items.length) {
+        if (ev.shiftKey && doc.activeElement === items[0]) { ev.preventDefault(); items[items.length - 1].focus(); return; }
+        if (!ev.shiftKey && doc.activeElement === items[items.length - 1]) { ev.preventDefault(); items[0].focus(); return; }
+      }
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      if (snap.activeDrawer) { actions.closeDrawer?.(); return; }
+      if (snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN && snap.explicitPaused) { actions.resume?.(); return; }
+      if (onboardingWhisper && state.consultDock?.kind === 'IDLE') { onboardingWhisper = null; render(); return; }
+      const esc = fsm.handleEscape(); if (esc?.ok) actions.onEscapeHandled?.(esc); return;
+    }
+    if (lastScreenRendered !== 'desk' || snap.activeDrawer || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN) return;
+    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
+
+    const k = ev.key, lower = k.toLowerCase(), preset = state.prefs.keyboardPreset || 'standard';
+    const dr = (k === 'ArrowUp' || (preset === 'wasd' && lower === 'w')) ? -1 : ((k === 'ArrowDown' || (preset === 'wasd' && lower === 's')) ? 1 : 0);
+    const dc = (k === 'ArrowLeft' || (preset === 'wasd' && lower === 'a')) ? -1 : ((k === 'ArrowRight' || (preset === 'wasd' && lower === 'd')) ? 1 : 0);
+    if (dr || dc || k === 'Home' || k === 'End') {
+      ev.preventDefault();
+      const cur = snap.selectedCell >= 0 ? snap.selectedCell : 0;
+      let r = CELL_ROW[cur], c = CELL_COL[cur];
+      if (k === 'Home') { c = 0; if (ev.ctrlKey) r = 0; }
+      else if (k === 'End') { c = BOARD_SIZE - 1; if (ev.ctrlKey) r = BOARD_SIZE - 1; }
+      else { r = (r + dr + BOARD_SIZE) % BOARD_SIZE; c = (c + dc + BOARD_SIZE) % BOARD_SIZE; }
+      const next = r * BOARD_SIZE + c;
+      fsm.selectCell(next, { source: 'user', toggleDeselect: false }); cellButtons[next]?.focus({ preventScroll: true }); actions.onBoardInteraction?.({ selectedCell: next }); return;
+    }
+    const digit = /^[1-9]$/.test(k) ? Number(k) : (ev.code?.startsWith('Digit') ? Number(ev.code.slice(5)) : 0);
+    if (digit >= 1 && digit <= 9) { ev.preventDefault(); actions.onBoardInteraction?.(fsm.tapDigitPad(digit, { viaShift: ev.shiftKey })); return; }
+    if (k === 'Backspace' || k === 'Delete' || k === '0') { ev.preventDefault(); actions.dispatchControl?.('erase'); return; }
+    if ((ev.ctrlKey || ev.metaKey) && (lower === 'z' || lower === 'y')) { ev.preventDefault(); actions.dispatchControl?.((lower === 'y' || ev.shiftKey) ? 'redo' : 'undo'); return; }
+    if (!state.prefs.singleKeyShortcuts || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const sMap = { n: 'pencil', z: 'undo', y: 'redo', h: 'hint', c: 'proofread' };
+    if (sMap[lower]) { ev.preventDefault(); actions.dispatchControl?.(sMap[lower]); }
+    else if (lower === 'l') { ev.preventDefault(); fsm.toggleDigitLock(); render(); }
+    else if (lower === 'p') { ev.preventDefault(); actions.pause?.(); }
+    else if (lower === 'm') { ev.preventDefault(); actions.togglePref?.('sfxEnabled'); }
+  });
+  on(doc, 'keyup', (ev) => { if (modMap[ev.key]) fsm.setModifier(modMap[ev.key], false); });
+
+  return {
+    render, syncLayout, applyThemeAttrs, announce, showToast, openDrawerUi, closeDrawerUi, syncVictoryCeremony,
+    setOnboardingWhisper(w) { onboardingWhisper = w ? { ...w } : null; render(); },
+    getOnboardingWhisper: () => (onboardingWhisper ? { ...onboardingWhisper } : null),
+    setRung2Pulse(active) { rung2PulseActive = Boolean(active); render(); },
+    getCellButtons: () => cellButtons,
+    getControlButtonsOrder: () => (deskControls ? Array.from(deskControls.querySelectorAll('[data-ctrl]')).map((b) => (b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl)) : []),
+    dispose() { if (toastTimer) clearTimeout(toastTimer); for (const fn of cleanups) fn(); cleanups.length = 0; },
+  };
+}

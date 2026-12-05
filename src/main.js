@@ -1,187 +1,480 @@
-// Layer 7: Entry wiring State (L2), LayoutMetrics (L3), WebAudio (L4), Canvas & MotionFSM (L5).
+// Layer 7: Broadsheet Entry Point wiring State (L2), LayoutMetrics (L3), WebAudio (L4),
+// Canvas + MotionFSM + UiMotion (L5), and 16-Surface Broadsheet UI (L6).
+// Zero localStorage writes on cold Cover boot; Ruling 15 save lifecycle & stamp handoff wired.
+
 import { PALETTES } from './core/config.js';
-import { rigContext as rc, updateRigContext as upRc } from './core/rig-context.js';
+import { rigContext, updateRigContext } from './core/rig-context.js';
+import { getDayOfWeekUtc, getFeaturedTierForDate } from './core/daily.js';
+import { isVeinMode } from './core/houses.js';
 import { createGameState } from './core/state.js';
-import { computeBoardLayoutMetrics as calcLm } from './render/layout-metrics.js';
+import { computeBoardLayoutMetrics } from './render/layout-metrics.js';
 import { createBroadsheetCanvas } from './render/broadsheet-canvas.js';
-import { DESK_PHASES as DP, createMotionFsm } from './render/motion-fsm.js';
+import { DESK_PHASES, createMotionFsm } from './render/motion-fsm.js';
 import { createWebAudioEngine } from './audio/webaudio-engine.js';
+import { createUiMotion } from './ui/ui-motion.js';
+import { createBroadsheetUi } from './ui/broadsheet-ui.js';
 
-const D = typeof document !== 'undefined' ? document : null, W = typeof window !== 'undefined' ? window : null;
-const [COV, DSK, PSD, SLV, SCRB] = 'cover desk paused solved scrapbook'.split(' '), CF = { confirmed: true };
-const gs = createGameState(), G = gs.getState, p0 = G().prefs, au = createWebAudioEngine({ rigContext: rc, ...p0 });
-const rAF = W?.requestAnimationFrame?.bind(W), cAF = W?.cancelAnimationFrame?.bind(W);
-let sV = 1, scr = COV, curM = null, scb = 0, rId = null, pCb = null, pTs = -1;
+const doc = typeof document !== 'undefined' ? document : null;
+const win = typeof window !== 'undefined' ? window : null;
+const CONFIRMED = { confirmed: true };
+const PREF_AUDIO_KEYS = ['pureNewsprint', 'musicEnabled', 'musicVolume', 'sfxEnabled', 'sfxVolume'];
 
-const app = D?.getElementById('app') || D?.body, mast = D?.querySelector('.masthead');
-let stg = null, cEl = null;
-if (D && app) {
-  stg = D.createElement('section'); stg.id = 'desk-stage'; stg.hidden = true;
-  stg.style.cssText = 'display:none;justify-content:center;align-items:flex-start;overflow:hidden;width:100%';
-  cEl = D.createElement('canvas'); cEl.id = 'broadsheet-canvas'; cEl.style.display = 'block';
-  stg.appendChild(cEl); app.appendChild(stg);
+const gs = createGameState();
+const initialPrefs = gs.getState().prefs;
+const au = createWebAudioEngine({ rigContext, ...initialPrefs });
+const uim = createUiMotion({ rigContext, document: doc, window: win });
+const rAF = win?.requestAnimationFrame?.bind(win) || null;
+const cAF = win?.cancelAnimationFrame?.bind(win) || null;
+
+let seedValue = 1, currentScreen = 'cover', currentMetrics = null;
+let scrubMode = false, rafId = null, uiRafId = null, pendingCanvasCb = null, prevRafTs = -1;
+let resizeHeightTimer = null, lastViewportW = win?.innerWidth || 1280, lastViewportH = win?.innerHeight || 800;
+
+function stopRafLoop(id) {
+  prevRafTs = -1;
+  if (rafId !== null && cAF) { cAF(rafId); rafId = null; }
+  else if (id && id !== 1 && cAF) cAF(id);
+  if (uiRafId !== null && cAF) { cAF(uiRafId); uiRafId = null; }
 }
 
-const stopR = (id) => { pTs = -1; if (rId !== null && cAF) { cAF(rId); rId = null; } else if (id && id !== 1 && cAF) cAF(id); };
+function pumpUiLoop() {
+  if (!rAF || scrubMode || uiRafId !== null || rafId !== null) return;
+  if (fsm.isIdle() && uim.isIdle()) return;
+  let prev = -1;
+  const step = (ts) => {
+    uiRafId = null;
+    if (scrubMode || rafId !== null) return;
+    const dt = prev >= 0 ? Math.max(0, ts - prev) : 16.67;
+    prev = ts;
+    fsm.stepLive(dt);
+    if (!fsm.isIdle() || !uim.isIdle()) uiRafId = rAF(step);
+  };
+  uiRafId = rAF(step);
+}
+
 const cv = createBroadsheetCanvas({
-  rigContext: rc, canvas: cEl || undefined, nowFn: () => rc.animClockMs,
+  rigContext,
+  canvas: doc?.getElementById('broadsheet-canvas') || undefined,
+  nowFn: () => rigContext.animClockMs,
   requestAnimationFrame: rAF ? (cb) => {
-    pCb = cb; if (scb) return 1;
-    return (rId = rAF((ts) => {
-      rId = null; if (scb) return;
-      const dt = pTs >= 0 ? Math.max(0, ts - pTs) : 16.67, fn = pCb;
-      pTs = ts; pCb = null; fsm.stepLive(dt); fn?.();
-      if (!cv.perfStats().rAFActive) pTs = -1;
-    }));
+    pendingCanvasCb = cb;
+    if (scrubMode) return 1;
+    rafId = rAF((ts) => {
+      rafId = null;
+      if (scrubMode) return;
+      const dt = prevRafTs >= 0 ? Math.max(0, ts - prevRafTs) : 16.67;
+      const fn = pendingCanvasCb; prevRafTs = ts; pendingCanvasCb = null;
+      fsm.stepLive(dt); fn?.();
+      if (!cv.perfStats().rAFActive) prevRafTs = -1;
+    });
+    return rafId;
   } : null,
-  cancelAnimationFrame: cAF ? (id) => { pCb = null; stopR(id); } : null,
+  cancelAnimationFrame: cAF ? (id) => { pendingCanvasCb = null; stopRafLoop(id); } : null,
 });
 
-const fsm = createMotionFsm({ rigContext: rc, canvas: cv, audio: au, gameState: gs, initialPhase: DP.COVER_IDLE, inputStyle: p0.inputStyle });
-const F = fsm.getSnapshot, cOf = (p) => (typeof p === 'number' ? p : p?.cell);
-const bar = fsm.runSystemBarrier, fl = fsm.flushToSettled, muf = au.enterPauseMuffle, drEx = au.exitPauseOrDrawer;
+const fsm = createMotionFsm({
+  rigContext, canvas: cv, audio: au, uiMotion: uim, gameState: gs,
+  initialPhase: DESK_PHASES.COVER_IDLE, inputStyle: initialPrefs.inputStyle,
+  onAnnounce: (p, txt) => ui.announce(p, txt),
+  onReducedMotionChange: (effRm, pref) => { uim.applyRootMotionAttrs({ motionPref: pref, reducedMotion: effRm }); ui.render(currentScreen); },
+  onPhaseChange: (nextPhase) => {
+    if (nextPhase === DESK_PHASES.SOLVED_SUMMARY) {
+      currentScreen = 'solved'; cv.settleVictoryToRibbon(); ui.render('solved'); uim.scrubAt(rigContext.animClockMs);
+    }
+  },
+  onAction: {
+    onSelectChange: () => refreshDesk(),
+    onDigitLockChange: () => ui.render(currentScreen),
+    onPencilChange: () => ui.render(currentScreen),
+    onDismissConfirmation: () => { gs.cancelPendingAction(); ui.render(currentScreen); },
+  },
+});
 
-const mkCv = (s = G(), f = F()) => {
-  const dk = s.consultDock, h = dk?.kind === 'HINT_A' ? dk.hint : null, s2 = h?.stage2;
-  return { ...s, conflictFirst: s.prefs.conflictFirst, selectedCell: f.selectedCell, puzzleInstanceId: s.puzzleInstanceId || 'issue', activeHint: h ? { stage: dk.stage ?? 1, targetCells: s2?.targetCells || [], proofCells: s2?.proofCells || [], houses: h.stage1?.houses || [], overlayNotes: s2?.overlayNotes || [] } : null };
-};
+function buildCanvasState(state = gs.getState(), snap = fsm.getSnapshot()) {
+  const dock = state.consultDock, hint = dock?.kind === 'HINT_A' ? dock.hint : null, s2 = hint?.stage2;
+  return {
+    ...state, conflictFirst: state.prefs.conflictFirst, selectedCell: snap.selectedCell,
+    puzzleInstanceId: state.puzzleInstanceId || 'issue',
+    activeHint: hint ? { stage: dock.stage ?? 1, targetCells: s2?.targetCells || [], proofCells: s2?.proofCells || [], houses: hint.stage1?.houses || [], overlayNotes: s2?.overlayNotes || [] } : null,
+  };
+}
 
-const sAu = (s = G(), f = F()) => {
-  if (f.activeDrawer || f.deskPhase === DP.PAUSED_CURTAIN) return;
-  let em = 0, cf = 0;
-  for (let i = 0; i < 81; i++) { if (!(s.grid[i] | 0)) em++; if (s.conflicts[i]) cf++; }
-  au.updateGameContext({ phase: f.deskPhase, progress: (81 - em) / 81, emptyCells: em, conflicts: cf, relaxedMode: s.relaxedTouched, pureNewsprint: s.prefs.pureNewsprint, hintActive: f.hintStage >= 1 });
-};
+function syncAudioContext(state = gs.getState(), snap = fsm.getSnapshot()) {
+  if (snap.activeDrawer || snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN) return;
+  let emptyCells = 0, conflicts = 0;
+  for (let i = 0; i < 81; i++) { if (!(state.grid[i] | 0)) emptyCells++; if (state.conflicts[i]) conflicts++; }
+  au.updateGameContext({ phase: snap.deskPhase, progress: (81 - emptyCells) / 81, emptyCells, conflicts, relaxedMode: state.relaxedTouched, pureNewsprint: state.prefs.pureNewsprint, hintActive: snap.hintStage >= 1 });
+}
 
-const sVis = () => {
-  if (!stg) return;
-  const on = scr !== COV; stg.hidden = !on; stg.style.display = on ? 'flex' : 'none';
-  if (mast) mast.hidden = on;
-  if (app?.id === 'app') { app.style.padding = on ? '4px 0' : ''; app.style.maxWidth = on ? '100%' : ''; }
-};
+function computeAndApplyLayout(force = false) {
+  const vw = Math.max(240, Math.round(win?.visualViewport?.width || win?.innerWidth || 1280));
+  const vh = Math.max(240, Math.round(win?.visualViewport?.height || win?.innerHeight || 800));
+  const next = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1 });
+  const changed = force || !currentMetrics || next.viewportWidth !== currentMetrics.viewportWidth
+    || next.viewportHeight !== currentMetrics.viewportHeight || next.effectiveDpr !== currentMetrics.effectiveDpr
+    || next.boardPx !== currentMetrics.boardPx || next.breakpoint !== currentMetrics.breakpoint;
+  currentMetrics = next; lastViewportW = vw; lastViewportH = vh;
+  if (changed) { updateRigContext({ dpr: next.effectiveDpr }); cv.setLayout(next); ui.syncLayout(next); }
+  return currentMetrics;
+}
 
-const sLm = () => {
-  curM = calcLm({ width: Math.max(240, W?.innerWidth || 1280), height: Math.max(240, W?.innerHeight || 800), dpr: W?.devicePixelRatio || 1 });
-  upRc({ dpr: curM.effectiveDpr }); cv.setLayout(curM); return curM;
-};
+function serializeLayoutMetrics() {
+  const { cellRect: _a, zoneCRect: _b, voronoiRect: _c, colX, rowY, ...rest } = currentMetrics || computeAndApplyLayout(true);
+  return { ...rest, colX: Array.from(colX), rowY: Array.from(rowY) };
+}
 
-const aTh = (nx, persist = true) => {
-  const th = nx === 'night_lamp' ? 'night_lamp' : 'daylight', pal = PALETTES[th];
-  if (persist) gs.setPrefs({ theme: th });
-  upRc({ theme: th }); au.applyTheme(th);
-  if (D) {
-    D.documentElement.dataset.theme = th;
-    if (D.body) { D.body.style.background = pal.surfaces.sheet_bg; D.body.style.color = pal.foregrounds.given_digit; }
-    D.querySelector('meta[name="theme-color"]')?.setAttribute('content', pal.themeColor);
+function syncCanvasBoard(dirtyCells) {
+  if (!currentMetrics) computeAndApplyLayout(true);
+  const state = gs.getState(), snap = fsm.getSnapshot();
+  cv.setBoardState(buildCanvasState(state, snap), dirtyCells ? { dirtyCells } : undefined);
+  syncAudioContext(state, snap);
+}
+
+function refreshDesk(dirtyCells) {
+  if (currentScreen !== 'cover') syncCanvasBoard(dirtyCells);
+  ui.render(currentScreen);
+}
+
+function applyTheme(nextTheme, persist = true, { tugLamp = false } = {}) {
+  const theme = nextTheme === 'night_lamp' ? 'night_lamp' : 'daylight', pal = PALETTES[theme];
+  if (persist) gs.setPrefs({ theme });
+  updateRigContext({ theme }); au.applyTheme(theme);
+  const snap = fsm.getSnapshot();
+  ui.applyThemeAttrs(gs.getState().prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref, tugLamp });
+  if (doc?.body) { doc.body.style.background = pal.surfaces.sheet_bg; doc.body.style.color = pal.foregrounds.given_digit; }
+  if (persist) fsm.runSystemBarrier('applyTheme', { theme });
+  refreshDesk();
+  return theme;
+}
+
+function openPuzzleSpec(opts = {}) {
+  const mode = opts.mode || 'classic';
+  if (opts.intro) gs.openIntroAlpha(CONFIRMED);
+  else if (opts.free) gs.openFreeIssue({ ...CONFIRMED, mode, tier: opts.tier || 'easy', issueId: opts.issueId ?? null });
+  else gs.openDaily({ ...CONFIRMED, mode, tier: opts.tier || null, dateKey: opts.dateKey || null });
+  const st = gs.getState(); fsm.syncBoardActors(st);
+  if (st.selectedCell >= 0) fsm.setAutoFocus(st.selectedCell);
+}
+
+const ensureActivePuzzle = (opts) => { if (!gs.getState().puzzleInstanceId) openPuzzleSpec(opts); };
+
+function emitBoardMutationEvents(result) {
+  const events = result?.events || [], state = gs.getState();
+  const sweeps = events.filter((e) => e.type === 'house_sweep' || e.type === 'vein_sweep');
+  if (sweeps.length) fsm.triggerHouseSweeps(sweeps, { conflictFirst: state.prefs.conflictFirst });
+  for (const ev of events) if (ev.type === 'digit_retire') fsm.triggerDigitRetire(ev.digit);
+  if (state.conflictPairs?.length && state.prefs.conflictFirst) fsm.triggerDiagnostic({ kind: 'conflict', pairs: state.conflictPairs });
+}
+
+function beginVictoryCeremony(completion, { overrideClipping } = {}) {
+  currentScreen = 'solved'; ui.render('solved');
+  const clip = overrideClipping !== undefined ? overrideClipping : (completion?.newlyUnlockedClipping ?? null);
+  const snap = fsm.getSnapshot();
+  ui.syncVictoryCeremony({ startMs: snap.victoryStartMs >= 0 ? snap.victoryStartMs : rigContext.animClockMs, hasNewClipping: clip !== null });
+  if (rigContext.reducedMotion) cv.settleVictoryToRibbon();
+  else pumpUiLoop();
+  syncAudioContext();
+}
+
+function handleBoardInteraction(res) {
+  const state = gs.getState();
+  if (res?.stateResult) {
+    emitBoardMutationEvents(res.stateResult);
+    if (res.stateResult.completion) { syncCanvasBoard(); beginVictoryCeremony(res.stateResult.completion); return; }
   }
-  if (persist) bar('applyTheme', { theme: th });
-  if (curM && scr !== COV) cv.setBoardState(mkCv());
-  return th;
-};
+  if (state.firstMoveArmed && ui.getOnboardingWhisper()) ui.setOnboardingWhisper(null);
+  refreshDesk(Number.isInteger(res?.cell) ? [res.cell] : undefined);
+}
 
-const oP = (o = {}) => {
-  const m = o.mode || 'classic';
-  o.intro ? gs.openIntroAlpha(CF) : o.free ? gs.openFreeIssue({ ...CF, mode: m, tier: o.tier || 'easy', issueId: o.issueId ?? null }) : gs.openDaily({ ...CF, mode: m, tier: o.tier || null, dateKey: o.dateKey || null });
-  fsm.syncBoardActors(G());
-};
-const ens = (o) => { if (!G().puzzleInstanceId) oP(o); };
-const sBd = (d) => { if (!curM) sLm(); const s = G(), f = F(); cv.setBoardState(mkCv(s, f), d ? { dirtyCells: d } : undefined); sAu(s, f); };
-const show = (s = DSK, o) => { ens(o); scr = s; sVis(); sLm(); };
-const lM = () => { const { cellRect: _a, zoneCRect: _b, voronoiRect: _c, colX, rowY, ...r } = curM || sLm(); return { ...r, colX: [...colX], rowY: [...rowY] }; };
+function applyPrefsPatch(patch) {
+  if (!patch || typeof patch !== 'object' || !Object.keys(initialPrefs).some((k) => k in patch)) return gs.getState().prefs;
+  const prevTheme = gs.getState().prefs.theme;
+  const prefs = gs.setPrefs(patch).prefs || gs.getState().prefs;
+  if ('theme' in patch && prefs.theme !== prevTheme) { applyTheme(prefs.theme, false); fsm.runSystemBarrier('applyTheme', { theme: prefs.theme }); }
+  if ('motionPref' in patch) fsm.setMotionPref(prefs.motionPref);
+  if ('inputStyle' in patch) fsm.setInputStyle(prefs.inputStyle);
+  for (const k of PREF_AUDIO_KEYS) if (k in patch) au[`set${k[0].toUpperCase()}${k.slice(1)}`](prefs[k]);
+  const snap = fsm.getSnapshot();
+  ui.applyThemeAttrs(prefs, { reducedMotion: snap.reducedMotion, motionPref: snap.motionPref });
+  refreshDesk();
+  return prefs;
+}
 
-const fEv = (r) => {
-  const evs = r?.events || [], sw = evs.filter((e) => e.type === 'house_sweep' || e.type === 'vein_sweep'), s = G();
-  if (sw.length) fsm.triggerHouseSweeps(sw, { conflictFirst: s.prefs.conflictFirst });
-  for (const e of evs) if (e.type === 'digit_retire') fsm.triggerDigitRetire(e.digit);
-  if (s.conflictPairs?.length && s.prefs.conflictFirst) fsm.triggerDiagnostic({ kind: 'conflict', pairs: s.conflictPairs });
-};
+function enterDesk(opts = {}) {
+  ensureActivePuzzle(opts);
+  const st = gs.getState(); currentScreen = st.solved ? 'solved' : 'desk';
+  computeAndApplyLayout(false);
+  const res = fsm.openDesk();
+  if (opts.instant !== false) fsm.flushToSettled('openDesk');
+  else { uim.startCoverFold(rigContext.animClockMs); pumpUiLoop(); }
+  refreshDesk();
+  if (st.isIntroSeed) fsm.triggerRung4Pulse();
+  return res;
+}
 
-const PK = 'motionPref inputStyle pureNewsprint musicEnabled musicVolume sfxEnabled sfxVolume'.split(' ');
-const aPr = (pt) => {
-  if (!pt || typeof pt !== 'object' || !Object.keys(p0).some((k) => k in pt)) return G().prefs;
-  const old = G().prefs.theme, p = gs.setPrefs(pt).prefs || G().prefs;
-  if ('theme' in pt && pt.theme !== old) { aTh(p.theme, false); bar('applyTheme', { theme: p.theme }); }
-  PK.forEach((k, i) => { if (k in pt) (i < 2 ? fsm : au)[`set${k[0].toUpperCase()}${k.slice(1)}`](p[k]); });
-  if (curM && scr !== COV) cv.setBoardState(mkCv());
-  return p;
-};
+function openDrawerFlow(name, openerEl = null) {
+  const drawerName = typeof name === 'string' ? name : (name?.drawer || 'pressroom');
+  const fsmName = drawerName === 'editions' ? 'editions' : (drawerName === 'scrapbook' ? 'scrapbook' : 'pressroom');
+  const res = fsm.openDrawer(fsmName);
+  if (fsmName === 'scrapbook') au.enterScrapbookReprise(); else au.enterPauseMuffle();
+  ui.openDrawerUi(drawerName, openerEl);
+  return res;
+}
 
-const snap = () => {
-  const s = G(), f = F();
-  return { ready: true, seed: sV, schemaVersion: 1, ...s, ...f, screen: scr, drawerOpen: f.activeDrawer, paused: f.deskPhase === DP.PAUSED_CURTAIN || s.paused, animClockMs: rc.animClockMs, audioState: au.getState(), layoutMetrics: lM(), perfStats: cv.perfStats() };
-};
+function closeDrawerFlow() {
+  const res = fsm.closeDrawer(); au.exitPauseOrDrawer(); ui.closeDrawerUi(); ui.render(currentScreen); return res;
+}
 
-const ur = (re) => { const r = gs[re ? 'redo' : 'undo'](); if (r?.ok) { sBd(); fsm.commitUndoRedo({ isRedo: re }); } return r; };
-const go = (fn, d) => { ens(); const r = fn(); sBd(d); return r; };
+function mountOpenedEdition() {
+  fsm.runSystemBarrier('editionSwitch', { nextPhase: DESK_PHASES.DESK_READY_MOVE0 });
+  const st = gs.getState(); fsm.syncBoardActors(st);
+  if (st.selectedCell >= 0) fsm.setAutoFocus(st.selectedCell);
+  closeDrawerFlow(); currentScreen = st.solved ? 'solved' : 'desk';
+  refreshDesk();
+  if (st.isIntroSeed) fsm.triggerRung4Pulse();
+}
+
+const cellOf = (p) => (typeof p === 'number' ? p : p?.cell);
+const runUndoRedo = (re) => { const r = re ? gs.redo() : gs.undo(); if (r?.ok) { fsm.commitUndoRedo({ isRedo: re }); refreshDesk(); } return r; };
+
 const ACTS = {
-  animAt: (pl) => {
-    if (pl === null) { scb = 0; return { scrubMode: false, clockMs: rc.animClockMs }; }
-    scb = 1; stopR();
-    const r = fsm.animAt(Number(pl) || 0);
-    if (pCb && fsm.isIdle() && cv.isIdle()) { const fn = pCb; pCb = null; fn(); }
+  animAt(pl) {
+    if (pl === null) { scrubMode = false; return { scrubMode: false, clockMs: rigContext.animClockMs }; }
+    scrubMode = true; stopRafLoop();
+    const res = fsm.animAt(Number(pl) || 0);
+    if (pendingCanvasCb && fsm.isIdle() && cv.isIdle() && uim.isIdle()) { const fn = pendingCanvasCb; pendingCanvasCb = null; fn(); }
+    return res;
+  },
+  openDesk: (pl) => enterDesk(pl || {}),
+  setTheme: (pl) => (pl ? applyTheme(pl, true) : rigContext.theme),
+  setPrefs: applyPrefsPatch,
+  setDate: (pl) => { gs.setDateKey(pl); ui.render(currentScreen); return getStateSnapshot(); },
+  selectCell: (pl) => { ensureActivePuzzle(); const r = fsm.selectCell(cellOf(pl), typeof pl === 'object' && pl ? pl : undefined); refreshDesk(); return r; },
+  placeDigit: (pl) => { ensureActivePuzzle(); const { cell, digit, viaShift } = pl || {}; const r = fsm.executeDigitOnCell(cell, digit, { viaShift }); handleBoardInteraction(r); return r; },
+  toggleNote: (pl) => {
+    ensureActivePuzzle(); const { cell, digit } = pl || {}, r = gs.toggleNote(cell, digit);
+    if (r?.ok) { fsm.commitNoteToggle({ cell, digit, removing: !(r.next & (1 << (digit - 1))) }); refreshDesk([cell]); }
     return r;
   },
-  openDesk: (pl) => { show(DSK, pl); const r = fsm.openDesk(); if (!pl || pl.instant !== false) fl('od'); sBd(); return r; },
-  setTheme: (pl) => (pl ? aTh(pl) : rc.theme),
-  setPrefs: aPr,
-  setDate: (pl) => (gs.setDateKey(pl), snap()),
-  selectCell: (pl) => go(() => fsm.selectCell(cOf(pl), typeof pl === 'object' && pl ? pl : undefined)),
-  placeDigit: (pl) => { const { cell, digit, viaShift } = pl || {}, r = go(() => fsm.executeDigitOnCell(cell, digit, { viaShift }), [cell]); fEv(r.stateResult); return r; },
-  toggleNote: (pl) => { ens(); const { cell, digit } = pl || {}, r = gs.toggleNote(cell, digit); if (r?.ok) { sBd([cell]); fsm.commitNoteToggle({ cell, digit, removing: !(r.next & (1 << (digit - 1))) }); } return r; },
-  erase: (pl) => { ens(); const c = cOf(pl), r = gs.eraseCell(c); if (r?.ok && !r.noop) { sBd([c]); fsm.commitErase([c]); } return r; },
-  undo: () => ur(false), redo: () => ur(true),
-  hint: () => go(() => { const dk = G().consultDock, r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint(); if (r?.ok) fsm.openHintInspect({ stage: r.stage || 1, compactSheet: true }); return r; }),
-  applyHint: () => {
+  erase: (pl) => {
+    ensureActivePuzzle(); const c = cellOf(pl), r = gs.eraseCell(c);
+    if (r?.ok && !r.noop) { fsm.commitErase([c]); refreshDesk([c]); }
+    return r;
+  },
+  undo: () => runUndoRedo(false), redo: () => runUndoRedo(true),
+  hint() {
+    ensureActivePuzzle(); const dk = gs.getState().consultDock;
+    const r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint();
+    if (r?.ok) fsm.openHintInspect({ stage: r.stage || 1, compactSheet: true });
+    refreshDesk(); return r;
+  },
+  applyHint() {
     const r = gs.applyActiveHint();
     if (r?.ok) {
       if (!fsm.requestApplyHintStage3().ok) fsm.dismissHint();
-      if (r.completion) { fsm.triggerVictory({ newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: G().puzzleInstanceId || 'issue' }); scr = SLV; }
-      sBd(); fEv(r);
+      if (r.completion) {
+        fsm.triggerVictory({ newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: gs.getState().puzzleInstanceId || 'issue' });
+        syncCanvasBoard(); beginVictoryCeremony(r.completion);
+      } else { emitBoardMutationEvents(r); refreshDesk(); }
     }
     return r;
   },
-  proofread: () => go(() => { const r = gs.proofreadBoard(CF); if (r?.ok) fsm.triggerDiagnostic({ kind: 'proofread', clean: r.clean, cells: r.wrongCells }); return r; }),
-  togglePencil: fsm.togglePencilMode, lockDigit: fsm.setDigitFirstLock,
-  pause: (pl) => { gs.pause(); const r = fsm.pause({ instant: Boolean(pl?.instant) }); scr = PSD; muf(); return r; },
-  resume: () => { gs.resume(); const r = fsm.resume(); scr = G().solved ? SLV : DSK; drEx(); sBd(); return r; },
-  openDrawer: (pl) => { const nm = typeof pl === 'string' ? pl : (pl?.drawer || 'pressroom'), r = fsm.openDrawer(nm); nm === SCRB ? au.enterScrapbookReprise() : muf(); return r; },
-  closeDrawer: () => { const r = fsm.closeDrawer(); drEx(); return r; },
-  restart: () => { const r = gs.restartIssue(CF); bar('newGame', { nextPhase: DP.DESK_READY_MOVE0 }); fsm.syncBoardActors(G()); sBd(); return r; },
+  proofread() {
+    ensureActivePuzzle(); const r = gs.proofreadBoard(CONFIRMED);
+    if (r?.ok) fsm.triggerDiagnostic({ kind: 'proofread', clean: r.clean, cells: r.wrongCells });
+    refreshDesk(); return r;
+  },
+  clearMarkedErrors() {
+    const r = gs.clearMarkedErrors();
+    if (r?.ok) { if (r.clearedCells?.length) fsm.commitErase(r.clearedCells, { kind: 'clear_errors' }); refreshDesk(r.clearedCells); }
+    return r;
+  },
+  rewindToLastClean() {
+    const r = gs.rewindToLastClean();
+    if (r?.ok) { fsm.commitBulkMutation(Array.from({ length: 81 }, (_, i) => i), { kind: 'rewind_clean' }); refreshDesk(); }
+    return r;
+  },
+  jumpToFirstClash() {
+    const r = gs.jumpToFirstClash();
+    if (r?.ok && Number.isInteger(r.cell)) { fsm.selectCell(r.cell, { source: 'user', toggleDeselect: false }); refreshDesk(); }
+    return r;
+  },
+  dismissConsult: () => { gs.dismissConsultDock(); fsm.dismissHint(); refreshDesk(); return { ok: true }; },
+  togglePencil: (v) => { const r = fsm.togglePencilMode(v); ui.render(currentScreen); return r; },
+  lockDigit: (d) => { const r = fsm.setDigitFirstLock(d); ui.render(currentScreen); return r; },
+  pause(pl) {
+    gs.pause(); const r = fsm.pause({ instant: Boolean(pl?.instant) }); currentScreen = 'paused';
+    uim.startPauseCurtain(rigContext.animClockMs, { instant: Boolean(pl?.instant) }); au.enterPauseMuffle(); ui.render(currentScreen); pumpUiLoop(); return r;
+  },
+  resume() {
+    gs.resume(); const r = fsm.resume(); currentScreen = gs.getState().solved ? 'solved' : 'desk';
+    au.exitPauseOrDrawer(); refreshDesk(); return r;
+  },
+  openDrawer: (pl) => openDrawerFlow(pl), closeDrawer: () => closeDrawerFlow(),
+  restart() {
+    const r = gs.restartIssue(CONFIRMED); fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.DESK_READY_MOVE0 });
+    fsm.syncBoardActors(gs.getState()); currentScreen = 'desk'; refreshDesk(); return r;
+  },
+  skipVictory(pl) {
+    const r = fsm.skipVictory({ programmatic: Boolean(pl?.programmatic) });
+    if (r?.ok) { cv.settleVictoryToRibbon(); currentScreen = 'solved'; ui.render('solved'); uim.scrubAt(rigContext.animClockMs); }
+    return r;
+  },
   solveAll: (pl) => ACTS.triggerVictory(pl),
-  triggerVictory: (pl) => {
-    show(DSK); const c = gs.solveActiveDirectlyForTest(); sBd();
-    const r = fsm.triggerVictory({ newlyUnlockedClipping: pl && 'newlyUnlockedClipping' in pl ? pl.newlyUnlockedClipping : (c?.newlyUnlockedClipping ?? null), puzzleInstanceId: G().puzzleInstanceId || 'issue' });
-    scr = SLV; sAu(); return r;
+  triggerVictory(pl) {
+    ensureActivePuzzle(); currentScreen = 'desk'; computeAndApplyLayout(false);
+    const completion = gs.solveActiveDirectlyForTest(); syncCanvasBoard();
+    const clip = pl && 'newlyUnlockedClipping' in pl ? pl.newlyUnlockedClipping : (completion?.newlyUnlockedClipping ?? null);
+    const r = fsm.triggerVictory({ newlyUnlockedClipping: clip, puzzleInstanceId: gs.getState().puzzleInstanceId || 'issue' });
+    beginVictoryCeremony(completion, { overrideClipping: clip }); return r;
+  },
+  clearAllData() {
+    const r = gs.clearAllData();
+    if (r?.ok) { fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.COVER_IDLE }); closeDrawerFlow(); currentScreen = 'cover'; applyTheme(gs.getState().prefs.theme, false); }
+    return r;
   },
   playCue: (pl) => au.playCue(pl?.id || pl, typeof pl === 'object' ? pl : {}),
 };
 
-const scn = (nm = COV) => {
-  const nx = nm || COV; scb = 0; scr = nx;
-  if (nx === COV) { bar('newGame', { nextPhase: DP.COVER_IDLE }); sVis(); au.updateGameContext({ phase: DP.COVER_IDLE }); return snap(); }
-  show(nx);
-  const ph = F().deskPhase;
-  if (nx === DSK || nx === PSD) { if (ph === DP.COVER_IDLE) { fsm.openDesk(); fl('sc'); } nx === PSD ? ACTS.pause({ instant: 1 }) : (ph === DP.PAUSED_CURTAIN && ACTS.resume()); }
-  else if (nx === 'settings' || nx === SCRB) ACTS.openDrawer(nx === SCRB ? SCRB : 'pressroom');
-  else if (nx === SLV) { ACTS.triggerVictory(); fsm.animAt(rc.animClockMs + 1600); fl('sc'); }
-  sBd(); return snap();
-};
-
-au.attachLifecycleListeners(); fsm.attachMediaListeners(); aTh(p0.theme, false); sVis(); sLm();
-W?.addEventListener?.('resize', () => { bar('resize'); sLm(); if (scr !== COV) cv.setBoardState(mkCv()); });
-
-if (W) W.__game = {
-  seed: (n) => (sV = Number(n) || 1), getState: snap, isIdle: () => Boolean(fsm.isIdle() && cv.isIdle()), scene: scn,
-  setState: (sp) => {
-    if (!sp || typeof sp !== 'object') return snap();
-    if ('screen' in sp) bar('setState', sp.screen === DSK ? { nextPhase: DP.DESK_READY_MOVE0 } : undefined);
-    else fl('setState');
-    if (sp.dateKey) gs.setDateKey(sp.dateKey);
-    aPr(sp); if ('screen' in sp) scn(sp.screen);
-    if ('selectedCell' in sp) fsm.selectCell(sp.selectedCell, { source: sp.selectionSource || 'user', toggleDeselect: false });
-    if (scr !== COV) sBd(); return snap();
+const tryMount = (res) => { if (!res?.needsConfirmation) mountOpenedEdition(); else ui.render(currentScreen); };
+const ui = createBroadsheetUi({
+  document: doc, window: win, gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv,
+  actions: {
+    ...ACTS, openDrawer: openDrawerFlow, goToCover: () => goToScene('cover'),
+    skipVictory: () => ACTS.skipVictory({ programmatic: false }), onBoardInteraction: handleBoardInteraction,
+    toggleTheme: (opts) => applyTheme(gs.getState().prefs.theme === 'night_lamp' ? 'daylight' : 'night_lamp', true, opts),
+    togglePref: (key) => applyPrefsPatch({ [key]: !gs.getState().prefs[key] }),
+    startPrimaryFromCover() {
+      const st = gs.getState(), total = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
+      const slot = st.slots?.[st.activeSlotIndex];
+      if (slot && !slot.solved && (slot.placedCount > 0 || slot.notesCount > 0)) { enterDesk({ instant: false }); return; }
+      if (total === 0) { openPuzzleSpec({ mode: 'classic', tier: 'easy' }); enterDesk({ instant: false }); return; }
+      const dow = getDayOfWeekUtc(st.todayDateKey), isVeinDay = dow === 0 || dow >= 4;
+      const vs = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
+      openPuzzleSpec(isVeinDay && vs === 0 ? { intro: true } : { mode: isVeinDay ? 'vein' : 'classic', tier: getFeaturedTierForDate(st.todayDateKey) });
+      enterDesk({ instant: false });
+    },
+    startFeaturedFromCover: () => { openPuzzleSpec({ mode: 'classic', tier: getFeaturedTierForDate(gs.getState().todayDateKey) }); enterDesk({ instant: false }); },
+    startVeinFromCover: () => {
+      const st = gs.getState(), vs = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
+      openPuzzleSpec(vs === 0 ? { intro: true } : { mode: 'vein', tier: getFeaturedTierForDate(st.todayDateKey) }); enterDesk({ instant: false });
+    },
+    startNextFromKeepsake: () => {
+      const st = gs.getState(), nextVein = !isVeinMode(st.mode), vs = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
+      openPuzzleSpec(nextVein && vs === 0 ? { intro: true } : { mode: nextVein ? 'vein' : 'classic', tier: getFeaturedTierForDate(st.todayDateKey) });
+      mountOpenedEdition();
+    },
+    openDailyEdition: (mode, tier) => tryMount(gs.openDaily({ mode, tier })),
+    openFreeEdition: (mode, tier) => tryMount(gs.openFreeIssue({ mode, tier })),
+    openIntroAlpha: () => tryMount(gs.openIntroAlpha()),
+    switchSlot: (idx) => { if (gs.switchToSlot(idx)?.ok) mountOpenedEdition(); },
+    confirmPendingEdition: () => { if (gs.confirmPendingAction()?.ok) mountOpenedEdition(); },
+    cancelPendingEdition: () => { gs.cancelPendingAction(); ui.render(currentScreen); },
+    dispatchControl(id) {
+      if (id === 'undo') runUndoRedo(false);
+      else if (id === 'redo') runUndoRedo(true);
+      else if (id === 'pencil') { fsm.togglePencilMode(); ui.setRung2Pulse(false); ui.render(currentScreen); }
+      else if (id === 'erase') { const c = fsm.getSnapshot().selectedCell; if (c >= 0) ACTS.erase(c); }
+      else if (id === 'hint') ACTS.hint();
+      else if (id === 'proofread') ACTS.proofread();
+    },
+    advanceHint: () => { if (gs.advanceHintToExplain()?.ok) { fsm.openHintInspect({ stage: 2, compactSheet: true }); refreshDesk(); } },
+    collapseHintToPad: () => { fsm.collapseHintToLivePad(); refreshDesk(); },
+    reopenHintFromSwap: () => { const dk = gs.getState().consultDock; if (dk?.kind === 'HINT_A') { fsm.openHintInspect({ stage: dk.stage || 1, compactSheet: true }); ui.render(currentScreen); } },
+    resolveTabConflict: (ch) => { gs.resolveTabConflict(ch); fsm.syncBoardActors(gs.getState()); refreshDesk(); },
+    onEscapeHandled: (esc) => { if (esc.dismissed === 'hint_b') gs.dismissConsultDock(); refreshDesk(); },
   },
-  newGame: (o = {}) => { scb = 0; bar('newGame', { nextPhase: DP.DESK_READY_MOVE0 }); oP(o); scr = DSK; sVis(); sLm(); sBd(); return snap(); },
-  act: (t, pl) => (ACTS[t] ? ACTS[t](pl) : { ok: false, reason: 'unknown_action' }),
-  audioList: au.audioList, audioRender: au.audioRender, audioTrace: au.audioTrace, layoutMetrics: lM, perfStats: cv.perfStats,
-};
+});
+
+function getStateSnapshot() {
+  const s = gs.getState(), f = fsm.getSnapshot();
+  return {
+    ready: true, seed: seedValue, schemaVersion: 1, ...s, ...f,
+    screen: currentScreen, drawerOpen: f.activeDrawer, paused: f.deskPhase === DESK_PHASES.PAUSED_CURTAIN || s.paused,
+    animClockMs: rigContext.animClockMs, audioState: au.getState(), uiMotion: uim.getState(),
+    victoryFlip: uim.getVictoryFlipState(), onboardingWhisper: ui.getOnboardingWhisper(),
+    controlsOrder: ui.getControlButtonsOrder(), layoutMetrics: serializeLayoutMetrics(), perfStats: cv.perfStats(),
+  };
+}
+
+function goToScene(name = 'cover') {
+  const next = name || 'cover'; scrubMode = false; currentScreen = next;
+  if (next === 'cover') {
+    fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.COVER_IDLE });
+    ui.closeDrawerUi(); ui.render('cover'); au.updateGameContext({ phase: DESK_PHASES.COVER_IDLE });
+    return getStateSnapshot();
+  }
+  ensureActivePuzzle(); computeAndApplyLayout(false);
+  const ph = fsm.getSnapshot().deskPhase;
+  if (next === 'desk' || next === 'paused') {
+    if (ph === DESK_PHASES.COVER_IDLE) { fsm.openDesk(); fsm.flushToSettled('scene'); }
+    if (next === 'paused') ACTS.pause({ instant: true }); else if (ph === DESK_PHASES.PAUSED_CURTAIN) ACTS.resume();
+  } else if (next === 'settings' || next === 'scrapbook' || next === 'editions') {
+    if (ph === DESK_PHASES.COVER_IDLE) { fsm.openDesk(); fsm.flushToSettled('scene'); }
+    openDrawerFlow(next === 'scrapbook' ? 'scrapbook' : (next === 'editions' ? 'editions' : 'pressroom'));
+  } else if (next === 'solved') {
+    ACTS.triggerVictory(); fsm.animAt(rigContext.animClockMs + 1600); cv.settleVictoryToRibbon(); fsm.flushToSettled('scene');
+  }
+  refreshDesk(); return getStateSnapshot();
+}
+
+au.attachLifecycleListeners();
+fsm.attachMediaListeners();
+gs.saveManager.attachLifecycle(win, doc, {
+  onFlushAndPause: () => { const st = gs.getState(); if (st.puzzleInstanceId && currentScreen !== 'cover' && !st.solved) { gs.flushWallClockTimer(); gs.persistNow(); } },
+  onStorageEvent: (ev) => { if (gs.handleStorageEvent(ev)) { fsm.syncBoardActors(gs.getState()); refreshDesk(); } },
+});
+
+function handleResizeEvent() {
+  const vw = Math.max(240, Math.round(win?.visualViewport?.width || win?.innerWidth || 1280));
+  const vh = Math.max(240, Math.round(win?.visualViewport?.height || win?.innerHeight || 800));
+  const widthChanged = vw !== lastViewportW, heightDelta = Math.abs(vh - lastViewportH);
+  const applyNow = () => { resizeHeightTimer = null; fsm.runSystemBarrier('resize'); computeAndApplyLayout(false); refreshDesk(); };
+  if (widthChanged || heightDelta > 120) { if (resizeHeightTimer) { clearTimeout(resizeHeightTimer); resizeHeightTimer = null; } applyNow(); }
+  else if (heightDelta > 0) { if (resizeHeightTimer) clearTimeout(resizeHeightTimer); resizeHeightTimer = setTimeout(applyNow, 100); resizeHeightTimer?.unref?.(); }
+}
+
+win?.addEventListener?.('resize', handleResizeEvent);
+win?.visualViewport?.addEventListener?.('resize', handleResizeEvent);
+
+if (typeof win?.setInterval === 'function') {
+  const tickId = win.setInterval(() => {
+    if (currentScreen !== 'desk') return;
+    const snap = fsm.getSnapshot(), st = gs.getState();
+    if (snap.deskPhase === DESK_PHASES.PAUSED_CURTAIN || snap.activeDrawer || !st.firstMoveArmed || st.relaxedTouched || st.solved) return;
+    const txt = `${Math.floor(st.elapsedMs / 60000)}:${String(Math.floor((st.elapsedMs % 60000) / 1000)).padStart(2, '0')}`;
+    const h = doc?.getElementById('hdr-timer'), l = doc?.getElementById('land-timer');
+    if (h) h.textContent = txt; if (l) l.textContent = txt;
+  }, 1000);
+  tickId?.unref?.();
+}
+
+applyTheme(initialPrefs.theme, false);
+computeAndApplyLayout(true);
+ui.render('cover');
+
+if (win) {
+  win.__game = {
+    seed: (n) => { seedValue = Number(n) || 1; return seedValue; },
+    getState: getStateSnapshot,
+    isIdle: () => Boolean(fsm.isIdle() && cv.isIdle() && uim.isIdle()),
+    scene: goToScene,
+    setState(spec) {
+      if (!spec || typeof spec !== 'object') return getStateSnapshot();
+      if ('screen' in spec) fsm.runSystemBarrier('setState', spec.screen === 'desk' ? { nextPhase: DESK_PHASES.DESK_READY_MOVE0 } : undefined);
+      else fsm.flushToSettled('setState');
+      if (spec.dateKey) gs.setDateKey(spec.dateKey);
+      applyPrefsPatch(spec);
+      if ('screen' in spec) goToScene(spec.screen);
+      if ('selectedCell' in spec) fsm.selectCell(spec.selectedCell, { source: spec.selectionSource || 'user', toggleDeselect: false });
+      refreshDesk(); return getStateSnapshot();
+    },
+    newGame(opts = {}) {
+      scrubMode = false; fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.DESK_READY_MOVE0 });
+      openPuzzleSpec(opts); currentScreen = 'desk'; computeAndApplyLayout(false); refreshDesk(); return getStateSnapshot();
+    },
+    act: (type, pl) => (ACTS[type] ? ACTS[type](pl) : { ok: false, reason: 'unknown_action' }),
+    audioList: au.audioList, audioRender: au.audioRender, audioTrace: au.audioTrace,
+    layoutMetrics: serializeLayoutMetrics, perfStats: cv.perfStats, victoryFlipState: () => uim.getVictoryFlipState(),
+  };
+}

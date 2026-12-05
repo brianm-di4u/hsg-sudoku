@@ -249,13 +249,15 @@ export function evalCrumbAlpha(elapsedMs, baseAlpha = 0.90) {
   return baseAlpha * (1 - (t - 160) / (CRUMB_TTL_MS - 160));
 }
 
-// WF-4 Section 1C: Deterministic 'EXTRA! SOLVED' press-stamp timeline (t=275ms platen contact, 0.0px board shift).
+// WF-4 Section 1C + WF-5 Section 4B + Ruling 15:
+// Deterministic 'EXTRA! SOLVED' press-stamp timeline (t=275ms platen contact, 0.0px board shift,
+// t=1010..1249ms DOM FLIP handoff, t>=1250ms settled DOM Post-Solve ribbon — zero duplicate stamps).
 export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
   const t = Math.max(0, Number(elapsedMs) || 0);
   const mk = (visible, phase, scaleX, scaleY, alpha, shadowOffsetPx, outerSealAlpha, impactContact) => ({
     visible, phase, scaleX, scaleY, alpha, angleDeg: -7, shadowOffsetPx, outerSealAlpha, impactContact, boardShiftY: 0,
   });
-  if (reducedMotion) return mk(true, 'settled', 1, 1, 1, 0, 1, t >= 0);
+  if (reducedMotion) return mk(false, 'settled', 1, 1, 0, 0, 0, t >= 0);
   if (t < 175) return mk(false, 'final_stroke', 1.28, 1.28, 0, 4, 0, false);
   if (t < 220) return mk(false, 'breath', 1.28, 1.28, 0, 4, (t - 175) / 45, false);
   if (t < 275) {
@@ -269,7 +271,9 @@ export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
     const p = (t - 305) / 55;
     return mk(true, 'release', 1.02 - 0.02 * p, 0.94 + 0.06 * p, 1, 0, 1, false);
   }
-  return mk(true, 'hold', 1, 1, 1, 0, 1, false);
+  if (t < 1010) return mk(true, 'hold', 1, 1, 1, 0, 1, false);
+  if (t < 1250) return mk(false, 'flip_handoff', 1, 1, 0, 0, 1, false);
+  return mk(false, 'settled', 1, 1, 0, 0, 0, false);
 }
 
 // W6-S4-10: Reduced-Motion Given-Refusal 1.5px neutral horizontal press-lock base bar geometry.
@@ -837,7 +841,14 @@ export function createBroadsheetCanvas(options = {}) {
       const sy = ((r * c + boxT.dy) % (tileSz - c) + (tileSz - c)) % (tileSz - c);
       settledCtx.save();
       settledCtx.globalAlpha = grainAlpha;
-      settledCtx.drawImage(cacheState.ragTile, sx, sy, c, c, ox, oy, c, c);
+      if (boxT.rot90 !== 0 || boxT.flipX) {
+        settledCtx.translate(ox + c * 0.5, oy + c * 0.5);
+        if (boxT.flipX) settledCtx.scale(-1, 1);
+        if (boxT.rot90 !== 0) settledCtx.rotate(boxT.rot90 * (Math.PI * 0.5));
+        settledCtx.drawImage(cacheState.ragTile, sx, sy, c, c, -c * 0.5, -c * 0.5, c, c);
+      } else {
+        settledCtx.drawImage(cacheState.ragTile, sx, sy, c, c, ox, oy, c, c);
+      }
       settledCtx.restore();
     }
 
@@ -1048,8 +1059,8 @@ export function createBroadsheetCanvas(options = {}) {
       sctx.lineWidth = 1.0;
       sctx.strokeRect(11.0, 11.0, wCss - 22.0, hCss - 22.0);
 
-      // Bold hot-metal letterpress headline
-      const fontSize = Math.max(14, Math.round(hCss * 0.34));
+      // Bold hot-metal letterpress headline (Ruling 15: tightened 0.31*hCss padding)
+      const fontSize = Math.max(13, Math.round(hCss * 0.31));
       sctx.fillStyle = ink;
       sctx.font = `700 ${fontSize}px "Palatino Linotype", Georgia, serif`;
       sctx.textAlign = 'center';
@@ -1753,6 +1764,11 @@ export function createBroadsheetCanvas(options = {}) {
     const elapsed = clockMs - victoryState.startMs;
     const pose = evalVictoryStampPose(elapsed, rig.reducedMotion);
 
+    if (rig.reducedMotion || elapsed >= 1250) {
+      victoryState.active = false;
+      return 0;
+    }
+
     if (pose.outerSealAlpha > 0) {
       ctx.save();
       ctx.globalAlpha = pose.outerSealAlpha;
@@ -1777,7 +1793,7 @@ export function createBroadsheetCanvas(options = {}) {
       }
     }
 
-    return (!rig.reducedMotion && elapsed < 360) ? 1 : 0;
+    return elapsed < 1250 ? 1 : 0;
   }
 
   function renderAt(clockMs = rig.animClockMs) {
@@ -1827,7 +1843,7 @@ export function createBroadsheetCanvas(options = {}) {
   function hasActiveVisuals() {
     if (handState.mode !== 'hidden') return true;
     if (refusalState.active) return true;
-    if (victoryState.active && !rig.reducedMotion && (lastClockMs - victoryState.startMs) < 360) return true;
+    if (victoryState.active && !rig.reducedMotion && (lastClockMs - victoryState.startMs) < 1250) return true;
     for (let i = 0; i < STROKE_POOL_SIZE; i++) if (strokePool[i].active) return true;
     for (let i = 0; i < NOTE_POOL_SIZE; i++) if (notePool[i].active) return true;
     for (let i = 0; i < CRUMB_POOL_SIZE; i++) if (crumbPool[i].active) return true;
@@ -2083,11 +2099,36 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function triggerVictoryStamp(startMs, label = 'EXTRA! SOLVED', opts = {}) {
-    victoryState.active = true;
+    victoryState.active = !rig.reducedMotion;
     victoryState.startMs = startMs;
     victoryState.label = label;
-    ensureVictoryStampCanvas();
-    if (!opts.noStartLoop) startLoop();
+    if (victoryState.active) {
+      ensureVictoryStampCanvas();
+      if (!opts.noStartLoop) startLoop();
+    } else {
+      renderAt(startMs);
+    }
+  }
+
+  function settleVictoryToRibbon() {
+    victoryState.active = false;
+    evictVictoryStamp();
+    renderAt(rig.animClockMs);
+  }
+
+  function getVictoryStampRect() {
+    if (!metrics) return null;
+    const wCss = Math.min(STAMP_MAX_CSS_W, Math.round(0.68 * metrics.boardPx));
+    const hCss = Math.min(STAMP_MAX_CSS_H, Math.round(wCss * 0.34));
+    return {
+      x: (metrics.boardPx - wCss) * 0.5,
+      y: (metrics.boardPx - hCss) * 0.5,
+      width: wCss,
+      height: hCss,
+      angleDeg: -7,
+      boardOriginX: metrics.boardOriginX,
+      boardOriginY: metrics.boardOriginY,
+    };
   }
 
   // L0_SYSTEM_BARRIER: synchronously bake all active strokes/notes into settledBoardCache BEFORE clearing slots.
@@ -2100,6 +2141,9 @@ export function createBroadsheetCanvas(options = {}) {
       }
     }
     clearEphemeralPools();
+    if (victoryState.active && (rig.reducedMotion || (rig.animClockMs - victoryState.startMs) >= 1250)) {
+      victoryState.active = false;
+    }
     if (dirty.length > 0) repaintCells(dirty);
     renderAt(rig.animClockMs);
   }
@@ -2169,6 +2213,8 @@ export function createBroadsheetCanvas(options = {}) {
     triggerSweep,
     triggerVeinArc,
     triggerVictoryStamp,
+    settleVictoryToRibbon,
+    getVictoryStampRect,
     flushToSettled,
     abortAllPools,
     isIdle,

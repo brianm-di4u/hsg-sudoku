@@ -1675,6 +1675,54 @@ export function createGameState(options = {}) {
     overrideDateKey = dateKey;
   }
 
+  function handleStorageEvent(ev) {
+    const res = saveManager.handleStorageEvent(ev, save, getTodayDateKey());
+    if (res && res.doc) {
+      save = res.doc;
+      syncRigFromPrefs();
+    }
+    return res;
+  }
+
+  function resolveTabConflict(choice) {
+    const nextDoc = saveManager.resolveTabConflict(choice, save, getTodayDateKey());
+    if (nextDoc) {
+      save = nextDoc;
+      runtimePuzzles[0] = null;
+      runtimePuzzles[1] = null;
+      runtimePuzzles[2] = null;
+      syncRigFromPrefs();
+    }
+    return { ok: true, choice };
+  }
+
+  function clearAllData() {
+    stopTimerAndFlush();
+    const res = saveManager.clearAllData();
+    if (!res || !res.cleared) return { ok: false, ...res };
+    save = res.doc;
+    runtimePuzzles[0] = null;
+    runtimePuzzles[1] = null;
+    runtimePuzzles[2] = null;
+    ui.screen = 'cover';
+    ui.selectedCell = -1;
+    ui.selectionSource = 'user';
+    ui.digitFirstLocked = 0;
+    ui.pencilMode = false;
+    ui.drawerOpen = null;
+    ui.drawerAutoPaused = false;
+    ui.paused = false;
+    ui.pendingConfirmation = null;
+    ui.pendingActionPayload = null;
+    ui.consultDock = { kind: 'IDLE' };
+    ui.activeHint = null;
+    ui.proofreadErrors.fill(0);
+    ui.lastCompletion = null;
+    ui.lastEvents = [];
+    syncRigFromPrefs();
+    return { ok: true, cleared: true };
+  }
+
   function solveActiveDirectlyForTest() {
     const slot = getActiveSlot();
     if (!slot || slot.solved) return null;
@@ -1845,6 +1893,9 @@ export function createGameState(options = {}) {
     setDateKey,
     flushWallClockTimer,
     persistNow,
+    handleStorageEvent,
+    resolveTabConflict,
+    clearAllData,
     solveActiveDirectlyForTest,
     saveManager,
   };

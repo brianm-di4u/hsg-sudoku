@@ -508,17 +508,13 @@ export const tests = [
       t.equal(postHint.deskPhase, 'DESK_ACTIVE', 'MotionFSM returns to DESK_ACTIVE (not stranded in HINT_INSPECT_A)');
       t.equal(postHint.hintStage, 0, 'MotionFSM resets hintStage to 0 after applyHint');
 
-      // 5. setState({ screen: 'solved' }) preserves solved state & visible victory stamp
-      await t.game('act', 'animAt', null);
-      const solvedSnap = await t.game('setState', { screen: 'solved' });
-      t.equal(solvedSnap.screen, 'solved', 'setState({ screen: solved }) sets screen=solved');
-      t.equal(solvedSnap.solved, true, 'setState({ screen: solved }) preserves solved=true');
-      t.equal(solvedSnap.solvedCommitted, true, 'setState({ screen: solved }) preserves fsm solvedCommitted=true');
-      t.equal(solvedSnap.deskPhase, 'SOLVED_SUMMARY', 'setState({ screen: solved }) settles deskPhase to SOLVED_SUMMARY');
-      t.equal(await t.game('isIdle'), true, 'setState({ screen: solved }) settles cleanly to idle');
-      t.equal(solvedSnap.perfStats.rAFActive, false, '0 Hz rAF sleep after setState({ screen: solved })');
-
-      const stampRedPx = await t.page.evaluate(() => {
+      // 5. Victory Canvas stamp renders during platen hold (t=400 ms), then hands off cleanly to DOM
+      //    Post-Solve Ribbon at setState({ screen: 'solved' }) (t>=1250 ms) with 0 duplicate Canvas stamps (Ruling 15).
+      await t.game('newGame', { mode: 'classic', tier: 'easy' });
+      const baseClock = (await t.state()).animClockMs;
+      await t.game('act', 'triggerVictory');
+      await t.game('act', 'animAt', baseClock + 400);
+      const canvasHoldRedPx = await t.page.evaluate(() => {
         const el = document.getElementById('broadsheet-canvas');
         const ctx = el.getContext('2d');
         const cx = Math.round(el.width * 0.25), cy = Math.round(el.height * 0.35);
@@ -530,7 +526,38 @@ export const tests = [
         }
         return red;
       });
-      t.expect(stampRedPx > 20, `setState({ screen: solved }) renders Crimson-Brick EXTRA! SOLVED stamp (${stampRedPx} px)`);
+      t.expect(canvasHoldRedPx > 20, `Victory t=400ms hold renders Crimson-Brick stamp on Canvas (${canvasHoldRedPx} px)`);
+
+      await t.game('act', 'animAt', null);
+      const solvedSnap = await t.game('setState', { screen: 'solved' });
+      t.equal(solvedSnap.screen, 'solved', 'setState({ screen: solved }) sets screen=solved');
+      t.equal(solvedSnap.solved, true, 'setState({ screen: solved }) preserves solved=true');
+      t.equal(solvedSnap.solvedCommitted, true, 'setState({ screen: solved }) preserves fsm solvedCommitted=true');
+      t.equal(solvedSnap.deskPhase, 'SOLVED_SUMMARY', 'setState({ screen: solved }) settles deskPhase to SOLVED_SUMMARY');
+      t.equal(await t.game('isIdle'), true, 'setState({ screen: solved }) settles cleanly to idle');
+      t.equal(solvedSnap.perfStats.rAFActive, false, '0 Hz rAF sleep after setState({ screen: solved })');
+
+      const settledStampCheck = await t.page.evaluate(() => {
+        const el = document.getElementById('broadsheet-canvas');
+        const ctx = el.getContext('2d');
+        const cx = Math.round(el.width * 0.25), cy = Math.round(el.height * 0.35);
+        const w = Math.round(el.width * 0.50), h = Math.round(el.height * 0.30);
+        const d = ctx.getImageData(cx, cy, w, h).data;
+        let red = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i] > 130 && d[i] > d[i + 1] + 55 && d[i] > d[i + 2] + 55) red++;
+        }
+        const ribbonStamp = document.getElementById('solved-ribbon-stamp');
+        const st = ribbonStamp ? getComputedStyle(ribbonStamp) : null;
+        return {
+          canvasRedPx: red,
+          domStampVisible: Boolean(ribbonStamp && !ribbonStamp.closest('[hidden]') && parseFloat(st.opacity) > 0.9),
+          domStampText: ribbonStamp?.textContent?.trim() || '',
+        };
+      });
+      t.equal(settledStampCheck.canvasRedPx, 0, 'Settled Post-Solve Canvas clears duplicate stamp pixels (Ruling 15 handoff)');
+      t.equal(settledStampCheck.domStampVisible, true, 'Settled Post-Solve DOM ribbon displays EXTRA! SOLVED mini-stamp');
+      t.equal(settledStampCheck.domStampText, 'EXTRA! SOLVED', 'DOM Post-Solve ribbon stamp text matches');
     },
   },
 ];

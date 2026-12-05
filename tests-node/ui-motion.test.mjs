@@ -1,0 +1,226 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createRigContext } from '../src/core/rig-context.js';
+import { BREAKPOINTS } from '../src/render/layout-metrics.js';
+import { evalVictoryStampPose } from '../src/render/broadsheet-canvas.js';
+import {
+  UI_MOTION_TIMING,
+  UI_EASINGS,
+  GPU_PROPERTY_WHITELIST,
+  evalCubicBezier,
+  evalVictoryUiPose,
+  computeVictoryFlipTransform,
+  evalCoverFoldPose,
+  evalPauseCurtainPose,
+  evalPullChainTugPose,
+  createUiMotion,
+} from '../src/ui/ui-motion.js';
+import {
+  CONTROLS_ORDER,
+  ALPHA_BRIDGES,
+  getControlsOrderForBreakpoint,
+  formatTimerClock,
+  getSealSummaryLabel,
+  buildOfflineShareCard,
+} from '../src/ui/broadsheet-ui.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeFakeEl() {
+  return { hidden: false, style: {}, dataset: {}, classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, has(c) { return this._s.has(c); } } };
+}
+
+test('W6-S4-09: GPU-only whitelist, critically damped easings (zero overshoot) & 1-stamp exclusivity at t=1009/1010/1011/1250', () => {
+  assert.deepEqual(GPU_PROPERTY_WHITELIST, ['transform', 'opacity', 'clip-path', 'stroke-dashoffset']);
+  for (const [name, bez] of Object.entries(UI_EASINGS)) {
+    assert.equal(evalCubicBezier(bez, 0), 0, `${name}(0)=0`);
+    assert.equal(evalCubicBezier(bez, 1), 1, `${name}(1)=1`);
+    for (let x = 0.05; x <= 0.95; x += 0.05) {
+      const y = evalCubicBezier(bez, x);
+      assert.ok(y >= 0 && y <= 1.0001, `${name}(${x.toFixed(2)})=${y} must not overshoot`);
+    }
+  }
+
+  // Exact 1-stamp exclusivity pairing broadsheet-canvas.js and ui-motion.js across all critical boundaries
+  const boundaries = [
+    { t: 0, cvVisible: false, uiOwner: 'none', flip: false, settled: false },
+    { t: 220, cvVisible: true, uiOwner: 'canvas', flip: false, settled: false },
+    { t: 1009, cvVisible: true, uiOwner: 'canvas', flip: false, settled: false },
+    { t: 1010, cvVisible: false, uiOwner: 'dom_flip', flip: true, settled: false },
+    { t: 1011, cvVisible: false, uiOwner: 'dom_flip', flip: true, settled: false },
+    { t: 1249, cvVisible: false, uiOwner: 'dom_flip', flip: true, settled: false },
+    { t: 1250, cvVisible: false, uiOwner: 'dom_ribbon', flip: false, settled: true },
+    { t: 1555, cvVisible: false, uiOwner: 'dom_ribbon', flip: false, settled: true },
+  ];
+  for (const b of boundaries) {
+    const cvPose = evalVictoryStampPose(b.t, false);
+    const uiPose = evalVictoryUiPose(b.t, false, true);
+    assert.equal(cvPose.visible, b.cvVisible, `canvas stamp visibility at t=${b.t}`);
+    assert.equal(uiPose.activeStampOwner, b.uiOwner, `ui stamp owner at t=${b.t}`);
+    assert.equal(uiPose.flipActive, b.flip, `ui flipActive at t=${b.t}`);
+    assert.equal(uiPose.ribbonSettled, b.settled, `ui ribbonSettled at t=${b.t}`);
+    const totalVisible = (cvPose.visible ? 1 : 0) + (uiPose.flipActive ? 1 : 0) + (uiPose.ribbonSettled ? 1 : 0);
+    assert.equal(totalVisible, b.t >= 220 ? 1 : 0, `EXACTLY 1 stamp visible at t=${b.t}`);
+  }
+
+  // Reduced motion hands directly to settled DOM ribbon with 0 canvas stamp
+  assert.equal(evalVictoryStampPose(400, true).visible, false);
+  const rmPose = evalVictoryUiPose(0, true, true);
+  assert.equal(rmPose.activeStampOwner, 'dom_ribbon');
+  assert.equal(rmPose.ribbonSettled, true);
+  assert.equal(rmPose.done, true);
+});
+
+test('W6-S4-09: computeVictoryFlipTransform handles vertical Portrait/Desktop and diagonal Mobile Landscape FLIP (<=0.01px continuity)', () => {
+  // Portrait vertical FLIP (same horizontal center, upward travel)
+  const portSrc = { left: 68, top: 200, width: 238, height: 81 };
+  const portDst = { left: 131, top: 8, width: 112, height: 28 };
+  const p0 = computeVictoryFlipTransform(portSrc, portDst, 0);
+  const p1 = computeVictoryFlipTransform(portSrc, portDst, 1);
+  assert.equal(p0.isDiagonal, false, 'Portrait vertical FLIP should not be flagged diagonal');
+  assert.ok(Math.abs(p0.left - portSrc.left) <= 0.01 && Math.abs(p0.top - portSrc.top) <= 0.01);
+  assert.ok(Math.abs(p1.left - portDst.left) <= 0.01 && Math.abs(p1.top - portDst.top) <= 0.01);
+  assert.match(p0.cssTransform, /^translate3d\(/);
+
+  // Mobile Landscape diagonal FLIP (left-half board center -> top-right 44px Right-Pane strip)
+  const landSrc = { left: 90, top: 130, width: 210, height: 71 };
+  const landDst = { left: 460, top: 10, width: 102, height: 26 };
+  const l0 = computeVictoryFlipTransform(landSrc, landDst, 0);
+  const lHalf = computeVictoryFlipTransform(landSrc, landDst, 0.5);
+  const l1 = computeVictoryFlipTransform(landSrc, landDst, 1);
+  assert.equal(l0.isDiagonal, true, 'Landscape FLIP must travel diagonally to Right-Pane strip');
+  assert.ok(Math.abs(l0.left - landSrc.left) <= 0.01 && Math.abs(l0.top - landSrc.top) <= 0.01);
+  assert.ok(lHalf.dx > 100 && lHalf.dy < -40, 'Mid-FLIP translates both +X and -Y');
+  assert.ok(Math.abs(l1.left - landDst.left) <= 0.01 && Math.abs(l1.top - landDst.top) <= 0.01);
+});
+
+test('W6-S4-09: createUiMotion scrubs Cover/Pause/PullChain/Victory, enforces <=250ms micro failsafe & excludes passive toast from isIdle', () => {
+  const rig = createRigContext({ reducedMotion: false, animClockMs: 0 });
+  const fakeDoc = { documentElement: makeFakeEl() };
+  const flipStamp = makeFakeEl(), ribbonStamp = makeFakeEl(), solvedRibbon = makeFakeEl();
+  const keepsakeTray = makeFakeEl(), beat2Card = makeFakeEl(), beat3Row = makeFakeEl(), pauseCurtain = makeFakeEl();
+  const scheduled = [];
+  const uim = createUiMotion({
+    rigContext: rig,
+    document: fakeDoc,
+    setTimeout: (fn, ms) => { const id = scheduled.length + 1; scheduled.push({ id, fn, ms, cleared: false }); return id; },
+    clearTimeout: (id) => { const s = scheduled.find((x) => x.id === id); if (s) s.cleared = true; },
+  });
+  uim.bindElements({ flipStamp, ribbonStamp, solvedRibbon, keepsakeTray, beat2Card, beat3Row, pauseCurtain });
+
+  // Passive toast MUST NOT block isIdle()
+  assert.equal(uim.isIdle(), true);
+  uim.trackMicroTransition('toast_copy', 2200, { passiveToast: true });
+  assert.equal(uim.isIdle(), true);
+
+  // Non-scrubbed micro-transition caps failsafe at <= 250 ms and releases on fire
+  uim.trackMicroTransition('drawer_open', 999);
+  assert.equal(uim.isIdle(), false);
+  assert.ok(scheduled[0].ms <= UI_MOTION_TIMING.microFailsafeMs);
+  scheduled[0].fn();
+  assert.equal(uim.isIdle(), true);
+
+  // Victory FLIP scrubbing across 1009 / 1010 / 1250 / 1555
+  const src = { left: 80, top: 150, width: 200, height: 68 };
+  const dst = { left: 450, top: 10, width: 100, height: 24 };
+  uim.startVictoryCeremony({ startMs: 1000, hasNewClipping: true, sourceRect: src, targetRect: dst });
+  assert.equal(uim.isIdle(), false);
+
+  uim.scrubAt(2009); // elapsed 1009 -> canvas owns stamp
+  assert.equal(flipStamp.hidden, true);
+  assert.equal(ribbonStamp.dataset.stampVisible, 'false');
+
+  uim.scrubAt(2010); // elapsed 1010 -> DOM FLIP owns stamp at exact sourceRect
+  assert.equal(flipStamp.hidden, false);
+  assert.equal(flipStamp.dataset.diagonal, 'true');
+  assert.equal(ribbonStamp.dataset.stampVisible, 'false');
+
+  uim.scrubAt(2250); // elapsed 1250 -> settled DOM ribbon owns stamp
+  assert.equal(flipStamp.hidden, true);
+  assert.equal(ribbonStamp.dataset.stampVisible, 'true');
+
+  uim.scrubAt(2555); // elapsed 1555 -> ceremony done, idle
+  assert.equal(uim.isIdle(), true);
+  assert.equal(beat3Row.style.opacity, '1');
+
+  // Cover, Pause & Pull-Chain pure pose sanity
+  assert.equal(evalCoverFoldPose(0, false).active, true);
+  assert.equal(evalCoverFoldPose(200, false).done, true);
+  assert.equal(evalPauseCurtainPose(70, false).bottomInsetPct > 0, true);
+  assert.equal(evalPauseCurtainPose(140, false).bottomInsetPct, 0);
+  assert.ok(evalPullChainTugPose(22, false).translateY > 2.5);
+  assert.equal(evalPullChainTugPose(45, false).translateY, 0);
+
+  // L0 flush adds l0-flush & clears active states
+  uim.startPauseCurtain(3000);
+  assert.equal(uim.isIdle(), false);
+  uim.flushUiMotion('resize');
+  assert.equal(uim.isIdle(), true);
+});
+
+test('W6-S4-09: Single-mount M-09 controls order, timer formatting & spoiler-free offline Share Card', () => {
+  const desktop = getControlsOrderForBreakpoint(BREAKPOINTS.DESKTOP_WIDE);
+  const mobile = getControlsOrderForBreakpoint(BREAKPOINTS.MOBILE_PORTRAIT);
+  const tablet = getControlsOrderForBreakpoint(BREAKPOINTS.TABLET_PORTRAIT);
+  for (const list of [desktop, mobile, tablet]) {
+    assert.equal(list.length, 15);
+    assert.equal(new Set(list).size, 15, 'All 15 controls must be unique');
+  }
+  assert.equal(desktop[0], 'digit:1');
+  assert.equal(desktop[9], 'undo');
+  assert.equal(mobile[0], 'undo');
+  assert.equal(mobile[5], 'digit:1');
+  assert.equal(mobile[14], 'erase');
+  assert.equal(tablet[9], 'erase');
+  assert.equal(tablet[10], 'undo');
+  assert.equal(Object.keys(ALPHA_BRIDGES).length, 4);
+  assert.equal(Object.keys(CONTROLS_ORDER).length, 3);
+
+  assert.equal(formatTimerClock(0), '0:00');
+  assert.equal(formatTimerClock(65000), '1:05');
+  assert.equal(formatTimerClock(3661000), '1:01:01');
+  assert.equal(getSealSummaryLabel({ relaxedTouched: true }), 'Relaxed Edition');
+  assert.equal(getSealSummaryLabel({ relaxedTouched: false, pureNewsprintEligible: true, restarted: false }), 'Pure Newsprint');
+  assert.equal(getSealSummaryLabel({ relaxedTouched: false, pureNewsprintEligible: false, cleanInkEligible: true, restarted: false }), 'Clean Ink');
+
+  const card = buildOfflineShareCard({
+    mode: 'vein', tier: 'medium', dateKey: '2026-12-04', elapsedMs: 185000,
+    relaxedTouched: false, cleanInkEligible: true, pureNewsprintEligible: false, restarted: false,
+  });
+  assert.match(card, /The Central Avenue Press · Dec 4/);
+  assert.match(card, /Thermal Vein \(Medium\) · 3:05 · Clean Ink/);
+  assert.match(card, /◆ ■ ■/);
+  assert.equal(/[1-9]{9}/.test(card), false, 'Share card must never leak board digits');
+});
+
+test('W6-S4-09: Static CSS & HTML Closed-Door guardrails (CD-WF2-01, CD-WF5-02/08/11, 100vh/dvh, 22 SVG symbols)', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src/styles/broadsheet.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
+
+  // CD-WF2-01: zero pure #000/#000000/#fff/#ffffff in CSS tokens
+  assert.equal(/#000000\b|#ffffff\b|#000\b|#fff\b/i.test(css), false, 'Zero pure black/white hex in CSS');
+  // CD-WF5-08: zero backdrop-filter, zero color/background-color/border-color transitions, zero raw prefers-reduced-motion
+  assert.equal(/backdrop-filter/i.test(css), false, 'Zero backdrop-filter blur in CSS');
+  assert.equal(/prefers-reduced-motion/i.test(css), false, 'Zero raw @media (prefers-reduced-motion) wildcard');
+  assert.equal(/transition\s*:[^;{}]*\b(color|background|border|width|height|top|left|margin|padding)\b/i.test(css), false, 'Zero color or layout CSS transitions');
+  // 100vh before 100dvh, 92vh before 92dvh
+  assert.match(css, /min-height:100vh;min-height:100dvh/);
+  assert.match(css, /max-height:92vh;max-height:92dvh/);
+  // CD-WF5-11: pinch-zoom on grid, manipulation on keycaps
+  assert.match(css, /\.grid-overlay\{[^}]*touch-action:pinch-zoom/);
+  assert.match(css, /\.keycap,\.btn-primary\{[^}]*touch-action:manipulation/);
+
+  // HTML sprite, Night Lamp woodcut filter, skip link, aria-live regions, zero vendor/http links
+  const symbols = html.match(/<symbol id="ic-[^"]+"/g) || [];
+  assert.equal(symbols.length, 22, 'Exact 22 shared SVG icon symbols');
+  assert.match(html, /<filter id="hsg-night-woodcut" color-interpolation-filters="sRGB">/);
+  assert.match(html, /id="sr-polite"[^>]*aria-live="polite"/);
+  assert.match(html, /id="sr-assertive"[^>]*aria-live="assertive"/);
+  assert.match(html, /class="skip-link" href="#grid-overlay"/);
+  assert.equal(/https?:\/\//i.test(html), false, 'Zero external URLs in src/index.html');
+  assert.equal(/href="vendor\//i.test(html), false, 'Zero static vendor stylesheet links in src/index.html');
+});

@@ -1,22 +1,349 @@
 <!doctype html>
-<html lang="en" data-theme="daylight">
+<html lang="en" data-theme="daylight" data-motion="full" data-masthead-font="hybrid" data-handedness="right">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Central Avenue Sudoku — an original Hot Springs, Arkansas heritage broadsheet Sudoku puzzle game played on The Central Avenue Press.">
-  <meta name="theme-color" content="#F3E9D2">
-  <title>Central Avenue Sudoku — The Central Avenue Press</title>
-  <link rel="stylesheet" href="styles/broadsheet.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Central Avenue Sudoku — an original Hot Springs, Arkansas heritage broadsheet Sudoku game on The Central Avenue Press featuring Classic and Alpha Fault Thermal Vein puzzles.">
+<meta name="theme-color" content="#F3E9D2">
+<title>Central Avenue Sudoku — The Central Avenue Press</title>
+<link rel="stylesheet" href="styles/broadsheet.css">
 </head>
 <body>
-  <main id="app" class="broadsheet-shell" aria-label="Central Avenue Sudoku">
-    <header class="masthead">
-      <p class="masthead-eyebrow">Est. 1924 · Heritage Print Edition · Hot Springs, Ark.</p>
-      <h1 class="masthead-title">The Central Avenue Press</h1>
-      <p class="masthead-sub">Central Avenue Sudoku — Scaffold Ready</p>
-    </header>
-  </main>
-  <!-- @inline ../assets/manifest.json as ART_MANIFEST -->
-  <script type="module" src="main.js"></script>
+<a class="skip-link" href="#grid-overlay">Skip to Board</a>
+
+<svg class="svg-defs" aria-hidden="true" focusable="false">
+<defs>
+<filter id="hsg-night-woodcut" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.3917 -1.0370 -0.1047 0 0.94 -0.3083 -0.3370 -0.1047 0 0.91 -0.3083 -1.0370 0.5953 0 0.85 0 0 0 1 0"/></filter>
+<symbol id="ic-undo" viewBox="0 0 20 20"><path d="M7 5L3 9l4 4M4 9h8a4.5 4.5 0 1 1 0 9H9"/></symbol>
+<symbol id="ic-redo" viewBox="0 0 20 20"><path d="M13 5l4 4-4 4M16 9H8a4.5 4.5 0 1 0 0 9h3"/></symbol>
+<symbol id="ic-pencil" viewBox="0 0 20 20"><path d="M4 16l1.5-5L13.5 3l3.5 3.5L9 14.5zM11.5 5l3.5 3.5"/></symbol>
+<symbol id="ic-erase" viewBox="0 0 20 20"><path d="M3 13l6.5-7.5 6.5 5.5L10.5 17H6zM10.5 17H17"/></symbol>
+<symbol id="ic-hint" viewBox="0 0 20 20"><path d="M6.5 4h-3v12h3M13.5 4h3v12h-3"/><circle cx="10" cy="10" r="2.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="ic-proofread" viewBox="0 0 20 20"><path d="M4 13l6-7 6 7M6 16h8M13 4l3 3"/></symbol>
+<symbol id="ic-vein-9dot" viewBox="0 0 18 18"><g fill="currentColor" stroke="none"><rect x="2" y="2" width="2.2" height="2.2"/><rect x="9.5" y="2" width="2.2" height="2.2"/><rect x="13.5" y="4.2" width="2.2" height="2.2"/><rect x="11.5" y="6.8" width="2.2" height="2.2"/><rect x="4.2" y="9.8" width="2.2" height="2.2"/><rect x="2" y="12.2" width="2.2" height="2.2"/><rect x="6.5" y="13.8" width="2.2" height="2.2"/><rect x="13.5" y="13.8" width="2.2" height="2.2"/></g><circle cx="9" cy="9" r="2.6"/></symbol>
+<symbol id="ic-classic-grid" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14"/><path d="M7.7 3v14M12.3 3v14M3 7.7h14M3 12.3h14" stroke-width="1.35"/></symbol>
+<symbol id="ic-conflict" viewBox="0 0 20 20"><ellipse cx="10" cy="11" rx="6.5" ry="5.2"/><path d="M8.4 4.5l1.1-2.5M11.2 4.5l1.1-2.5"/></symbol>
+<symbol id="ic-pause" viewBox="0 0 20 20"><path d="M6.5 4v12M13.5 4v12" stroke-width="2.2"/></symbol>
+<symbol id="ic-menu" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14"/></symbol>
+<symbol id="ic-chevron" viewBox="0 0 20 20"><path d="M5 7.5l5 5 5-5"/></symbol>
+<symbol id="ic-lamp" viewBox="0 0 20 20"><path d="M5 9h10l-1.8-5H6.8zM10 9v7M6.5 16h7M13.2 9v4"/><circle cx="13.2" cy="13.6" r="1.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="ic-relaxed" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M6 10h8"/></symbol>
+<symbol id="ic-newsprint" viewBox="0 0 20 20"><rect x="3" y="3.5" width="14" height="13"/><path d="M6 7h8M6 10.5h8M6 13.5h5"/></symbol>
+<symbol id="ic-sfx" viewBox="0 0 20 20"><path d="M3.5 8h3.2L11 4.5v11L6.7 12H3.5zM14 7.5a3.5 3.5 0 0 1 0 5M16.2 5.5a6.5 6.5 0 0 1 0 9"/></symbol>
+<symbol id="ic-music" viewBox="0 0 20 20"><path d="M8 14.5V5.5l8-1.5v9"/><circle cx="6.2" cy="14.8" r="2"/><circle cx="14.2" cy="13.3" r="2"/></symbol>
+<symbol id="ic-shears" viewBox="0 0 20 20"><circle cx="6" cy="14.5" r="2.2"/><circle cx="14" cy="14.5" r="2.2"/><path d="M7.4 12.6L14 4M12.6 12.6L6 4"/></symbol>
+<symbol id="ic-paperclip" viewBox="0 0 20 20"><path d="M13.5 6.5v7a3.5 3.5 0 0 1-7 0v-8a2.3 2.3 0 0 1 4.6 0v7a1.1 1.1 0 0 1-2.2 0V7"/></symbol>
+<symbol id="ic-stamp-seal" viewBox="0 0 20 20"><polygon points="6.5,2.5 13.5,2.5 17.5,6.5 17.5,13.5 13.5,17.5 6.5,17.5 2.5,13.5 2.5,6.5"/><path d="M6.5 10l2.4 2.4L14 7.4"/></symbol>
+<symbol id="ic-share" viewBox="0 0 20 20"><path d="M4 12v4h12v-4M10 3v9M6.5 6.5L10 3l3.5 3.5"/></symbol>
+<symbol id="ic-caution" viewBox="0 0 20 20"><path d="M10 3L2.8 16.5h14.4zM10 8v4M10 14.2v.6"/></symbol>
+</defs>
+</svg>
+
+<div id="sr-polite" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<div id="sr-assertive" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+
+<div id="app-shell" class="app-shell">
+<main id="front-cover" class="front-cover" aria-label="The Central Avenue Press Front Page">
+<div class="cover-sheet">
+<div class="cover-col-brand">
+<div class="cover-almanac open-rule-meta" id="cover-almanac">
+<span id="cover-vol-line">Est. 1924 · Heritage Print Edition</span>
+<span id="cover-spring-ear">143°F · 47 Vents</span>
+</div>
+<h1 id="cover-masthead" class="masthead-title">The Central Avenue Press</h1>
+<p class="cover-subhead open-rule-sub" id="cover-subhead">Central Avenue Sudoku · Hot Springs, Ark.</p>
+<div id="cover-engraving-slot" class="cover-engraving" aria-hidden="true">
+<svg class="cover-skyline-svg" viewBox="0 0 360 56" role="presentation"><g fill="none" stroke="currentColor" stroke-width="1.3"><line x1="8" y1="48" x2="352" y2="48" stroke-width="1.5"/><line x1="20" y1="52" x2="340" y2="52" stroke-width=".9"/><rect x="44" y="22" width="32" height="26"/><rect x="50" y="14" width="20" height="8"/><polygon points="104,48 104,28 124,18 144,28 144,48"/><rect x="119" y="11" width="10" height="7"/><path d="M164 48V24h28v24M196 48V18h24v30M224 48V10h22v38"/><rect x="228" y="6" width="14" height="4"/><path d="M266 48V20h14v28M290 48V20h14v28M266 28h38"/></g></svg>
+</div>
+<div id="cover-wire-banner" class="wire-banner slip-proofread" role="alert" hidden>
+<div class="wire-banner-body"><svg class="icon" aria-hidden="true"><use href="#ic-caution"/></svg><p id="cover-wire-text" class="wire-banner-text"></p></div>
+<button id="cover-wire-ack" type="button" class="keycap keycap-sm" data-act="ackCoverWire">Acknowledge</button>
+</div>
+<p class="cover-hook" id="cover-hook">Est. 1924 · 143°F on Central Ave — ink dry, #2 pencil ready.</p>
+</div>
+
+<div class="cover-col-actions">
+<button id="cover-primary-cta" type="button" class="btn-primary cover-cta" data-act="startPrimary"><span id="cover-cta-label">Start Here · Today's Easy Classic</span></button>
+<div id="cover-bypass-row" class="cover-bypass-row">
+<button id="cover-bypass-featured" type="button" class="keycap keycap-quiet cover-bypass-btn" data-act="startFeatured">Today's Featured</button>
+<button id="cover-bypass-vein" type="button" class="keycap keycap-quiet cover-bypass-btn" data-act="startVein"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="cover-bypass-vein-label">Thermal Vein</span></button>
+</div>
+<div id="cover-chips" class="cover-chips" role="group" aria-label="Desk options before first move">
+<button id="chip-relaxed" type="button" class="keycap cover-chip" aria-pressed="false" data-act="togglePref" data-arg="relaxedDefault"><svg class="icon" aria-hidden="true"><use href="#ic-relaxed"/></svg><span class="chip-label-full">Relaxed (Untimed)</span><span class="chip-label-short" aria-hidden="true">Relaxed</span></button>
+<button id="chip-pure" type="button" class="keycap cover-chip" aria-pressed="false" data-act="togglePref" data-arg="pureNewsprint" hidden><svg class="icon" aria-hidden="true"><use href="#ic-newsprint"/></svg><span class="chip-label-full">Pure Newsprint</span><span class="chip-label-short" aria-hidden="true">Pure</span></button>
+<button id="chip-night" type="button" class="keycap cover-chip" aria-pressed="false" data-act="toggleTheme"><svg class="icon lamp-icon" aria-hidden="true"><use href="#ic-lamp"/></svg><span class="chip-label-full">Night Lamp</span><span class="chip-label-short" aria-hidden="true">Night</span></button>
+</div>
+<p id="cover-pure-caption" class="cover-pure-caption" hidden>Pure Newsprint: No peer highlights, digit counts, or auto-note cleanup.</p>
+<nav id="cover-links" class="cover-links" aria-label="Broadsheet sections">
+<button id="cover-link-editions" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="editions"><svg class="icon" aria-hidden="true"><use href="#ic-paperclip"/></svg><span>Editions</span></button>
+<button id="cover-link-scrapbook" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="scrapbook"><svg class="icon" aria-hidden="true"><use href="#ic-shears"/></svg><span id="cover-clippings-label">Press Clippings 0/28</span></button>
+<button id="cover-link-menu" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg><span>Menu</span></button>
+</nav>
+</div>
+</div>
+</main>
+
+<div id="broadsheet-desk" class="broadsheet-desk" hidden>
+<div class="desk-folio">
+<header id="desk-top-bar" class="desk-top-bar">
+<div class="desktop-masthead-band open-rule-meta" id="desktop-masthead-band">
+<span id="desk-vol-ear">Est. 1924 · Heritage Print Edition</span>
+<span class="desktop-nameplate">The Central Avenue Press</span>
+<span>143°F · 47 Vents</span>
+</div>
+<div id="active-header-bar" class="active-header-bar">
+<button id="btn-edition" type="button" class="keycap edition-keycap" aria-haspopup="dialog" aria-controls="drawer-editions" aria-label="Switch edition" data-act="openDrawer" data-arg="editions">
+<span class="edition-line1" id="hdr-edition-l1">CLASSIC ▾</span>
+<span class="edition-line2" id="hdr-edition-l2">Dec 4 · Easy</span>
+</button>
+<div id="hdr-ledger" class="inert-ledger" aria-label="Edition progress">
+<div class="ledger-row1">
+<span id="hdr-solved-count" class="tabular">0/81</span>
+<span id="hdr-vein-wrap" class="vein-pip-wrap" hidden><svg class="icon-vein-pip" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="hdr-vein-count" class="tabular">0/9</span></span>
+<span id="hdr-pure-badge" class="pure-badge" hidden>Pure</span>
+</div>
+<div class="ledger-row2"><span id="hdr-timer" class="tabular" role="timer" aria-live="off">0:00</span></div>
+</div>
+<div class="header-zone-r">
+<button id="btn-pause" type="button" class="keycap icon-keycap" aria-label="Pause edition" data-act="pause"><svg class="icon" aria-hidden="true"><use href="#ic-pause"/></svg></button>
+<button id="btn-menu" type="button" class="keycap icon-keycap" aria-haspopup="dialog" aria-controls="drawer-pressroom" aria-label="Open Pressroom menu" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg></button>
+</div>
+</div>
+<div id="header-swap-ribbon" class="header-swap-ribbon" hidden>
+<button id="btn-header-swap-reopen" type="button" class="swap-ribbon-main" data-act="reopenHint"><span id="header-swap-text" class="swap-ribbon-text"></span></button>
+<button id="btn-header-swap-close" type="button" class="keycap icon-keycap swap-ribbon-close" aria-label="Dismiss notice" data-act="dismissSwap">✕</button>
+</div>
+<div id="solved-ribbon" class="solved-ribbon" hidden>
+<div class="solved-ribbon-left">
+<span id="solved-ribbon-stamp" class="solved-stamp" data-stamp-visible="false">EXTRA! SOLVED</span>
+<span id="solved-ribbon-time" class="solved-time tabular">0:00</span>
+<span id="solved-ribbon-seal" class="solved-seal-chip">Clean Ink</span>
+</div>
+<button id="btn-solved-menu" type="button" class="keycap icon-keycap" aria-haspopup="dialog" aria-controls="drawer-pressroom" aria-label="Open Pressroom menu" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg></button>
+</div>
+</header>
+
+<div class="desk-body">
+<aside class="desk-left-ghost" aria-hidden="true">
+<div class="ghost-col-rule"></div>
+<div><p class="ghost-head">CENTRAL AVE. DISPATCH</p><div class="ghost-line"></div><div class="ghost-line short"></div><div class="ghost-line"></div><div class="ghost-line med"></div></div>
+<div><p class="ghost-head">THERMAL SURVEY</p><div class="ghost-line"></div><div class="ghost-line med"></div><div class="ghost-line short"></div></div>
+<div class="desk-cedar-pencil"></div>
+</aside>
+
+<section class="desk-board-stage" aria-label="Sudoku board">
+<div id="board-well" class="board-well">
+<canvas id="broadsheet-canvas" class="broadsheet-canvas" aria-hidden="true" tabindex="-1"></canvas>
+<div id="grid-overlay" class="grid-overlay" role="grid" aria-label="Central Avenue Sudoku 9 by 9 grid" aria-rowcount="9" aria-colcount="9"></div>
+<div id="pause-curtain" class="pause-curtain" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+<div class="pause-inner">
+<p class="pause-eyebrow open-rule-meta">The Central Avenue Press</p>
+<h2 id="pause-title" class="pause-title">Edition Folded</h2>
+<p id="pause-subtitle" class="pause-subtitle">Clock paused · board concealed</p>
+<button id="btn-resume" type="button" class="btn-primary full-width-btn" data-act="resume">Resume Edition</button>
+<div class="pause-quick-strip" role="group" aria-label="Quick audio and lamp controls">
+<button id="pause-sfx-toggle" type="button" class="keycap quick-chip" aria-pressed="true" data-act="togglePref" data-arg="sfxEnabled"><svg class="icon" aria-hidden="true"><use href="#ic-sfx"/></svg><span>SFX</span></button>
+<button id="pause-music-toggle" type="button" class="keycap quick-chip" aria-pressed="false" data-act="togglePref" data-arg="musicEnabled"><svg class="icon" aria-hidden="true"><use href="#ic-music"/></svg><span>Music</span></button>
+<button id="pause-lamp-toggle" type="button" class="keycap quick-chip" aria-pressed="false" data-act="toggleTheme"><svg class="icon lamp-icon" aria-hidden="true"><use href="#ic-lamp"/></svg><span>Night</span></button>
+</div>
+<div id="pause-restart-confirm" class="inline-slip slip-danger" hidden>
+<p class="slip-text">Restart this issue? Restarted editions forfeit Clean Ink, Pure Newsprint, and Best Time.</p>
+<div class="slip-actions">
+<button id="pause-restart-cancel" type="button" class="keycap keycap-sm" data-act="hideEl" data-arg="pause-restart-confirm">Keep Current</button>
+<button id="pause-restart-go" type="button" class="keycap keycap-sm keycap-danger" data-act="confirmRestart">Restart Issue</button>
+</div>
+</div>
+<div class="pause-nav-grid">
+<button id="pause-btn-editions" type="button" class="keycap" data-act="openDrawer" data-arg="editions">Switch Edition</button>
+<button id="pause-btn-pressroom" type="button" class="keycap" data-act="openDrawer" data-arg="pressroom">Pressroom</button>
+<button id="pause-btn-restart" type="button" class="keycap" data-act="showEl" data-arg="pause-restart-confirm">Restart Issue</button>
+<button id="pause-btn-cover" type="button" class="keycap" data-act="goToCover">Front Page</button>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<div class="desk-rail" id="desk-rail">
+<div id="landscape-strip" class="landscape-strip" hidden>
+<div id="landscape-active-bar" class="landscape-active-bar">
+<button id="btn-land-edition" type="button" class="keycap land-edition-keycap" aria-haspopup="dialog" aria-controls="drawer-editions" aria-label="Switch edition" data-act="openDrawer" data-arg="editions">
+<svg class="icon land-mode-icon" id="land-mode-icon" aria-hidden="true"><use href="#ic-classic-grid"/></svg>
+<span class="land-ed-text"><span class="land-ed-l1" id="land-ed-l1">CLASSIC ▾</span><span class="land-ed-l2" id="land-ed-l2">Dec 4 · Easy</span></span>
+</button>
+<div id="land-ledger" class="inert-ledger land-ledger">
+<div class="ledger-row1"><span id="land-solved-count" class="tabular">0/81</span><span id="land-vein-wrap" class="vein-pip-wrap" hidden><svg class="icon-vein-pip" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="land-vein-count" class="tabular">0/9</span></span></div>
+<div class="ledger-row2"><span id="land-timer" class="tabular" role="timer" aria-live="off">0:00</span></div>
+</div>
+<button id="btn-land-pause" type="button" class="keycap icon-keycap" aria-label="Pause edition" data-act="pause"><svg class="icon" aria-hidden="true"><use href="#ic-pause"/></svg></button>
+<button id="btn-land-menu" type="button" class="keycap icon-keycap" aria-haspopup="dialog" aria-controls="drawer-pressroom" aria-label="Open Pressroom menu" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg></button>
+</div>
+<div id="landscape-swap-ribbon" class="header-swap-ribbon land-swap-ribbon" hidden>
+<button id="btn-land-swap-reopen" type="button" class="swap-ribbon-main" data-act="reopenHint"><span id="land-swap-text" class="swap-ribbon-text"></span></button>
+<button id="btn-land-swap-close" type="button" class="keycap icon-keycap swap-ribbon-close" aria-label="Dismiss notice" data-act="dismissSwap">✕</button>
+</div>
+<div id="landscape-solved-ribbon" class="solved-ribbon land-solved-ribbon" hidden>
+<div class="solved-ribbon-left">
+<span id="land-solved-stamp" class="solved-stamp" data-stamp-visible="false">EXTRA! SOLVED</span>
+<span id="land-solved-time" class="solved-time tabular">0:00</span>
+</div>
+<button id="btn-land-solved-menu" type="button" class="keycap icon-keycap" aria-haspopup="dialog" aria-controls="drawer-pressroom" aria-label="Open Pressroom menu" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg></button>
+</div>
+</div>
+
+<section id="consult-dock" class="consult-dock" aria-label="Copy-Editor Consult Dock" data-dock-state="IDLE" hidden>
+<div class="consult-head">
+<span id="consult-kicker" class="consult-kicker">COPY-EDITOR NOTE</span>
+<button id="consult-close-btn" type="button" class="keycap icon-keycap" aria-label="Close consult note" data-act="dismissSwap">✕</button>
+</div>
+<div class="consult-prose-scroll"><p id="consult-body" class="consult-body"></p><p id="consult-sub" class="consult-sub" hidden></p></div>
+<div id="consult-actions" class="consult-actions"></div>
+</section>
+
+<div id="whisper-strip" class="whisper-strip open-rule-meta" hidden><span id="whisper-strip-text"></span></div>
+
+<section id="desk-controls" class="desk-controls" role="region" aria-label="Solving controls"></section>
+
+<section id="keepsake-tray" class="keepsake-tray" aria-label="Post-solve keepsake summary" hidden>
+<div id="keepsake-seals-row" class="keepsake-seals-row"></div>
+<button id="keepsake-clipping-btn" type="button" class="keycap keepsake-clipping-btn" data-act="keepsakeClip"><svg class="icon" aria-hidden="true"><use href="#ic-shears"/></svg><span class="keepsake-clip-copy"><span id="keepsake-clip-kicker" class="keepsake-clip-kicker">PRESS CLIPPING</span><span id="keepsake-clip-title" class="keepsake-clip-title">Open Scrapbook &amp; Edition Ledger</span></span></button>
+<div id="keepsake-beat3-row" class="keepsake-beat3-row">
+<button id="keepsake-next-btn" type="button" class="keycap keepsake-next-btn" data-act="keepsakeNext"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="keepsake-next-label">Next Edition</span></button>
+<button id="keepsake-share-btn" type="button" class="keycap" aria-label="Copy Share Card" data-act="keepsakeShare"><svg class="icon" aria-hidden="true"><use href="#ic-share"/></svg><span>Share</span></button>
+<button id="keepsake-new-btn" type="button" class="keycap" data-act="keepsakeNew">New Issue</button>
+</div>
+<div id="keepsake-share-slip" class="inline-slip" hidden>
+<div class="share-slip-head"><span class="consult-kicker">OFFLINE PRESS PROOF CARD</span><button id="keepsake-share-close" type="button" class="keycap keycap-sm" aria-label="Close share card" data-act="hideEl" data-arg="keepsake-share-slip">✕</button></div>
+<textarea id="keepsake-share-text" class="share-textarea" readonly rows="5" aria-label="Spoiler-free share card text"></textarea>
+<div class="slip-actions"><button id="keepsake-share-select" type="button" class="keycap keycap-sm" data-act="selectShare">Select All</button><button id="keepsake-share-copy" type="button" class="keycap keycap-sm btn-primary-sm" data-act="copyShare">Copy Text</button></div>
+</div>
+</section>
+</div>
+</div>
+</div>
+</div>
+
+<div id="victory-flip-stamp" class="victory-flip-stamp" aria-hidden="true" hidden><span class="victory-flip-inner">EXTRA! SOLVED</span></div>
+<div id="drawer-backdrop" class="drawer-backdrop" data-act="closeDrawer" hidden></div>
+
+<aside id="drawer-editions" class="broadsheet-drawer" role="dialog" aria-modal="true" aria-labelledby="editions-title" hidden>
+<div class="drawer-header"><h2 id="editions-title" class="drawer-title">Edition Switcher</h2><button id="btn-close-editions" type="button" class="keycap icon-keycap" aria-label="Close Edition Switcher" data-act="closeDrawer">✕</button></div>
+<div class="drawer-body">
+<div id="editions-confirm-slip" class="inline-slip slip-danger" hidden>
+<p id="editions-confirm-text" class="slip-text"></p>
+<div class="slip-actions"><button id="editions-confirm-keep" type="button" class="keycap keycap-sm" data-act="cancelPending">Keep Draft</button><button id="editions-confirm-go" type="button" class="keycap keycap-sm keycap-danger" data-act="confirmPending">Replace Draft</button></div>
+</div>
+<section class="drawer-section"><h3 class="section-heading">Active Checkpoints (3 Lossless Slots)</h3><div id="editions-slots" class="slots-list"></div></section>
+<section class="drawer-section">
+<h3 class="section-heading">Puzzle Mode</h3>
+<div class="segmented-group" role="group" aria-label="Edition mode">
+<button id="ed-mode-classic" type="button" class="keycap seg-btn" aria-pressed="true" data-act="setEdMode" data-arg="classic"><svg class="icon" aria-hidden="true"><use href="#ic-classic-grid"/></svg><span>Classic</span></button>
+<button id="ed-mode-vein" type="button" class="keycap seg-btn" aria-pressed="false" data-act="setEdMode" data-arg="vein"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span>Thermal Vein</span></button>
+</div>
+<p id="ed-vein-summary" class="field-hint">9 shaded squares form one extra 1–9 group</p>
+</section>
+<section class="drawer-section"><h3 class="section-heading" id="ed-daily-heading">Today's Daily Editions</h3><div id="ed-daily-tiers" class="tier-grid"></div></section>
+<section class="drawer-section">
+<h3 class="section-heading">Fresh Free Issue (Slot 3)</h3>
+<div id="ed-free-tiers" class="tier-grid"></div>
+<button id="ed-intro-alpha-btn" type="button" class="keycap full-width-btn" data-act="openIntroAlpha"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span>Alpha Fault Primer (Intro Easy)</span></button>
+</section>
+<button id="ed-btn-front-page" type="button" class="keycap full-width-btn" data-act="goToCover">Return to Front Page</button>
+</div>
+</aside>
+
+<aside id="drawer-pressroom" class="broadsheet-drawer" role="dialog" aria-modal="true" aria-labelledby="pressroom-title" hidden>
+<div class="drawer-header"><h2 id="pressroom-title" class="drawer-title">The Pressroom</h2><button id="btn-close-pressroom" type="button" class="keycap icon-keycap" aria-label="Close Pressroom" data-act="closeDrawer">✕</button></div>
+<div id="pressroom-wire-banner" class="wire-banner slip-proofread drawer-wire" role="alert" hidden><p id="pressroom-wire-text" class="wire-banner-text"></p><div id="pressroom-wire-actions" class="slip-actions"></div></div>
+
+<div id="pressroom-quick-strip" class="pressroom-quick-strip" role="region" aria-label="Quick audio and lamp controls">
+<div class="quick-audio-row">
+<button id="qs-sfx-toggle" type="button" class="keycap quick-toggle-btn" role="switch" aria-checked="true" aria-label="Sound effects" data-act="togglePref" data-arg="sfxEnabled"><svg class="icon" aria-hidden="true"><use href="#ic-sfx"/></svg><span>SFX</span><span class="sw-state">ON</span></button>
+<div class="pica-slider-wrap"><input id="qs-sfx-slider" class="pica-slider" type="range" min="0" max="100" step="5" value="75" aria-label="Sound effects volume"><span id="qs-sfx-val" class="pica-val tabular">75%</span></div>
+</div>
+<div class="quick-audio-row">
+<button id="qs-music-toggle" type="button" class="keycap quick-toggle-btn" role="switch" aria-checked="false" aria-label="Veranda chamber-jazz music" data-act="togglePref" data-arg="musicEnabled"><svg class="icon" aria-hidden="true"><use href="#ic-music"/></svg><span>Music</span><span class="sw-state">OFF</span></button>
+<div class="pica-slider-wrap"><input id="qs-music-slider" class="pica-slider" type="range" min="0" max="100" step="5" value="40" aria-label="Veranda music volume"><span id="qs-music-val" class="pica-val tabular">40%</span></div>
+</div>
+<button id="qs-lamp-toggle" type="button" class="keycap quick-toggle-btn full-width-btn" role="switch" aria-checked="false" aria-label="Night Lamp theme" data-act="toggleTheme"><svg class="icon lamp-icon" aria-hidden="true"><use href="#ic-lamp"/></svg><span>Night Lamp (Warm Evening Study)</span><span class="sw-state">OFF</span></button>
+</div>
+
+<div class="pressroom-tabs" role="tablist" aria-label="Pressroom sections">
+<button id="tab-settings" type="button" class="keycap tab-btn" role="tab" aria-selected="true" aria-controls="panel-settings" data-act="setTab" data-arg="settings">Desk Settings</button>
+<button id="tab-scrapbook" type="button" class="keycap tab-btn" role="tab" aria-selected="false" aria-controls="panel-scrapbook" data-act="setTab" data-arg="scrapbook">Scrapbook</button>
+<button id="tab-colophon" type="button" class="keycap tab-btn" role="tab" aria-selected="false" aria-controls="panel-colophon" data-act="setTab" data-arg="colophon">How to Play</button>
+</div>
+
+<div class="drawer-body">
+<div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings"></div>
+
+<div id="panel-scrapbook" class="tab-panel" role="tabpanel" aria-labelledby="tab-scrapbook" hidden>
+<div id="scrapbook-back-row" hidden><button id="btn-back-solved" type="button" class="keycap full-width-btn" data-act="closeDrawer">← Back to Solved Board</button></div>
+<section class="drawer-section">
+<div class="scrapbook-head-row"><h3 class="section-heading">Press Clippings Morgue</h3><span id="scrapbook-count-badge" class="tabular section-count">0 / 28</span></div>
+<div id="scrapbook-filters" class="chip-filter-row" role="group" aria-label="Filter Press Clippings">
+<button type="button" class="keycap chip-filter" data-beat="all" aria-pressed="true">All 28</button>
+<button type="button" class="keycap chip-filter" data-beat="1" aria-pressed="false">Beat 1: Geology</button>
+<button type="button" class="keycap chip-filter" data-beat="2" aria-pressed="false">Beat 2: Landmarks</button>
+<button type="button" class="keycap chip-filter" data-beat="3" aria-pressed="false">Beat 3: Civic</button>
+<button type="button" class="keycap chip-filter" data-beat="4" aria-pressed="false">Beat 4: Folklore</button>
+</div>
+<div id="scrapbook-reader" class="scrapbook-reader" hidden></div>
+<div id="scrapbook-grid" class="scrapbook-grid"></div>
+</section>
+<section class="drawer-section">
+<h3 class="section-heading">Separated Edition Ledgers</h3>
+<div class="ledgers-split">
+<div class="ledger-card"><h4 class="ledger-card-title">Classic Editions</h4><dl class="ledger-stats" id="ledger-classic-stats"></dl></div>
+<div class="ledger-card ledger-card-vein"><h4 class="ledger-card-title">Thermal Vein Editions</h4><dl class="ledger-stats" id="ledger-vein-stats"></dl></div>
+</div>
+</section>
+</div>
+
+<div id="panel-colophon" class="tab-panel" role="tabpanel" aria-labelledby="tab-colophon" hidden>
+<section class="drawer-section">
+<h3 class="section-heading">How to Play</h3>
+<div class="rules-cards">
+<article class="rule-card"><h4>1. Classic 9×9 Deduction</h4><p>Fill every row, column, and 3×3 box with digits 1–9 without repeats. Every issue is 100% solvable by pure forward logic—zero guessing required.</p></article>
+<article class="rule-card"><h4>2. Alpha Fault Thermal Vein</h4><p>The 9 chamfered Mineral-Sage squares trace Hot Springs' Alpha Thrust Fault and form one extra 1–9 group crossing all nine 3×3 boxes.</p></article>
+<article class="rule-card"><h4>3. Pencil Notes &amp; Fair Seals</h4><p>Jot 3×3 pencil candidates anytime. Conflict-First circles visible duplicates without peeking at the answer. Earn Clean Ink or Pure Newsprint seals with zero hints or proofreads.</p></article>
+</div>
+</section>
+<section class="drawer-section">
+<h3 class="section-heading">Alpha Fault Field Note (4 Symmetric Bridges)</h3>
+<p class="field-hint">Select any bridge to see how Vein ↔ Line Pointing Pairs intersect.</p>
+<div class="bridge-btns" role="group" aria-label="Alpha Fault bridges">
+<button type="button" class="keycap keycap-sm bridge-btn" data-bridge="r1" aria-pressed="true">R2 Bridge</button>
+<button type="button" class="keycap keycap-sm bridge-btn" data-bridge="r7" aria-pressed="false">R8 Bridge</button>
+<button type="button" class="keycap keycap-sm bridge-btn" data-bridge="c1" aria-pressed="false">C2 Bridge</button>
+<button type="button" class="keycap keycap-sm bridge-btn" data-bridge="c7" aria-pressed="false">C8 Bridge</button>
+</div>
+<div id="field-note-diagram" class="field-note-diagram" aria-describedby="field-note-caption"></div>
+<p id="field-note-caption" class="field-note-caption"></p>
+</section>
+<section class="drawer-section">
+<h3 class="section-heading">Keyboard Reference</h3>
+<dl class="kbd-ref-list">
+<dt>Arrows / Home / End</dt><dd>Move across the 9×9 grid</dd>
+<dt>1–9 · Shift+1–9</dt><dd>Inscribe digit · Toggle pencil note</dd>
+<dt>N · Backspace / 0</dt><dd>Toggle Notes mode · Erase cell</dd>
+<dt>Z / Y · H · C · L</dt><dd>Undo / Redo · Smart Hint · Proofread · Lock digit</dd>
+<dt>P · M · Esc</dt><dd>Pause · Mute · Step back / dismiss</dd>
+</dl>
+</section>
+<section class="drawer-section colophon-box">
+<h3 class="section-heading">Colophon &amp; Credits</h3>
+<p><strong>The Central Avenue Press · Est. 1924 · Heritage Print Edition</strong> is an original Hot Springs Games title set in Hot Springs, Arkansas (Garland County), MIT-licensed and playable completely offline.</p>
+<p>Original woodcut and desk illustrations were created with AI image tools.</p>
+</section>
+</div>
+</div>
+</aside>
+
+<div id="ui-toast" class="ui-toast" aria-hidden="true" hidden></div>
+</div>
+
+<!-- @inline ../assets/manifest.json as ART_MANIFEST -->
+<script type="module" src="main.js"></script>
 </body>
 </html>
