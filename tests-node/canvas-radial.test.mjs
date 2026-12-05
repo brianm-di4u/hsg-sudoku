@@ -123,6 +123,41 @@ test('OD-W1-03: BUDGETS and check-pipeline enforce <= 320/350 KB raw & <= 110 KB
   }
 });
 
+test('OD-W1-03: check-pipeline projectedBundle stays exact-inline & mtime-independent on clean copies/clones and catches unbuilt src growth', () => {
+  const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-sudoku-clean-copy-'));
+  try {
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(copyDir, 'package.json'));
+    fs.copyFileSync(path.join(ROOT, 'index.html'), path.join(copyDir, 'index.html'));
+    fs.cpSync(path.join(ROOT, 'assets'), path.join(copyDir, 'assets'), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'src'), path.join(copyDir, 'src'), { recursive: true });
+
+    // Simulate clean git clone / worktree / directory copy where index.html predates src/*.js by >50ms
+    const staleDate = new Date('2026-12-04T00:00:00Z');
+    const freshDate = new Date('2026-12-04T00:05:00Z');
+    fs.utimesSync(path.join(copyDir, 'index.html'), staleDate, staleDate);
+    fs.utimesSync(path.join(copyDir, 'src/main.js'), freshDate, freshDate);
+
+    const res = runPipelineChecks(copyDir);
+    assert.equal(res.ok, true, `Clean copy check-pipeline failed: ${res.failures.join('; ')}`);
+    assert.equal(res.telemetry.projectedBundle.source, 'exact-inline', 'Clean copy must compute exact-inline in-memory regardless of mtime');
+    assert.equal(res.telemetry.projectedBundle.rawBytes, res.telemetry.indexHtml.rawBytes, 'In-memory bundle must match built index.html byte-for-byte');
+    assert.equal(res.telemetry.projectedBundle.gzipBytes, res.telemetry.indexHtml.gzipBytes, 'In-memory gzip must match built index.html byte-for-byte');
+    assert.ok(res.telemetry.projectedBundle.rawBytes <= BUDGETS.indexHtmlHardBytes);
+    assert.ok(res.telemetry.projectedBundle.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
+
+    // Proves in-memory bundling reads live src/ instead of blindly trusting stale index.html
+    const mainPath = path.join(copyDir, 'src/main.js');
+    fs.appendFileSync(mainPath, `\nconst __unbuiltGrowthProbe = "${'z'.repeat(2048)}";\n`);
+    const grown = runPipelineChecks(copyDir);
+    assert.ok(
+      grown.telemetry.projectedBundle.rawBytes >= res.telemetry.indexHtml.rawBytes + 2000,
+      `Unbuilt src growth must reflect immediately in projectedBundle (${grown.telemetry.projectedBundle.rawBytes} vs ${res.telemetry.indexHtml.rawBytes})`,
+    );
+  } finally {
+    fs.rmSync(copyDir, { recursive: true, force: true });
+  }
+});
+
 // ============================================================================
 // Mock Canvas 2D Harness (records every draw call, canvas allocation, eviction,
 // and shadowBlur access in pure Node without Chromium)

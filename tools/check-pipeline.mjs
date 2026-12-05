@@ -121,62 +121,120 @@ function blankCommentsAndStrings(code, keepStrings = false) {
   return out;
 }
 
-function compactJsApprox(code) {
-  // Fast pure-Node comment & token-whitespace compactor matching inline.mjs compactJs (Ruling 1 telemetry).
-  let out = '';
-  let prevCh = '\n';
-  let pendingSpace = false;
-  const isWord = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$';
-  for (let i = 0; i < code.length;) {
-    const ch = code[i];
-    if (ch === '"' || ch === "'" || ch === '`') {
-      const end = skipQuoted(code, i);
-      if (pendingSpace && isWord(prevCh)) out += ' ';
-      out += code.slice(i, end);
-      prevCh = code[end - 1];
-      pendingSpace = false;
-      i = end;
-      continue;
+function skipRegex(code, i) {
+  let inClass = false;
+  for (i++; i < code.length; i++) {
+    const c = code[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '\n') return i;
+    if (c === '[') inClass = true;
+    else if (c === ']') inClass = false;
+    else if (c === '/' && !inClass) {
+      i++;
+      while (i < code.length && /[a-z]/i.test(code[i])) i++;
+      return i;
     }
-    if (ch === '/' && code[i + 1] === '/') {
+  }
+  return code.length;
+}
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'delete', 'void', 'typeof', 'in', 'instanceof',
+  'new', 'yield', 'await', 'of', 'else', 'do',
+]);
+const CTRL_PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
+const IDENT_CHAR = /[\w$]/;
+const NO_ASI_AFTER = new Set([
+  '{', '(', '[', ',', ';', ':', '?', '=', '+=', '-=', '*=', '/=', '%=', '&&=', '||=', '??=', '**=',
+  '=>', '&&', '||', '??', '==', '!=', '===', '!==', '<', '>', '<=', '>=', '<<', '>>', '>>>',
+  '&', '|', '^', '*', '/', '%', '**', '.', '?.', '...', '!', '~',
+]);
+const NO_ASI_BEFORE = new Set([')', ']', '}', ',', ';', ':', '?', '&&', '||', '??', '?.', '.']);
+const BLOCK_CONT_KEYWORDS = new Set(['else', 'catch', 'finally']);
+
+function compactJsExact(code) {
+  let out = '';
+  let prevKind = 'punct';
+  let prevVal = '';
+  let hadNewline = false;
+  const parenStack = [];
+  let lastWasCtrlKw = false;
+
+  const needSpace = (nextKind, nextVal) => {
+    if (!out || out.endsWith('\n')) return false;
+    if ((prevKind === 'word' || prevKind === 'num') && (nextKind === 'word' || nextKind === 'num')) return true;
+    if (prevVal === '+' && nextVal.startsWith('+')) return true;
+    if (prevVal === '-' && nextVal.startsWith('-')) return true;
+    if (prevKind === 'incdec' && (nextVal.startsWith('+') || nextVal.startsWith('-'))) return true;
+    if (prevVal === '/' && (nextVal.startsWith('/') || nextVal.startsWith('*'))) return true;
+    if (prevKind === 'word' && nextKind === 'regex') return true;
+    return false;
+  };
+  const emit = (kind, val) => {
+    if ((prevVal === ',' || prevVal === ';') && val === '}') out = out.slice(0, -1);
+    let emittedNl = false;
+    if (hadNewline && out && !out.endsWith('\n')) {
+      const skipNl = NO_ASI_AFTER.has(prevVal) || NO_ASI_BEFORE.has(val) || (prevVal === '}' && BLOCK_CONT_KEYWORDS.has(val));
+      if (!skipNl) { out += '\n'; emittedNl = true; }
+    }
+    if (!emittedNl && needSpace(kind, val)) out += ' ';
+    out += val;
+    prevKind = kind;
+    prevVal = val;
+    hadNewline = false;
+  };
+  const canStartRegex = () => !out || (prevKind === 'word' ? REGEX_PRECEDING_KEYWORDS.has(prevVal) : (prevKind === 'closeCtrlParen' || prevKind === 'punct'));
+
+  for (let i = 0; i < code.length;) {
+    const c = code[i];
+    if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
+    if (c === '\n') { hadNewline = true; i++; continue; }
+    if (c === '/' && code[i + 1] === '/') {
       const nl = code.indexOf('\n', i + 2);
       if (nl < 0) break;
-      i = nl;
-      continue;
+      hadNewline = true; i = nl + 1; continue;
     }
-    if (ch === '/' && code[i + 1] === '*') {
-      const close = code.indexOf('*/', i + 2);
-      if (close < 0) break;
-      i = close + 2;
-      pendingSpace = true;
-      continue;
+    if (c === '/' && code[i + 1] === '*') {
+      const end = code.indexOf('*/', i + 2);
+      if (end < 0) break;
+      if (code.slice(i + 2, end).includes('\n')) hadNewline = true;
+      i = end + 2; continue;
     }
-    if (ch === '\r') { i++; continue; }
-    if (ch === '\n') {
-      if (prevCh !== '\n' && prevCh !== '{' && prevCh !== '(' && prevCh !== '[' && prevCh !== ',' && prevCh !== ';') {
-        out += '\n';
-        prevCh = '\n';
+    if (c === '"' || c === "'" || c === '`') {
+      const end = skipQuoted(code, i);
+      emit('str', code.slice(i, end)); lastWasCtrlKw = false; i = end; continue;
+    }
+    if (c === '/' && canStartRegex()) {
+      const end = skipRegex(code, i);
+      emit('regex', code.slice(i, end)); lastWasCtrlKw = false; i = end; continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = i + 1;
+      while (j < code.length && IDENT_CHAR.test(code[j])) j++;
+      const word = code.slice(i, j);
+      emit('word', word); lastWasCtrlKw = CTRL_PAREN_KEYWORDS.has(word); i = j; continue;
+    }
+    if ((c >= '0' && c <= '9') || (c === '.' && code[i + 1] >= '0' && code[i + 1] <= '9')) {
+      let j = i + 1;
+      while (j < code.length && /[\w.$]/.test(code[j])) {
+        if ((code[j] === 'e' || code[j] === 'E') && (code[j + 1] === '+' || code[j + 1] === '-')) j += 2;
+        else j++;
       }
-      pendingSpace = false;
-      i++;
-      continue;
+      emit('num', code.slice(i, j)); lastWasCtrlKw = false; i = j; continue;
     }
-    if (ch === ' ' || ch === '\t') {
-      pendingSpace = true;
-      i++;
-      continue;
+    const two = code.slice(i, i + 2);
+    const three = code.slice(i, i + 3);
+    if (three === '===' || three === '!==' || three === '>>>' || three === '...' || three === '??=' || three === '&&=' || three === '||=' || three === '**=') {
+      emit('punct', three); lastWasCtrlKw = false; i += 3; continue;
     }
-    if (pendingSpace && (
-      (isWord(prevCh) && isWord(ch)) ||
-      (prevCh === '+' && ch === '+') ||
-      (prevCh === '-' && ch === '-') ||
-      (prevCh === '/' && (ch === '/' || ch === '*'))
-    )) {
-      out += ' ';
+    if (two === '++' || two === '--') { emit('incdec', two); lastWasCtrlKw = false; i += 2; continue; }
+    if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||' || two === '??' || two === '=>' || two === '?.' || two === '**' || two === '<<' || two === '>>' || two === '+=' || two === '-=' || two === '*=' || two === '/=' || two === '%=' || two === '&=' || two === '|=' || two === '^=') {
+      emit('punct', two); lastWasCtrlKw = false; i += 2; continue;
     }
-    out += ch;
-    prevCh = ch;
-    pendingSpace = false;
+    if (c === '(') { parenStack.push(lastWasCtrlKw); emit('punct', c); lastWasCtrlKw = false; }
+    else if (c === ')') { emit(parenStack.pop() ? 'closeCtrlParen' : 'closeParen', c); lastWasCtrlKw = false; }
+    else if (c === ']') { emit('closeBracket', c); lastWasCtrlKw = false; }
+    else { emit('punct', c); lastWasCtrlKw = false; }
     i++;
   }
   return out;
@@ -189,6 +247,231 @@ function compactCssApprox(css) {
     .replace(/\s*([{};,>])\s*/g, '$1')
     .replace(/;}/g, '}')
     .trim();
+}
+
+function declaredExportNames(code, i) {
+  const names = [];
+  let depth = 0, expectName = true, last = '';
+  while (i < code.length) {
+    if (expectName) {
+      const m = /^\s*([\w$]+|\{[^{}]*\}|\[[^[\]]*\])/.exec(code.slice(i, i + 4000));
+      if (!m) break;
+      const p = m[1];
+      if (p[0] === '{' || p[0] === '[') {
+        for (let part of p.slice(1, -1).split(',')) {
+          part = part.trim().replace(/^\.\.\./, '').split('=')[0].trim();
+          if (p[0] === '{' && part.includes(':')) part = part.split(':')[1].trim();
+          if (part && /^[\w$]+$/.test(part)) names.push(part);
+        }
+      } else names.push(p);
+      i += m[0].length; expectName = false; last = 'x'; continue;
+    }
+    const c = code[i];
+    if (c === '"' || c === "'" || c === '`') { i = skipQuoted(code, i); last = 'x'; continue; }
+    if (c === '/' && code[i + 1] === '/') { const e = code.indexOf('\n', i); i = e < 0 ? code.length : e; continue; }
+    if (c === '/' && code[i + 1] === '*') { const e = code.indexOf('*/', i + 2); i = e < 0 ? code.length : e + 2; continue; }
+    if (c === '\\') { i += 2; continue; }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && c === ',') expectName = true;
+    else if (depth === 0 && c === ';') break;
+    else if (depth === 0 && c === '\n') {
+      const next = (/\S/.exec(code.slice(i, i + 200)) || [''])[0];
+      if (!/[,=+\-*/%&|^<>?:([{.!~]/.test(last) && !/[,.?:+\-*/%&|^=<>]/.test(next)) break;
+    }
+    if (!/\s/.test(c)) last = c;
+    i++;
+  }
+  return names;
+}
+
+function treeShakeModuleExact(code, keptExports) {
+  let out = code;
+  for (let pass = 0; pass < 64; pass++) {
+    let changed = false;
+    const blanked = blankCommentsAndStrings(out, false);
+    let depth = 0;
+    const lineDepths = new Map();
+    for (let i = 0; i < blanked.length; i++) {
+      if (i === 0 || blanked[i - 1] === '\n') lineDepths.set(i, depth);
+      if (blanked[i] === '{') depth++;
+      else if (blanked[i] === '}') depth--;
+    }
+    const re = /^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\(/gm;
+    let m;
+    while ((m = re.exec(blanked)) !== null) {
+      if (lineDepths.get(m.index) !== 0) continue;
+      const name = m[1];
+      if (keptExports.has(name)) continue;
+      const refs = out.match(new RegExp(`\\b${name}\\b`, 'g'));
+      if (!refs || refs.length !== 1) continue;
+      let pDepth = 1, pIdx = m.index + m[0].length;
+      while (pIdx < blanked.length && pDepth > 0) {
+        if (blanked[pIdx] === '(') pDepth++;
+        else if (blanked[pIdx] === ')') pDepth--;
+        pIdx++;
+      }
+      const braceOpen = blanked.indexOf('{', pIdx);
+      if (braceOpen < 0) continue;
+      let d = 0, end = -1;
+      for (let i = braceOpen; i < blanked.length; i++) {
+        if (blanked[i] === '{') d++;
+        else if (blanked[i] === '}') { d--; if (d === 0) { end = i + 1; break; } }
+      }
+      if (end > m.index) { out = out.slice(0, m.index) + out.slice(end); changed = true; break; }
+    }
+    if (changed) continue;
+    const cRe = /^const\s+([\w$]+)\s*=\s*(?:Object\.freeze\(|deepFreeze\(|new Set\(|[\[{'"\d-])/gm;
+    while ((m = cRe.exec(blanked)) !== null) {
+      if (lineDepths.get(m.index) !== 0) continue;
+      const name = m[1];
+      if (keptExports.has(name)) continue;
+      const refs = out.match(new RegExp(`\\b${name}\\b`, 'g'));
+      if (!refs || refs.length !== 1) continue;
+      let dP = 0, dB = 0, dK = 0, end = -1;
+      for (let i = m.index; i < blanked.length; i++) {
+        const ch = blanked[i];
+        if (ch === '(') dP++; else if (ch === ')') dP--;
+        else if (ch === '{') dB++; else if (ch === '}') dB--;
+        else if (ch === '[') dK++; else if (ch === ']') dK--;
+        else if (ch === ';' && dP === 0 && dB === 0 && dK === 0) { end = i + 1; break; }
+      }
+      if (end > m.index) { out = out.slice(0, m.index) + out.slice(end); changed = true; break; }
+    }
+    if (!changed) break;
+  }
+  return out;
+}
+
+// Pure in-memory reproduction of shared/tools/inline.mjs bundling (0 disk writes, 0 mtime checks).
+function buildInlineHtmlInMemory(srcDir, entryHtmlPath) {
+  const readLf = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n?/g, '\n');
+  const safeScript = (s) => s.replace(/<\/script/gi, '<\\/script');
+  const safeStyle = (s) => s.replace(/<\/style/gi, '<\\/style');
+  const inlineCss = (file, seen = new Set()) => {
+    if (seen.has(file) || !fs.existsSync(file)) return '';
+    seen.add(file);
+    const raw = readLf(file).replace(/@import\s+(?:url\()?['"]([^'"]+)['"]\)?\s*;/g, (_, rel) =>
+      inlineCss(path.resolve(path.dirname(file), rel), seen));
+    return compactCssApprox(raw);
+  };
+  const bundleModules = (entryFile) => {
+    const order = [], ids = new Map(), usedExports = new Map();
+    const markUsed = (file, names) => {
+      if (names === '*') { usedExports.set(file, '*'); return; }
+      const cur = usedExports.get(file);
+      if (cur === '*') return;
+      const set = cur || new Set();
+      for (const n of names) set.add(n);
+      usedExports.set(file, set);
+    };
+    markUsed(entryFile, '*');
+    const visit = (file, stack = []) => {
+      if (ids.has(file) || stack.includes(file) || !fs.existsSync(file)) return;
+      const code = readLf(file), deps = [];
+      code.replace(/^\s*import\s+(?:([\s\S]*?)\s+from\s+)?['"]([^'"]+)['"]\s*;?/gm, (_, what, spec) => {
+        if (!spec.startsWith('.')) return;
+        const depFile = path.resolve(path.dirname(file), spec);
+        deps.push(depFile);
+        if (what) {
+          const w = what.trim();
+          if (/^\*\s+as\s+/.test(w)) markUsed(depFile, '*');
+          else {
+            const names = [];
+            const def = w.match(/^([\w$]+)\s*(?:,\s*(\{[\s\S]*\}))?$/);
+            let named = w.startsWith('{') ? w : null;
+            if (def) { names.push('default'); named = def[2] || null; }
+            if (named) {
+              for (const s of named.replace(/[{}]/g, '').split(',').map((x) => x.trim()).filter(Boolean)) {
+                names.push(s.split(/\s+as\s+/)[0].trim());
+              }
+            }
+            markUsed(depFile, names);
+          }
+        }
+      });
+      for (const d of deps) visit(d, [...stack, file]);
+      ids.set(file, '__m' + ids.size);
+      order.push(file);
+    };
+    visit(entryFile);
+    const parts = [];
+    for (const file of order) {
+      const id = ids.get(file);
+      let code = readLf(file);
+      const exportsList = [];
+      code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (_, what, spec) => {
+        const dep = ids.get(path.resolve(path.dirname(file), spec));
+        const out = [];
+        what = what.trim();
+        const ns = what.match(/^\*\s+as\s+([\w$]+)$/);
+        if (ns) return `const ${ns[1]} = ${dep};`;
+        const def = what.match(/^([\w$]+)\s*(?:,\s*(\{[\s\S]*\}))?$/);
+        let named = what.startsWith('{') ? what : null;
+        if (def) { out.push(`const ${def[1]} = ${dep}.default;`); named = def[2] || null; }
+        if (named) {
+          const specs = named.replace(/[{}]/g, '').split(',').map((s) => s.trim()).filter(Boolean)
+            .map((s) => { const [a, b] = s.split(/\s+as\s+/); return b ? `${a.trim()}: ${b.trim()}` : a.trim(); });
+          out.push(`const { ${specs.join(', ')} } = ${dep};`);
+        }
+        return out.join(' ');
+      });
+      code = code.replace(/^\s*import\s+['"]([^'"]+)['"]\s*;?/gm, '');
+      code = code.replace(/^(\s*)export\s+default\s+/m, (_, ws) => { exportsList.push('default: __default'); return `${ws}const __default = `; });
+      code = code.replace(/^(\s*)export\s+(const|let|var)(?=[\s{[])/gm, (m, ws, kw, off, all) => {
+        exportsList.push(...declaredExportNames(all, off + m.length));
+        return `${ws}${kw}`;
+      });
+      code = code.replace(/^(\s*)export\s+(function\s*\*?|async\s+function\s*\*?|class)\s*([\w$]+)/gm, (_, ws, kw, name) => {
+        exportsList.push(name);
+        return `${ws}${kw.trim()} ${name}`;
+      });
+      code = code.replace(/^\s*export\s*\{([^}]*)\}\s*;?/gm, (_, list) => {
+        for (const s of list.split(',').map((x) => x.trim()).filter(Boolean)) {
+          const [a, b] = s.split(/\s+as\s+/);
+          exportsList.push(b ? `${b.trim()}: ${a.trim()}` : a.trim());
+        }
+        return '';
+      });
+      const used = usedExports.get(file);
+      let kept = exportsList;
+      if (used instanceof Set) {
+        kept = exportsList.filter((e) => used.has(e.split(':')[0].trim()));
+        const keptLocal = new Set(kept.map((e) => (e.includes(':') ? e.split(':')[1] : e).trim()));
+        code = treeShakeModuleExact(code, keptLocal);
+      }
+      parts.push(`const ${id}=(()=>{\n${compactJsExact(code)}\nreturn{${kept.join(',')}};\n})();`);
+    }
+    return parts.join('\n');
+  };
+
+  let html = readLf(entryHtmlPath).replace(/>\s*\n+\s*</g, '><');
+  let bundledModule = false;
+  html = html.replace(/<link\s+[^>]*rel=["']stylesheet["'][^>]*>/gi, (tag) => {
+    const href = (tag.match(/href=["']([^"']+)["']/i) || [])[1];
+    if (!href || /^(https?:)?\/\//i.test(href)) return tag;
+    return `<style>\n${safeStyle(inlineCss(path.resolve(srcDir, href)))}\n</style>`;
+  });
+  html = html.replace(/<script\s+([^>]*)src=["']([^"']+)["']([^>]*)><\/script>/gi, (tag, pre, src, post) => {
+    if (/^(https?:)?\/\//i.test(src)) return tag;
+    const file = path.resolve(srcDir, src);
+    if (!fs.existsSync(file)) return tag;
+    if (/type=["']module["']/i.test(pre + post)) {
+      bundledModule = true;
+      return `<script>\n"use strict";\n${safeScript(bundleModules(file))}\n</script>`;
+    }
+    return `<script>\n${safeScript(readLf(file))}\n</script>`;
+  });
+  html = html.replace(/<!--\s*@inline\s+(\S+)\s+as\s+(\w+)(?:\s+(runtime))?\s*-->/g, (_, rel, name) => {
+    const file = path.resolve(srcDir, rel);
+    if (!fs.existsSync(file)) return `<script>const ${name} = {};</script>`;
+    const raw = readLf(file);
+    const value = rel.endsWith('.json') ? JSON.stringify(JSON.parse(raw)) : JSON.stringify(raw.trim());
+    return `<script>const ${name} = ${safeScript(value)};</script>`;
+  });
+  const banner = '<!-- GENERATED by shared/tools/inline.mjs from src/ – edit src/, not this file. -->\n';
+  html = html.replace(/^(<!doctype html>)/i, `$1\n${banner}`);
+  return bundledModule ? Buffer.from(html, 'utf8') : null;
 }
 
 function hexToRgb(hex) {
@@ -394,8 +677,6 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
 
   // --- (2) Compiled index.html Byte Budgets & Per-Subsystem Telemetry ---
   const htmlPath = path.join(rootDir, 'index.html');
-  let exactInlineRaw = null;
-  let exactInlineGzip = null;
   if (!fs.existsSync(htmlPath)) {
     failures.push('index.html missing (run npm.cmd run build)');
   } else {
@@ -424,17 +705,6 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       shellBytes: Math.max(0, rawBytes - styleBytes - manifestInlineBytes - jsBundleBytes),
       srcBytesBySubsystem,
     };
-
-    if (allSrcWired && htmlText.includes('GENERATED by shared/tools/inline.mjs')) {
-      const htmlMtime = fs.statSync(htmlPath).mtimeMs;
-      let maxSrcMtime = fs.existsSync(srcHtmlPath) ? fs.statSync(srcHtmlPath).mtimeMs : 0;
-      for (const f of jsFiles) maxSrcMtime = Math.max(maxSrcMtime, fs.statSync(f).mtimeMs);
-      for (const f of cssFiles) maxSrcMtime = Math.max(maxSrcMtime, fs.statSync(f).mtimeMs);
-      if (htmlMtime + 50 >= maxSrcMtime) {
-        exactInlineRaw = rawBytes;
-        exactInlineGzip = gzipBytes;
-      }
-    }
 
     const softKb = (budgets.indexHtmlSoftBytes / 1024).toFixed(0);
     const hardKb = (budgets.indexHtmlHardBytes / 1024).toFixed(0);
@@ -465,18 +735,23 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     }
   }
 
-  // Ruling-1 projected compacted bundle telemetry: exact inline.mjs output when 100% wired & freshly built,
-  // falling back to compactJsApprox across all src/ modules while partially wired or unbuilt.
+  // Ruling-1 projected compacted bundle telemetry: exact in-memory inline.mjs bundle when 100% wired
+  // (zero disk writes, zero filesystem mtime checks), falling back to compactJsExact when partially wired.
   let projectedRawBytes;
   let projectedGzipBytes;
-  if (exactInlineRaw !== null) {
-    projectedRawBytes = exactInlineRaw;
-    projectedGzipBytes = exactInlineGzip;
+  let projectedSource = 'approx';
+  const exactInMemBuf = allSrcWired && fs.existsSync(srcHtmlPath)
+    ? buildInlineHtmlInMemory(srcDir, srcHtmlPath)
+    : null;
+  if (exactInMemBuf !== null) {
+    projectedRawBytes = exactInMemBuf.length;
+    projectedGzipBytes = zlib.gzipSync(exactInMemBuf, { level: 9 }).length;
+    projectedSource = 'exact-inline';
   } else {
     const projectedJsParts = [];
     for (const absFile of jsFiles) {
       const raw = fs.readFileSync(absFile, 'utf8');
-      projectedJsParts.push(`const __m=(()=>{${compactJsApprox(raw)}})();`);
+      projectedJsParts.push(`const __m=(()=>{${compactJsExact(raw)}})();`);
     }
     const projectedCss = cssFiles.map((f) => compactCssApprox(fs.readFileSync(f, 'utf8'))).join('\n');
     const projectedShell = fs.existsSync(srcHtmlPath) ? fs.readFileSync(srcHtmlPath, 'utf8') : '';
@@ -494,12 +769,16 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     gzipBytes: projectedGzipBytes,
     moduleCount: jsFiles.length,
     allSrcWired,
-    source: exactInlineRaw !== null ? 'exact-inline' : 'approx',
+    source: projectedSource,
     softHeadroomBytes: budgets.indexHtmlSoftBytes - projectedRawBytes,
     hardHeadroomBytes: budgets.indexHtmlHardBytes - projectedRawBytes,
     gzipHeadroomBytes: budgets.indexHtmlGzipHardBytes - projectedGzipBytes,
   };
-  if (exactInlineRaw === null) {
+  const sameAsBuiltHtml = projectedSource === 'exact-inline'
+    && telemetry.indexHtml
+    && projectedRawBytes === telemetry.indexHtml.rawBytes
+    && projectedGzipBytes === telemetry.indexHtml.gzipBytes;
+  if (!sameAsBuiltHtml) {
     if (projectedRawBytes > budgets.indexHtmlHardBytes) {
       warnings.push(
         `Projected all-src compacted bundle ${(projectedRawBytes / 1024).toFixed(2)} KB exceeds ${(budgets.indexHtmlHardBytes / 1024).toFixed(0)} KB hard budget`,
