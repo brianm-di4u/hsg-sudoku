@@ -31,6 +31,7 @@ import {
   getBoxGrainTransform,
   getSmudgeStyle,
   getSurfaceGrainAlpha,
+  resolveMicroNoteStrokeWidth,
 } from '../src/render/offscreen-cache.js';
 import {
   CRUMB_POOL_SIZE,
@@ -38,6 +39,7 @@ import {
   CRUMB_TTL_MS,
   STROKE_POOL_SIZE,
   computeFocusEdgeOutsets,
+  computeMAlphaRimStyle,
   computeNibTuckParams,
   computeSubCellMarksGeometry,
   createBroadsheetCanvas,
@@ -607,4 +609,175 @@ test('W6-S4-01: strict 2 full-board buffers, 0 Hz idle rAF sleep, 0 shadowBlur, 
 
   canvasEngine.dispose();
   assert.equal(canvasEngine.perfStats().totalVramBytes, 0);
+});
+
+// ============================================================================
+// W6-S4-03: Calibrated High-Contrast Hairlines (#786F5D Day / #8E8475 Night),
+//           0.0 HC Board Grain, M_alpha Solid Fill + >=42px Boost, & >=38px Note Boost
+// ============================================================================
+
+test('W6-S4-03: High-Contrast hairlines, M_alpha cell-size boost gating, >=38px micro-note boost & 0.0 grain', () => {
+  // 1. Verify exact calibrated HC hairline tokens & rejection of old inverted WF-5 tokens (#574F41 / #ADA291)
+  assert.equal(PALETTES.daylight.highContrast.grid_hairline, '#786F5D');
+  assert.equal(PALETTES.night_lamp.highContrast.grid_hairline, '#8E8475');
+  assert.notEqual(PALETTES.daylight.highContrast.grid_hairline, '#574F41');
+  assert.notEqual(PALETTES.night_lamp.highContrast.grid_hairline, '#ADA291');
+  assert.equal(MATERIAL_CONFIG.highContrastBoardGrainAlpha, 0.0);
+
+  // 2. Verify M_alpha HC solid fill & +0.35px stroke boost gating across EVERY c in [33..62]
+  for (let c = 33; c <= 62; c++) {
+    const g = computeRadialGeometry(c);
+    const marks = computeSubCellMarksGeometry(c, { isVein: true });
+    const hcStyle = computeMAlphaRimStyle(c, 2, true);
+    const stdStyle = computeMAlphaRimStyle(c, 2, false);
+
+    assert.equal(hcStyle.mode, 'hc_solid', `c=${c}: HC M_alpha must use solid fill`);
+    assert.equal(hcStyle.intactWalls, true);
+    assert.equal(hcStyle.outerInset, g.haloEnd, `c=${c}: HC outer inset stays flush at haloEnd`);
+
+    if (c < 42) {
+      assert.equal(hcStyle.hcBoostPx, 0, `c=${c}: HC M_alpha +0.35px boost MUST be 0 on c < 42px`);
+      assert.equal(hcStyle.innerBound, g.mOut, `c=${c}: HC M_alpha solid fill stays strictly inside m_out on c < 42px`);
+      assert.equal(stdStyle.mode, 'single');
+    } else {
+      assert.equal(hcStyle.hcBoostPx, 0.35, `c=${c}: HC M_alpha +0.35px boost applies strictly on c >= 42px`);
+      assert.ok(Math.abs(hcStyle.innerBound - (g.mOut + 0.35)) < 1e-9);
+      assert.equal(stdStyle.mode, 'double');
+      // Verify HC boosted rim [haloEnd .. m_out + 0.35] still maintains zero overlap with Hint, Conflict & Proofread!
+      assert.ok(marks.hintBrackets.outer >= hcStyle.innerBound - 1e-9, `c=${c}: Vein Hint overlaps HC boosted M_alpha`);
+      const conflictOuterEdge = c * 0.5 - (marks.conflict.rx + marks.conflict.strokeW * 0.5);
+      assert.ok(conflictOuterEdge > hcStyle.innerBound + 1.0, `c=${c}: Conflict oval collides with HC boosted M_alpha`);
+      assert.ok(c - marks.proofread.rightEdge > hcStyle.innerBound, `c=${c}: Proofread caret collides with HC boosted M_alpha`);
+    }
+
+    // 3. Verify 3x3 micro-note +0.20px HC stroke boost gated strictly to c >= 38px
+    const stdNoteW = resolveMicroNoteStrokeWidth(g, { highContrast: false });
+    const hcNoteW = resolveMicroNoteStrokeWidth(g, { highContrast: true });
+    if (c < 38) {
+      assert.equal(hcNoteW, stdNoteW, `c=${c}: HC 3x3 note boost MUST be 0 on 33-37px cells`);
+    } else {
+      assert.ok(Math.abs((hcNoteW - stdNoteW) - 0.20) < 1e-9, `c=${c}: HC 3x3 note +0.20px boost MUST apply on c >= 38px`);
+    }
+  }
+
+  // 4. Verify getSurfaceGrainAlpha returns strictly 0.0 on all HC interior cells in both themes
+  for (const theme of ['daylight', 'night_lamp']) {
+    for (const surf of ['cell_bg', 'cell_vein', 'cell_peer', 'cell_vein_peer', 'cell_match', 'cell_hint_spot', 'cell_hint_dim']) {
+      assert.equal(getSurfaceGrainAlpha(surf, theme, true), 0.0, `HC ${theme}/${surf} must have 0.0 board grain`);
+    }
+    assert.ok(getSurfaceGrainAlpha('sheet_bg', theme, true) > 0, `HC ${theme} sheet_bg margin keeps quiet paper grain`);
+  }
+
+  // 5. End-to-end rendered canvas verification in Daylight HC & Night HC across compact (<38), mid (38-41), and desktop (>=42)
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', highContrast: true, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({
+    createCanvas: harness.createCanvas,
+    rigContext: rig,
+    nowFn: () => rig.animClockMs,
+  });
+
+  // 5a. Compact 320x568 (c=33px < 38px): HC Daylight hairlines #786F5D, 0 grain draws, HC M_alpha evenodd fill, 0 note boost
+  const m33 = computeBoardLayoutMetrics({ width: 320, height: 568, dpr: 2 });
+  assert.equal(m33.cellCss, 33);
+  engine.setLayout(m33);
+  const state = makeBoardState({ selectedCell: M_ALPHA_CENTER_CELL });
+  const settled33 = harness.canvases.find((cv) => cv.width === Math.round(m33.boardPx * m33.effectiveDpr));
+  settled33._ctx.ops.length = 0;
+  engine.setBoardState(state);
+
+  const hcDayHairlines = settled33._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#786F5D');
+  const oldWf5DayHairlines = settled33._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#574F41');
+  const stdDayHairlines = settled33._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === PALETTES.daylight.accents.grid_hairline);
+  assert.equal(hcDayHairlines.length, 12, 'HC Daylight must render all 12 interior hairlines in #786F5D');
+  assert.equal(oldWf5DayHairlines.length, 0, 'Old inverted #574F41 hairline must NEVER be drawn');
+  assert.equal(stdDayHairlines.length, 0, 'Standard hairline must not draw when HC is active');
+
+  const hcDayGrainDraws = settled33._ctx.ops.filter((o) => o.op === 'drawImage' && o.srcW === 256);
+  assert.equal(hcDayGrainDraws.length, 0, 'HC Daylight interior cells must receive 0 rag-fiber grain draws');
+
+  const hcDayMAlphaFills = settled33._ctx.ops.filter((o) => o.op === 'fill' && o.rule === 'evenodd' && o.fillStyle === '#174B32');
+  assert.equal(hcDayMAlphaFills.length, 9, 'HC Daylight must fill all 9 M_alpha chamfer bands solid (#174B32 evenodd)');
+
+  // Verify dynamic Vein Focus stroke stays strictly inside m_out (bandWidth === 1.0px on c=33)
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(0);
+  const veinFocus33 = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === '#174B32');
+  assert.ok(veinFocus33, 'Dynamic Vein focus stroke must render when Vein cell is selected');
+  assert.ok(Math.abs(veinFocus33.lineWidth - 1.0) < 1e-9, `c=33 HC Vein focus lineWidth=${veinFocus33.lineWidth} must stay 1.0px (0px boost)`);
+
+  // Verify live animating note stroke width on c=33 has 0.0 HC boost
+  engine.enqueueNote(2, 5, false, 100, { noStartLoop: true });
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(120);
+  const liveNote33 = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === PALETTES.daylight.highContrast.notes_3x3);
+  assert.ok(liveNote33, 'Live HC note stroke must render in HC Daylight notes color');
+  assert.ok(Math.abs(liveNote33.lineWidth - m33.radial.noteStrokeW) < 1e-9, 'c=33 live note must have 0.0 HC boost');
+
+  // 5b. Mid mobile 375x667 (c=39px: >= 38px note boost ON, < 42px M_alpha boost OFF)
+  const m39 = computeBoardLayoutMetrics({ width: 375, height: 667, dpr: 2 });
+  assert.ok(m39.cellCss >= 38 && m39.cellCss < 42, `expected 38 <= cellCss < 42, got ${m39.cellCss}`);
+  engine.setLayout(m39);
+  engine.enqueueNote(2, 6, false, 200, { noStartLoop: true });
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(220);
+  const liveNote39 = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === PALETTES.daylight.highContrast.notes_3x3);
+  assert.ok(liveNote39);
+  assert.ok(Math.abs(liveNote39.lineWidth - (m39.radial.noteStrokeW + 0.20)) < 1e-9, 'c=39 live note MUST get +0.20px HC boost');
+  const veinFocus39 = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === '#174B32');
+  assert.ok(Math.abs(veinFocus39.lineWidth - 1.0) < 1e-9, 'c=39 HC M_alpha focus MUST still have 0.0 boost (< 42px)');
+
+  // 5c. Desktop Night Lamp HC (c=62px >= 42px): hairlines #8E8475, 0 grain, M_alpha +0.35px boost (#9EE0B9), note +0.20px boost
+  rig.theme = 'night_lamp';
+  const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  assert.ok(m62.cellCss >= 42);
+  engine.setLayout(m62);
+  const settled62 = harness.canvases.find((cv) => cv.width === Math.round(m62.boardPx * m62.effectiveDpr));
+  settled62._ctx.ops.length = 0;
+  engine.setBoardState(state);
+
+  const hcNightHairlines = settled62._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#8E8475');
+  const oldWf5NightHairlines = settled62._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#ADA291');
+  assert.equal(hcNightHairlines.length, 12, 'HC Night Lamp must render all 12 interior hairlines in #8E8475');
+  assert.equal(oldWf5NightHairlines.length, 0, 'Old inverted #ADA291 hairline must NEVER be drawn');
+
+  const hcNightGrainDraws = settled62._ctx.ops.filter((o) => o.op === 'drawImage' && o.srcW === 256);
+  assert.equal(hcNightGrainDraws.length, 0, 'HC Night Lamp interior cells must receive 0 rag-fiber grain draws');
+
+  const hcNightMAlphaFills = settled62._ctx.ops.filter((o) => o.op === 'fill' && o.rule === 'evenodd' && o.fillStyle === '#9EE0B9');
+  assert.equal(hcNightMAlphaFills.length, 9, 'HC Night Lamp must fill all 9 M_alpha chamfer bands solid (#9EE0B9 evenodd)');
+
+  const hcNightGiven = settled62._ctx.ops.filter((o) => o.op === 'fillText' && o.fillStyle === PALETTES.night_lamp.highContrast.given_digit);
+  assert.ok(hcNightGiven.length > 0, 'HC Night Lamp Givens must use highContrast.given_digit');
+
+  engine.enqueueNote(2, 7, false, 300, { noStartLoop: true });
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(320);
+  const veinFocus62 = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === '#9EE0B9');
+  assert.ok(veinFocus62);
+  assert.ok(Math.abs(veinFocus62.lineWidth - 1.35) < 1e-9, `c>=42 HC Night Vein focus lineWidth=${veinFocus62.lineWidth} must equal 1.35px (+0.35px boost)`);
+  const liveNote62 = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === PALETTES.night_lamp.highContrast.notes_3x3);
+  assert.ok(liveNote62);
+  assert.ok(Math.abs(liveNote62.lineWidth - (m62.radial.noteStrokeW + 0.20)) < 1e-9, 'c>=42 HC Night live note MUST get +0.20px boost');
+
+  // 5d. Verify toggling HC -> Standard evicts old micro-note strip and restores standard hairline & grain
+  const matEvictBefore = engine.perfStats().materialCaches.evictionCount;
+  rig.highContrast = false;
+  settled62._ctx.ops.length = 0;
+  engine.setBoardState(state);
+  assert.ok(engine.perfStats().materialCaches.evictionCount > matEvictBefore, 'Toggling HC must evict stale micro-note strip');
+  const stdNightHairlines = settled62._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === PALETTES.night_lamp.accents.grid_hairline);
+  assert.equal(stdNightHairlines.length, 12, 'Disabling HC must restore standard Night Lamp hairline');
+  const stdNightGrain = settled62._ctx.ops.filter((o) => o.op === 'drawImage' && o.srcW === 256);
+  assert.ok(stdNightGrain.length > 0, 'Disabling HC must restore Night Lamp rag-fiber board grain');
+
+  // Verify offscreenCaches micro-note strip glyphStrokeW matches HC gating directly
+  const caches = createOffscreenCaches({ createCanvas: harness.createCanvas });
+  const s33Hc = caches.sync({ metrics: m33, theme: 'daylight', highContrast: true });
+  assert.ok(Math.abs(s33Hc.microStrip.glyphStrokeW - m33.radial.noteStrokeW) < 1e-9);
+  const s39Hc = caches.sync({ metrics: m39, theme: 'daylight', highContrast: true });
+  assert.ok(Math.abs(s39Hc.microStrip.glyphStrokeW - (m39.radial.noteStrokeW + 0.20)) < 1e-9);
+  caches.dispose();
+
+  engine.dispose();
 });

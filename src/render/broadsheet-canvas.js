@@ -51,6 +51,7 @@ import {
   getBoxGrainTransform,
   getSmudgeStyle,
   getSurfaceGrainAlpha,
+  resolveMicroNoteStrokeWidth,
 } from './offscreen-cache.js';
 
 export const STROKE_POOL_SIZE = 8;
@@ -101,6 +102,48 @@ export function computeFocusEdgeOutsets(row, col, radial, lineWidths = { outer: 
     ? Math.min(maxBox, lineWidths.outer)
     : ((row === 2 || row === 5) ? Math.min(maxBox, lineWidths.box) : hair);
   return { left, right, top, bottom, haloEnd: radial.haloEnd };
+}
+
+// Calibrated M_alpha rim LOD & High-Contrast cell-size gating (W6-S4-03 / CD-WF6-04):
+//   - HC solid fill stays strictly inside m_out on c < 42px (0.0px inward expansion)
+//   - HC +0.35px stroke boost is gated strictly to c >= 42px
+export function computeMAlphaRimStyle(cellCss, effectiveDpr = 2, highContrast = false) {
+  const g = computeRadialGeometry(cellCss);
+  const rimBand = g.mOut - g.haloEnd;
+  if (highContrast) {
+    const boost = g.hcMAlphaBoost; // 0.0 for c < 42, 0.35 for c >= 42
+    return {
+      mode: 'hc_solid',
+      outerInset: g.haloEnd,
+      innerBound: g.mOut + boost,
+      bandWidth: rimBand + boost,
+      hcBoostPx: boost,
+      bevel: g.bevel,
+      intactWalls: true,
+    };
+  }
+  if (cellCss < 42 || effectiveDpr < 1.5) {
+    return {
+      mode: 'single',
+      outerInset: g.haloEnd,
+      innerBound: g.mOut,
+      bandWidth: Math.min(DPR_LOD_RULES.radial.mAlphaDpr1SingleStrokePx, rimBand),
+      hcBoostPx: 0,
+      bevel: g.bevel,
+      intactWalls: true,
+    };
+  }
+  return {
+    mode: 'double',
+    outerInset: g.haloEnd,
+    innerBound: g.mOut,
+    outerW: 0.55,
+    innerW: 0.35,
+    bandWidth: rimBand,
+    hcBoostPx: 0,
+    bevel: g.bevel,
+    intactWalls: true,
+  };
 }
 
 // Single-source sub-cell mark coordinates across c in [33..62] (WF-6 Section 3.1).
@@ -536,6 +579,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function resolveColors() {
     const pal = getPalette(rig.theme);
+    const hc = rig.highContrast;
     const fc = rig.forcedColors && forcedColorsPalette ? forcedColorsPalette : null;
     return {
       pal,
@@ -550,16 +594,17 @@ export function createBroadsheetCanvas(options = {}) {
         cell_hint_dim: fc?.cell_hint_dim || pal.surfaces.cell_hint_dim,
         sheet_bg: fc?.sheet_bg || pal.surfaces.sheet_bg,
       },
-      givenDigit: fc?.given_digit || pal.foregrounds.given_digit,
-      playerDigit: fc?.player_digit || pal.foregrounds.player_digit,
-      notesColor: fc?.notes_3x3 || pal.foregrounds.notes_3x3,
+      givenDigit: fc?.given_digit || (hc ? pal.highContrast.given_digit : pal.foregrounds.given_digit),
+      playerDigit: fc?.player_digit || (hc ? pal.highContrast.player_digit : pal.foregrounds.player_digit),
+      notesColor: fc?.notes_3x3 || (hc ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3),
       focusRing: fc?.focus_ring || pal.foregrounds.focus_ring,
       conflictColor: fc?.conflict_first || pal.foregrounds.conflict_first,
       proofreadColor: fc?.proofread_check || pal.foregrounds.proofread_check,
-      veinRim: fc?.m_alpha_vein || pal.foregrounds.m_alpha_vein,
-      veinFocus: fc?.m_alpha_vein_focus || pal.accents.m_alpha_vein_focus,
+      veinRim: fc?.m_alpha_vein || (hc ? pal.highContrast.m_alpha_vein_solid : pal.foregrounds.m_alpha_vein),
+      veinFocus: fc?.m_alpha_vein_focus || (hc ? pal.highContrast.m_alpha_vein_solid : pal.accents.m_alpha_vein_focus),
       hintColor: fc?.smart_hint_proof || pal.foregrounds.smart_hint_proof,
-      hairline: fc?.grid_hairline || pal.accents.grid_hairline,
+      // W6-S4-03 / CD-WF6-04: Calibrated HC hairlines (#786F5D Day / #8E8475 Night)
+      hairline: fc?.grid_hairline || (hc ? pal.highContrast.grid_hairline : pal.accents.grid_hairline),
       boxRule: fc?.grid_box_rule || pal.accents.grid_box_rule,
       crumbFill: fc?.crumb_fill || pal.accents.crumb_fill,
       crumbAlpha: pal.accents.crumb_alpha,
@@ -616,6 +661,7 @@ export function createBroadsheetCanvas(options = {}) {
     offscreenCaches.sync({
       metrics,
       theme: rig.theme,
+      highContrast: rig.highContrast,
       noteColor: colors.notesColor,
       extraNoteStrokePx: 0,
     });
@@ -624,22 +670,22 @@ export function createBroadsheetCanvas(options = {}) {
 
   function buildVeinFocusCompositePath() {
     if (!metrics) return null;
-    const key = `${metrics.cellCss}|${metrics.boardPx}|${metrics.effectiveDpr}`;
+    const style = computeMAlphaRimStyle(metrics.cellCss, metrics.effectiveDpr || 1, rig.highContrast);
+    const key = `${metrics.cellCss}|${metrics.boardPx}|${metrics.effectiveDpr}|${style.outerInset}|${style.innerBound}`;
     if (key === veinFocusPathKey && veinFocusCompositePath) return veinFocusCompositePath;
     if (typeof Path2D !== 'function') {
       veinFocusPathKey = key;
       veinFocusCompositePath = null;
       return null;
     }
-    const g = metrics.radial;
     const c = metrics.cellCss;
-    const centerInset = g.haloEnd + (g.mOut - g.haloEnd) * 0.5;
+    const centerInset = style.outerInset + (style.innerBound - style.outerInset) * 0.5;
     const path = new Path2D();
     for (let i = 0; i < M_ALPHA_CELLS_SORTED.length; i++) {
       const idx = M_ALPHA_CELLS_SORTED[i];
       const ox = metrics.colX[CELL_COL[idx]];
       const oy = metrics.rowY[CELL_ROW[idx]];
-      appendChamferSubpath(path, ox, oy, c, centerInset, g.bevel);
+      appendChamferSubpath(path, ox, oy, c, centerInset, style.bevel);
     }
     veinFocusCompositePath = path;
     veinFocusPathKey = key;
@@ -707,6 +753,7 @@ export function createBroadsheetCanvas(options = {}) {
     const g = metrics.radial;
     const c = metrics.cellCss;
     const dpr = metrics.effectiveDpr || 1;
+    const style = computeMAlphaRimStyle(c, dpr, rig.highContrast);
 
     ctx.save();
     ctx.strokeStyle = strokeColor;
@@ -714,21 +761,27 @@ export function createBroadsheetCanvas(options = {}) {
     ctx.lineJoin = 'miter';
     ctx.lineCap = 'butt';
 
-    // Intact 4-wall chamfered-octagon rim strictly inside [haloEnd .. mOut] (CD-WF6-04).
-    const rimBand = g.mOut - g.haloEnd;
-    if (c < 42 || dpr < 1.5) {
-      // DPR=1 crisp single chamfer or compact mobile single chamfer strictly inside [haloEnd .. mOut]
-      ctx.lineWidth = Math.min(DPR_LOD_RULES.radial.mAlphaDpr1SingleStrokePx, rimBand);
+    // Intact 4-wall chamfered-octagon rim (CD-WF6-04 / W6-S4-03).
+    if (style.mode === 'hc_solid') {
+      // Solid chamfered-octagon band: strictly inside [haloEnd .. mOut] on c < 42,
+      // with +0.35px stroke boost gated strictly to c >= 42.
       ctx.beginPath();
-      appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + rimBand * 0.5, g.bevel);
+      appendChamferSubpath(ctx, ox, oy, c, style.outerInset, style.bevel);
+      appendChamferSubpath(ctx, ox, oy, c, style.innerBound, Math.max(1.5, style.bevel - style.bandWidth * 0.4));
+      ctx.fill('evenodd');
+    } else if (style.mode === 'single') {
+      // DPR=1 crisp single chamfer or compact mobile single chamfer strictly inside [haloEnd .. mOut]
+      ctx.lineWidth = style.bandWidth;
+      ctx.beginPath();
+      appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + (g.mOut - g.haloEnd) * 0.5, g.bevel);
       ctx.stroke();
     } else {
       // Engraved double hairline strictly inside [haloEnd .. mOut] at DPR >= 2
-      ctx.lineWidth = 0.55;
+      ctx.lineWidth = style.outerW;
       ctx.beginPath();
       appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + 0.275, g.bevel);
       ctx.stroke();
-      ctx.lineWidth = 0.35;
+      ctx.lineWidth = style.innerW;
       ctx.beginPath();
       appendChamferSubpath(ctx, ox, oy, c, g.mOut - 0.175, Math.max(1.8, g.bevel - 0.35));
       ctx.stroke();
@@ -812,8 +865,8 @@ export function createBroadsheetCanvas(options = {}) {
     settledCtx.fillStyle = colors.surfaces[surfKey];
     settledCtx.fillRect(ox, oy, c, c);
 
-    // Tier 6b: Toroidal rag-fiber grain with 8 dihedral box turns (0.0 on Daylight cell_hint_dim!)
-    const grainAlpha = getSurfaceGrainAlpha(surfKey, rig.theme);
+    // Tier 6b: Toroidal rag-fiber grain with 8 dihedral box turns (0.0 on Daylight cell_hint_dim & High Contrast!)
+    const grainAlpha = getSurfaceGrainAlpha(surfKey, rig.theme, rig.highContrast);
     if (grainAlpha > 0 && cacheState.ragTile) {
       const boxT = getBoxGrainTransform(CELL_BOX[cellIdx]);
       const tileSz = MATERIAL_CONFIG.grainTileSizePx;
@@ -1107,21 +1160,22 @@ export function createBroadsheetCanvas(options = {}) {
     const sel = boardState.selectedCell ?? -1;
     if (sel < 0 || IS_VEIN_CELL[sel] !== 1) return;
 
-    const g = metrics.radial;
     const c = metrics.cellCss;
+    const style = computeMAlphaRimStyle(c, metrics.effectiveDpr || 1, rig.highContrast);
+    const bandW = style.innerBound - style.outerInset;
     const composite = buildVeinFocusCompositePath();
     ctx.save();
     ctx.strokeStyle = colors.veinFocus;
-    ctx.lineWidth = Math.min(g.mOut - g.haloEnd, 1.0) + 0.5;
+    ctx.lineWidth = bandW;
     ctx.lineJoin = 'miter';
     if (composite) {
       ctx.stroke(composite);
     } else {
-      const centerInset = g.haloEnd + (g.mOut - g.haloEnd) * 0.5;
+      const centerInset = style.outerInset + bandW * 0.5;
       ctx.beginPath();
       for (let i = 0; i < M_ALPHA_CELLS_SORTED.length; i++) {
         const idx = M_ALPHA_CELLS_SORTED[i];
-        appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, centerInset, g.bevel);
+        appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, centerInset, style.bevel);
       }
       ctx.stroke();
     }
@@ -1366,7 +1420,7 @@ export function createBroadsheetCanvas(options = {}) {
     if (anyActiveNote) {
       ctx.save();
       ctx.strokeStyle = colors.notesColor;
-      ctx.lineWidth = g.noteStrokeW;
+      ctx.lineWidth = resolveMicroNoteStrokeWidth(g, { highContrast: rig.highContrast });
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -1617,14 +1671,16 @@ export function createBroadsheetCanvas(options = {}) {
         ctx.strokeRect(1.0, 1.0, bp - 2.0, bp - 2.0);
         countDraw();
       } else if (sw.kind === 'vein9' || sw.kind === 'rung4') {
-        // Mineral-Sage outer-rim survey pulse (0 crossing lines, 0 sparks)
+        // Mineral-Sage outer-rim survey pulse strictly inside M_alpha band (0 crossing lines, 0 sparks)
+        const style = computeMAlphaRimStyle(c, metrics.effectiveDpr || 1, rig.highContrast);
+        const bandW = style.innerBound - style.outerInset;
         ctx.strokeStyle = colors.veinFocus;
-        const g = metrics.radial;
-        const inset = g.haloEnd + (g.mOut - g.haloEnd) * 0.5;
+        ctx.lineWidth = bandW;
+        const inset = style.outerInset + bandW * 0.5;
         ctx.beginPath();
         for (let k = 0; k < M_ALPHA_CELLS_SORTED.length; k++) {
           const idx = M_ALPHA_CELLS_SORTED[k];
-          appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, inset, g.bevel);
+          appendChamferSubpath(ctx, metrics.colX[CELL_COL[idx]], metrics.rowY[CELL_ROW[idx]], c, inset, style.bevel);
         }
         ctx.stroke();
         countDraw();
@@ -1898,6 +1954,7 @@ export function createBroadsheetCanvas(options = {}) {
     offscreenCaches.sync({
       metrics,
       theme: rig.theme,
+      highContrast: rig.highContrast,
       noteColor: colors.notesColor,
       extraNoteStrokePx: 0,
     });

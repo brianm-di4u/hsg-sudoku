@@ -61,9 +61,12 @@ export function getBoxGrainTransform(boxIdx) {
   };
 }
 
-// Hybrid two-tier CVD grain alpha (CD-WF3-03):
-// Daylight hint_dim (#EAE0CA) strictly uses 0.000 (flat matte paper, zero darkening grain).
-export function getSurfaceGrainAlpha(surfaceKey, theme) {
+// Hybrid two-tier CVD grain alpha (CD-WF3-03, W6-S4-03):
+// Daylight hint_dim (#EAE0CA) strictly uses 0.000; High-Contrast interior board uses 0.000.
+export function getSurfaceGrainAlpha(surfaceKey, theme, highContrast = false) {
+  if (highContrast && surfaceKey !== 'sheet_bg') {
+    return MATERIAL_CONFIG.highContrastBoardGrainAlpha; // 0.0
+  }
   if (theme === 'night_lamp') {
     return surfaceKey === 'sheet_bg'
       ? MATERIAL_CONFIG.marginGrainAlphaNight
@@ -238,10 +241,12 @@ export function buildSmudgeDecalAtlas(createCanvas, theme = 'daylight') {
   return canvas;
 }
 
-// Compute effective 3x3 micro-note stroke width (base DPR-snapped stroke; HC +0.20px boost added in W6-S4-03).
+// Compute effective 3x3 micro-note stroke width (W6-S4-03 / CD-WF6-04):
+// High-Contrast +0.20px stroke boost is gated strictly to c >= 38px (0.0px on 33-37px cells).
 export function resolveMicroNoteStrokeWidth(radial, opts = {}) {
   const base = radial.noteStrokeW;
-  return base + (Number(opts.extraStrokePx) || 0);
+  const hcBoost = opts.highContrast ? radial.hcNoteBoost : 0;
+  return base + hcBoost + (Number(opts.extraStrokePx) || 0);
 }
 
 // M-04: 18-glyph DPR-snapped 3x3 micro-note strip (9 digits x 2 variants, zero edge tooth).
@@ -256,7 +261,7 @@ export function buildMicroNoteStrip(createCanvas, metrics, theme = 'daylight', o
   const ctx = canvas.getContext('2d');
   if (!ctx) return { canvas, slotCss, slotPx, glyphStrokeW: radial.noteStrokeW };
 
-  const noteColor = opts.noteColor || pal.foregrounds.notes_3x3;
+  const noteColor = opts.noteColor || (opts.highContrast ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3);
   const strokeW = resolveMicroNoteStrokeWidth(radial, opts);
   const allowCant = metrics.cellCss >= 48;
 
@@ -476,11 +481,11 @@ export function createOffscreenCaches(options = {}) {
     if (canvas && evictCanvas(canvas)) evictionCount++;
   }
 
-  function sync({ metrics, theme = 'daylight', noteColor = null, extraNoteStrokePx = 0 }) {
+  function sync({ metrics, theme = 'daylight', highContrast = false, noteColor = null, extraNoteStrokePx = 0 }) {
     if (!metrics) return getState();
     const dpr = metrics.effectiveDpr || 1;
     const pal = getPalette(theme);
-    const resolvedNoteColor = noteColor || pal.foregrounds.notes_3x3;
+    const resolvedNoteColor = noteColor || (highContrast ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3);
 
     const nextRagKey = `${theme}`;
     if (nextRagKey !== ragKey || !ragTile) {
@@ -496,10 +501,11 @@ export function createOffscreenCaches(options = {}) {
       smudgeKey = nextSmudgeKey;
     }
 
-    const nextMicroKey = `${metrics.cellCss}|${dpr}|${theme}|${resolvedNoteColor}|${extraNoteStrokePx}`;
+    const nextMicroKey = `${metrics.cellCss}|${dpr}|${theme}|${highContrast ? 1 : 0}|${resolvedNoteColor}|${extraNoteStrokePx}`;
     if (nextMicroKey !== microKey || !microStrip) {
       if (microStrip) safeEvict(microStrip.canvas);
       microStrip = buildMicroNoteStrip(createCanvas, metrics, theme, {
+        highContrast,
         noteColor: resolvedNoteColor,
         extraStrokePx: extraNoteStrokePx,
       });
