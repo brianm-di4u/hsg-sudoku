@@ -14,6 +14,15 @@ import {
   packArtDirectory,
   resolveKeyPaperLumaOpts,
 } from '../shared/test-harness/art-pack.mjs';
+import {
+  BEAT_WOODCUT_KEYS,
+  buildBeatFallbackSvg,
+  createArtLoader,
+  isArtDisabled,
+  isSafeVendorCssPath,
+  shouldLoadVeranda,
+} from '../src/render/art-loader.js';
+import { BUDGETS } from '../src/core/config.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -255,4 +264,280 @@ test('W6-S4-02: CLI invocation validates usage error cleanly', () => {
     assert.equal(err.status, 2);
   }
   assert.equal(threw, true);
+});
+
+// --- W3-S3-02: Shipped 6-asset art pack parity, PROMPTS.md provenance, Colophon & art-loader.js ---
+
+function createMockDom() {
+  const byIdMap = new Map();
+  const makeNode = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      className: '',
+      dataset: {},
+      style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+      attrs: {},
+      children: [],
+      hidden: false,
+      isConnected: true,
+      innerHTML: '',
+      textContent: '',
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      hasAttribute(k) { return k in this.attrs; },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      appendChild(child) {
+        this.children.push(child);
+        if (child.id) byIdMap.set(child.id, child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.unshift(child);
+        if (child.id) byIdMap.set(child.id, child);
+        return child;
+      },
+      get firstChild() { return this.children[0] || null; },
+      querySelector(sel) {
+        const match = (n) => {
+          if (sel.startsWith('#')) return n.id === sel.slice(1);
+          if (sel.startsWith('.')) return (n.className || '').split(/\s+/).includes(sel.slice(1));
+          if (sel === 'link[data-hsg-masthead-font]') return n.tagName === 'LINK' && n.dataset.hsgMastheadFont === 'true';
+          return false;
+        };
+        for (const c of this.children) {
+          if (match(c)) return c;
+          const nested = c.querySelector?.(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+    };
+    return node;
+  };
+  const head = makeNode('head');
+  const body = makeNode('body');
+  const shell = makeNode('div');
+  shell.id = 'app-shell';
+  body.appendChild(shell);
+  const slot = makeNode('div');
+  slot.id = 'cover-engraving-slot';
+  const svg = makeNode('svg');
+  svg.className = 'cover-skyline-svg';
+  slot.appendChild(svg);
+  shell.appendChild(slot);
+  const documentElement = makeNode('html');
+  return {
+    documentElement,
+    head,
+    body,
+    shell,
+    slot,
+    svg,
+    createElement: makeNode,
+    getElementById(id) { return byIdMap.get(id) || null; },
+    querySelector(sel) { return head.querySelector(sel) || body.querySelector(sel); },
+  };
+}
+
+test('W3-S3-02: shipped art.json == assets/manifest.json == assets/*.webp parity, <=220 KB & opaquePaperInteriorPx===0', () => {
+  const artSpec = JSON.parse(fs.readFileSync(path.join(ROOT, 'art-src/art.json'), 'utf8'));
+  const manifestBuf = fs.readFileSync(path.join(ROOT, 'assets/manifest.json'));
+  assert.equal(manifestBuf.includes(0x0d), false, 'assets/manifest.json must use LF line endings');
+  const manifest = JSON.parse(manifestBuf.toString('utf8'));
+
+  const expected = {
+    'masthead-engraving': { w: 960, h: 180, maxBytes: 45 * 1024, woodcut: true },
+    'veranda-table': { w: 1024, h: 640, maxBytes: 75 * 1024, woodcut: false },
+    'clip-geology': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
+    'clip-landmarks': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
+    'clip-civic': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
+    'clip-legends': { w: 480, h: 270, maxBytes: 25 * 1024, woodcut: true },
+  };
+
+  const specNames = artSpec.items.map((it) => it.name).sort();
+  const manNames = Object.entries(manifest).filter(([, v]) => v && typeof v === 'object' && 'file' in v).map(([k]) => k).sort();
+  const diskNames = fs.readdirSync(path.join(ROOT, 'assets')).filter((f) => f.endsWith('.webp')).map((f) => f.replace(/\.webp$/, '')).sort();
+  assert.deepEqual(specNames, Object.keys(expected).sort());
+  assert.deepEqual(manNames, specNames);
+  assert.deepEqual(diskNames, specNames);
+
+  let totalBytes = 0;
+  for (const [name, rule] of Object.entries(expected)) {
+    const entry = manifest[name];
+    const diskBytes = fs.statSync(path.join(ROOT, 'assets', entry.file)).size;
+    assert.equal(entry.file, `${name}.webp`);
+    assert.equal(entry.w, rule.w);
+    assert.equal(entry.h, rule.h);
+    assert.equal(entry.bytes, diskBytes, `${name} manifest bytes must equal disk bytes`);
+    assert.ok(diskBytes > 1000 && diskBytes <= rule.maxBytes, `${name} (${diskBytes} B) must be <= ${rule.maxBytes} B`);
+    if (rule.woodcut) {
+      assert.equal(entry.opaquePaperInteriorPx, 0, `${name} must report opaquePaperInteriorPx === 0`);
+    }
+    totalBytes += diskBytes;
+  }
+  assert.ok(totalBytes <= BUDGETS.webpTotalHardBytes, `Total WebP bytes (${totalBytes}) must be <= ${BUDGETS.webpTotalHardBytes}`);
+
+  // Built index.html embeds ART_MANIFEST natively (zero fetch)
+  const builtHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(builtHtml, /const ART_MANIFEST\s*=\s*\{/);
+  assert.match(builtHtml, /"masthead-engraving"/);
+  assert.match(builtHtml, /"veranda-table"/);
+});
+
+test('W3-S3-02: PROMPTS.md provenance, vendor-neutral Colophon (Decisions 4/51/136) & zero raw PNG/JPG staged', () => {
+  const promptsBuf = fs.readFileSync(path.join(ROOT, 'art-src/PROMPTS.md'));
+  assert.equal(promptsBuf.includes(0x0d), false, 'art-src/PROMPTS.md must use LF line endings');
+  const prompts = promptsBuf.toString('utf8');
+  for (const name of ['masthead-engraving', 'veranda-table', 'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends']) {
+    assert.ok(prompts.includes(name), `PROMPTS.md must document ${name}`);
+  }
+  assert.ok(prompts.includes('#FFFFFF'), 'PROMPTS.md must document #FFFFFF studio-white mandate');
+
+  const srcHtml = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
+  const colophonMatch = srcHtml.match(/class="drawer-section colophon-box">[\s\S]*?<\/section>/);
+  assert.ok(colophonMatch, 'Colophon section must exist');
+  const colophon = colophonMatch[0];
+  assert.ok(colophon.includes('Original woodcut and desk illustrations were created with AI image tools.'), 'Colophon must include plain vendor-neutral AI-art credit line');
+  assert.equal(/Midjourney|DALL-?E|Gemini|OpenAI|Google|Stable Diffusion|Flux|finished by hand/i.test(colophon), false, 'Colophon must contain zero AI vendor names or finished-by-hand claim');
+
+  const trackedArt = execFileSync('git', ['ls-files', 'art-src'], { cwd: ROOT, encoding: 'utf8' })
+    .split(/\r?\n/)
+    .filter(Boolean);
+  for (const f of trackedArt) {
+    assert.equal(/\.(png|jpg|jpeg)$/i.test(f), false, `Raw image ${f} must never be tracked in git`);
+  }
+});
+
+test('W3-S3-02: art-loader.js enforces ?art=0 SVG fallback, 0 B veranda firewall, lazy Scrapbook, font gate & <=1500ms idle cap', async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/manifest.json'), 'utf8'));
+  assert.equal(Object.keys(BEAT_WOODCUT_KEYS).length, 4);
+  assert.match(buildBeatFallbackSvg(1), /clip-fallback-svg/);
+  assert.equal(isArtDisabled({ location: { search: '?art=0' } }), true);
+  assert.equal(isArtDisabled({ location: { search: '?art=1' } }), false);
+  assert.equal(isSafeVendorCssPath('vendor/masthead-font.css'), true);
+  assert.equal(isSafeVendorCssPath('vendor/../evil.css'), false);
+  assert.equal(isSafeVendorCssPath('https://cdn.example/f.css'), false);
+
+  // Veranda tabletop firewall helper matrix (CD-WF3-04)
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 1280, forcedColors: false, artDisabled: false, manifest }), true);
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 768, forcedColors: false, artDisabled: false, manifest }), true);
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 767, forcedColors: false, artDisabled: false, manifest }), false);
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 360, forcedColors: false, artDisabled: false, manifest }), false);
+  assert.equal(shouldLoadVeranda({ theme: 'night_lamp', viewportWidth: 1440, forcedColors: false, artDisabled: false, manifest }), false);
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 1440, forcedColors: true, artDisabled: false, manifest }), false);
+  assert.equal(shouldLoadVeranda({ theme: 'daylight', viewportWidth: 1440, forcedColors: false, artDisabled: true, manifest }), false);
+
+  // 1. ?art=0 mode: 0 WebP requests, SVG fallback visible, immediately idle
+  const requestedDisabled = [];
+  class TrackingImageDisabled {
+    set src(v) { requestedDisabled.push(v); }
+  }
+  const dom0 = createMockDom();
+  const loader0 = createArtLoader({
+    document: dom0,
+    window: { location: { search: '?art=0' } },
+    manifest,
+    Image: TrackingImageDisabled,
+  });
+  assert.equal(dom0.documentElement.dataset.mastheadFont, 'hybrid');
+  assert.equal(loader0.isInitialArtSettled(), true);
+  await loader0.loadCoverEngraving(dom0.slot);
+  await loader0.syncTabletop({ theme: 'daylight', viewportWidth: 1440, forcedColors: false, isBoot: true });
+  const reader0 = dom0.createElement('div');
+  loader0.mountBeatWoodcut(reader0, 2);
+  assert.equal(requestedDisabled.length, 0, '?art=0 must issue 0 image requests');
+  assert.equal(dom0.svg.hasAttribute('hidden'), false, '?art=0 must keep inline SVG visible');
+  assert.match(reader0.children[0].innerHTML, /clip-fallback-svg/);
+  loader0.destroy();
+
+  // 2. Normal mode: mobile/Night Lamp 0 B veranda, Daylight >=768 loads veranda, lazy Scrapbook excluded from isIdle()
+  const requested = [];
+  class SyncImage {
+    set src(v) {
+      requested.push(v);
+      this._src = v;
+      queueMicrotask(() => this.onload?.());
+    }
+    decode() { return Promise.resolve(); }
+  }
+  const dom1 = createMockDom();
+  const loader1 = createArtLoader({
+    document: dom1,
+    window: { location: { search: '' } },
+    manifest,
+    Image: SyncImage,
+  });
+
+  // Font gate: absent mastheadFontCss -> 0 <link> tags injected in W3-B04
+  const fontRes0 = loader1.loadMastheadFont({ immediate: true });
+  assert.equal(fontRes0.requested, false);
+  assert.equal(dom1.head.children.length, 0);
+
+  // Mobile (<768px) and Night Lamp desktop -> 0 veranda requests!
+  await loader1.syncTabletop({ theme: 'daylight', viewportWidth: 360, forcedColors: false, isBoot: true });
+  await loader1.syncTabletop({ theme: 'night_lamp', viewportWidth: 1440, forcedColors: false, isBoot: false });
+  assert.equal(requested.includes('assets/veranda-table.webp'), false, 'Mobile and Night Lamp must issue 0 veranda requests');
+
+  // Cover engraving loads & hides inline SVG via real [hidden] attribute (SVGElement has no .hidden property!)
+  const coverOk = await loader1.loadCoverEngraving(dom1.slot);
+  assert.equal(coverOk, true);
+  assert.equal(dom1.svg.hasAttribute('hidden'), true);
+  assert.equal(dom1.slot.querySelector('#cover-engraving-img').className, 'woodcut-img cover-engraving-img');
+
+  // Daylight desktop >=768px loads veranda once, Night Lamp hides it immediately
+  const verandaOk = await loader1.syncTabletop({ theme: 'daylight', viewportWidth: 1280, forcedColors: false, isBoot: false });
+  assert.equal(verandaOk, true);
+  assert.equal(dom1.getElementById('veranda-table-layer').hidden, false);
+  await loader1.syncTabletop({ theme: 'night_lamp', viewportWidth: 1280, forcedColors: false, isBoot: false });
+  assert.equal(dom1.getElementById('veranda-table-layer').hidden, true);
+  assert.equal(requested.filter((u) => u.includes('veranda-table')).length, 1, 'Veranda image decoded at most once');
+
+  // Lazy Scrapbook woodcut: 0 requests until opened; then decodes clip-geology
+  assert.equal(requested.some((u) => u.includes('clip-')), false, 'No clip-* requested on boot');
+  const reader1 = dom1.createElement('div');
+  loader1.mountBeatWoodcut(reader1, 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(requested.includes('assets/clip-geology.webp'), true);
+  assert.equal(reader1.children[0].children[0].className, 'woodcut-img clip-woodcut-img');
+  loader1.destroy();
+
+  // 3. Manifest-gated vendor/masthead-font.css + fraktur attribute + <=1500ms boot idle cap (lazy clip NEVER holds idle)
+  const dom2 = createMockDom();
+  class StalledImage {
+    set src(v) { this._src = v; }
+  }
+  const loader2 = createArtLoader({
+    document: dom2,
+    window: { location: { search: '' } },
+    manifest: {
+      ...manifest,
+      mastheadFontStyle: 'fraktur',
+      mastheadFontFamily: 'Grenze Gotisch',
+      mastheadFontCss: 'vendor/masthead-font.css',
+    },
+    Image: StalledImage,
+    settleTimeoutMs: 40,
+  });
+  assert.equal(dom2.documentElement.dataset.mastheadFont, 'fraktur');
+  const fontRes1 = loader2.loadMastheadFont({ immediate: true });
+  assert.equal(fontRes1.requested, true);
+  assert.equal(dom2.head.children.length, 1);
+  assert.equal(dom2.head.children[0].href, 'vendor/masthead-font.css');
+  dom2.head.children[0].onload();
+  assert.match(dom2.documentElement.style.props['--fd'], /Grenze Gotisch/);
+
+  // Stalled boot cover holds isIdle false initially, then caps at settleTimeoutMs
+  loader2.loadCoverEngraving(dom2.slot);
+  assert.equal(loader2.isInitialArtSettled(), false);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(loader2.isInitialArtSettled(), true, 'Stalled boot art must auto-settle within idle cap');
+
+  // Lazy Scrapbook clip stalled must NEVER hold isInitialArtSettled() false
+  const reader2 = dom2.createElement('div');
+  loader2.mountBeatWoodcut(reader2, 4);
+  assert.equal(loader2.isInitialArtSettled(), true, 'Lazy Scrapbook woodcut must never block isIdle()');
+  loader2.destroy();
 });

@@ -320,7 +320,7 @@ const getFocusableIn = (root) => (root
 export function createBroadsheetUi(deps = {}) {
   const doc = deps.document || (typeof document !== 'undefined' ? document : null);
   const win = deps.window || (typeof window !== 'undefined' ? window : null);
-  const { gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, actions = {} } = deps;
+  const { gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, artLoader, actions = {} } = deps;
 
   if (!doc) {
     return {
@@ -867,6 +867,7 @@ export function createBroadsheetUi(deps = {}) {
     if (!selectedClippingId) { reader.hidden = true; return; }
     const unlocked = (state.unlockedClippings || []).includes(selectedClippingId), beat = getBeatForClipping(selectedClippingId);
     reader.hidden = false; reader.textContent = '';
+    if (unlocked) artLoader?.mountBeatWoodcut?.(reader, beat.beat, { label: '' });
     reader.append(
       makeEl('strong', '', unlocked ? `Clipping #${String(selectedClippingId).padStart(2, '0')} · ${beat.name}` : `Unclipped Silhouette #${String(selectedClippingId).padStart(2, '0')} (${beat.era})`),
       makeEl('p', 'field-hint', unlocked ? 'Collected from a solved edition of The Central Avenue Press.' : 'Solve another Daily or Free Edition to shear this clipping into your scrapbook.'),

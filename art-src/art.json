@@ -1,0 +1,69 @@
+{
+  "quality": 0.80,
+  "items": [
+    {
+      "name": "veranda-table",
+      "src": "raw/veranda-table.jpg",
+      "w": 1024,
+      "h": 640,
+      "fit": "cover",
+      "toneGrade": { "targetRgb": [64, 74, 67], "contrast": 0.72 },
+      "quality": 0.78
+    },
+    {
+      "name": "masthead-engraving",
+      "src": "raw/masthead-engraving.jpg",
+      "w": 960,
+      "h": 180,
+      "fit": "contain",
+      "trim": true,
+      "keyPaperLuma": true,
+      "alphaStep": 25,
+      "quality": 0.78
+    },
+    {
+      "name": "clip-geology",
+      "src": "raw/clip-geology.jpg",
+      "w": 480,
+      "h": 270,
+      "fit": "contain",
+      "trim": true,
+      "keyPaperLuma": true,
+      "alphaStep": 51,
+      "quality": 0.74
+    },
+    {
+      "name": "clip-landmarks",
+      "src": "raw/clip-landmarks.jpg",
+      "w": 480,
+      "h": 270,
+      "fit": "contain",
+      "trim": true,
+      "keyPaperLuma": true,
+      "alphaStep": 32,
+      "quality": 0.76
+    },
+    {
+      "name": "clip-civic",
+      "src": "raw/clip-civic.jpg",
+      "w": 480,
+      "h": 270,
+      "fit": "contain",
+      "trim": true,
+      "keyPaperLuma": true,
+      "alphaStep": 64,
+      "quality": 0.74
+    },
+    {
+      "name": "clip-legends",
+      "src": "raw/clip-legends.jpg",
+      "w": 480,
+      "h": 270,
+      "fit": "contain",
+      "trim": true,
+      "keyPaperLuma": true,
+      "alphaStep": 32,
+      "quality": 0.76
+    }
+  ]
+}

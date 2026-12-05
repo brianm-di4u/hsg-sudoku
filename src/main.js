@@ -9,6 +9,7 @@ import { isVeinMode } from './core/houses.js';
 import { findNextStep } from './core/human-solver.js';
 import { createGameState } from './core/state.js';
 import { computeBoardLayoutMetrics } from './render/layout-metrics.js';
+import { createArtLoader } from './render/art-loader.js';
 import { createBroadsheetCanvas } from './render/broadsheet-canvas.js';
 import { DESK_PHASES, createMotionFsm } from './render/motion-fsm.js';
 import { createWebAudioEngine } from './audio/webaudio-engine.js';
@@ -24,10 +25,11 @@ const gs = createGameState();
 const initialPrefs = gs.getState().prefs;
 const au = createWebAudioEngine({ rigContext, ...initialPrefs });
 const uim = createUiMotion({ rigContext, document: doc, window: win });
+const art = createArtLoader({ document: doc, window: win });
 const rAF = win?.requestAnimationFrame?.bind(win) || null;
 const cAF = win?.cancelAnimationFrame?.bind(win) || null;
 
-let seedValue = 1, currentScreen = 'cover', currentMetrics = null;
+let seedValue = 1, currentScreen = 'cover', currentMetrics = null, hasBootedArt = false;
 let scrubMode = false, rafId = null, uiRafId = null, pendingCanvasCb = null, prevRafTs = -1;
 let resizeHeightTimer = null, lastViewportW = win?.innerWidth || 1280, lastViewportH = win?.innerHeight || 800;
 let idleElapsedMs = 0, visit1WhisperShown = false, rung2Shown = false, lastWoodcutInvert = false, lastFcCanvasBg = null;
@@ -129,9 +131,11 @@ function computeAndApplyLayout(force = false) {
     || next.boardPx !== currentMetrics.boardPx || next.breakpoint !== currentMetrics.breakpoint
     || next.usableW !== currentMetrics.usableW || next.usableH !== currentMetrics.usableH;
   currentMetrics = next; lastViewportW = vw; lastViewportH = vh;
-  if (changed) { updateRigContext({ dpr: next.effectiveDpr }); cv.setLayout(next); ui.syncLayout(next); }
+  if (changed) { updateRigContext({ dpr: next.effectiveDpr }); cv.setLayout(next); ui.syncLayout(next); if (hasBootedArt) syncTabletopArt(false); }
   return currentMetrics;
 }
+
+const syncTabletopArt = (isBoot = false) => art.syncTabletop({ theme: rigContext.theme, viewportWidth: currentMetrics?.viewportWidth || lastViewportW, forcedColors: rigContext.forcedColors, isBoot });
 
 function serializeLayoutMetrics() {
   const m = computeAndApplyLayout(false);
@@ -169,6 +173,7 @@ function applyTheme(nextTheme, persist = true, { tugLamp = false } = {}) {
     doc.body.style.background = forcedColors ? '' : pal.surfaces.sheet_bg;
     doc.body.style.color = forcedColors ? '' : pal.foregrounds.given_digit;
   }
+  if (hasBootedArt) syncTabletopArt(false);
   if (persist) fsm.runSystemBarrier('applyTheme', { theme, forcedColors });
   refreshDesk();
   return theme;
@@ -444,7 +449,7 @@ const ACTS = {
 
 const tryMount = (res) => { if (!res?.needsConfirmation) mountOpenedEdition(); else ui.render(currentScreen); };
 const ui = createBroadsheetUi({
-  document: doc, window: win, gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv,
+  document: doc, window: win, gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, artLoader: art,
   actions: {
     ...ACTS, openDrawer: openDrawerFlow, goToCover: () => goToScene('cover'),
     skipVictory: () => ACTS.skipVictory({ programmatic: false }), onBoardInteraction: handleBoardInteraction,
@@ -512,6 +517,7 @@ function getStateSnapshot() {
     animClockMs: rigContext.animClockMs, audioState: au.getState(), uiMotion: uim.getState(),
     victoryFlip: uim.getVictoryFlipState(), onboardingWhisper: ui.getOnboardingWhisper(),
     controlsOrder: ui.getControlButtonsOrder(), layoutMetrics: serializeLayoutMetrics(), perfStats: cv.perfStats(),
+    artStatus: art.getStatus(),
   };
 }
 
@@ -581,13 +587,17 @@ if (typeof win?.setInterval === 'function') {
 
 applyTheme(initialPrefs.theme, false);
 computeAndApplyLayout(true);
+hasBootedArt = true;
+art.loadCoverEngraving(doc?.getElementById('cover-engraving-slot'));
+syncTabletopArt(true);
+art.loadMastheadFont();
 ui.render('cover');
 
 if (win) {
   win.__game = {
     seed: (n) => { seedValue = Number(n) || 1; return seedValue; },
     getState: getStateSnapshot,
-    isIdle: () => Boolean(fsm.isIdle() && cv.isIdle() && uim.isIdle()),
+    isIdle: () => Boolean(fsm.isIdle() && cv.isIdle() && uim.isIdle() && art.isInitialArtSettled()),
     scene: goToScene,
     setState(spec) {
       if (!spec || typeof spec !== 'object') return getStateSnapshot();

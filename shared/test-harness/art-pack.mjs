@@ -441,6 +441,43 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
         const k = fit === 'cover' ? Math.max(W / src.width, H / src.height) : Math.min(W / src.width, H / src.height);
         const dw = src.width * k, dh = src.height * k;
         g.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
+
+        if (it.toneGrade && Array.isArray(it.toneGrade.targetRgb)) {
+          // Calibrate dry-matte opaque tabletop mean RGB & contrast spread (WF-3 veranda-table <= 18% delta).
+          const imgD = g.getImageData(0, 0, W, H), d = imgD.data;
+          const total = W * H;
+          let sr = 0, sg = 0, sb = 0;
+          for (let i = 0; i < total; i++) { const o = i * 4; sr += d[o]; sg += d[o + 1]; sb += d[o + 2]; }
+          const mr = sr / total, mg = sg / total, mb = sb / total;
+          const [tr, tg, tb] = it.toneGrade.targetRgb;
+          const contrast = Number.isFinite(it.toneGrade.contrast) ? it.toneGrade.contrast : 0.72;
+          for (let i = 0; i < total; i++) {
+            const o = i * 4;
+            const r = Math.round(tr + (d[o] - mr) * contrast);
+            const gr = Math.round(tg + (d[o + 1] - mg) * contrast);
+            const b = Math.round(tb + (d[o + 2] - mb) * contrast);
+            d[o] = r < 0 ? 0 : (r > 255 ? 255 : r);
+            d[o + 1] = gr < 0 ? 0 : (gr > 255 ? 255 : gr);
+            d[o + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+          }
+          g.putImageData(imgD, 0, 0);
+        }
+
+        if (it.alphaStep && it.alphaStep > 1) {
+          // Clean near-zero bilinear dust (a <= 8 -> 0) and quantize smooth woodcut edge alpha for compact VP8L alpha.
+          const step = it.alphaStep;
+          const imgD = g.getImageData(0, 0, W, H), d = imgD.data;
+          for (let i = 0; i < d.length; i += 4) {
+            let a = d[i + 3];
+            if (a <= 8) a = 0;
+            else if (a >= 248) a = 255;
+            else a = Math.min(255, Math.round(a / step) * step);
+            d[i + 3] = a;
+            if (a === 0) { d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; }
+          }
+          g.putImageData(imgD, 0, 0);
+        }
+
         return out.toDataURL('image/webp', q).split(',')[1];
       }, { url, it, q: it.quality || spec.quality || 0.82, lumaOpts });
 
