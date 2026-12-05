@@ -2,16 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createRigContext, updateRigContext } from '../src/core/rig-context.js';
-import { M_ALPHA_CENTER_CELL, VEIN_HOUSE_INDEX } from '../src/core/houses.js';
+import { M_ALPHA_CENTER_CELL, VEIN_HOUSE_INDEX, cellIndex } from '../src/core/houses.js';
+import { createGameState } from '../src/core/state.js';
+import { computeBoardLayoutMetrics } from '../src/render/layout-metrics.js';
 import {
   CANCEL_PRIORITY,
   CELL_STATES,
   DESK_PHASES,
   FSM_TIMING,
   HAND_MODES,
+  INPUT_STYLES,
+  INPUT_TIMING,
+  SELECTION_SOURCES,
+  computeLongPressCharge,
+  computeRepeatIntervalMs,
   createMotionFsm,
   evalVictoryTimeline,
   resolveEffectiveReducedMotion,
+  resolveSameDigitAction,
 } from '../src/render/motion-fsm.js';
 
 function createSpies() {
@@ -532,3 +540,411 @@ test('W4-S2-01: L0 System Barriers, Victory-Pause anti-soft-lock, drawerAutoPaus
   fsm.dispose();
   assert.equal(envSafari.mqlListenerCount(), 0, 'dispose() detaches all media listeners');
 });
+
+// ============================================================================
+// W6-S5-02: selectionSource Auto-Focus Promotion, Same-Digit Truth Table,
+//           Two-Thumb Pointer Isolation & Global Double-Tap Retirement
+// ============================================================================
+
+function createMemoryStorage() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    removeItem: (k) => m.delete(k),
+  };
+}
+
+test('W6-S5-02: selectionSource Visit-1 auto-focus tap promotion (no deselect, no clock arm) & second-tap deselect', () => {
+  const rig = createRigContext({ animClockMs: 100 });
+  const spies = createSpies();
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    onAnnounce: spies.onAnnounce,
+    initialPhase: DESK_PHASES.DESK_READY_MOVE0,
+  });
+
+  // Visit-1 Turn-1 Single auto-focuses cell 14 with selectionSource='auto' (clock remains Move-0!)
+  const af = fsm.setAutoFocus(14);
+  assert.equal(af.selectedCell, 14);
+  assert.equal(af.selectionSource, SELECTION_SOURCES.AUTO);
+  assert.equal(af.armedClock, false);
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_READY_MOVE0);
+
+  // Tap 1 on auto-focused cell 14 (via touch boardPointerDown/Up) -> PROMOTES to 'user' WITHOUT deselecting!
+  fsm.boardPointerDown({ pointerId: 1, cell: 14, pointerType: 'touch' });
+  const tap1 = fsm.boardPointerUp({ pointerId: 1, cell: 14 });
+  assert.equal(tap1.selectedCell, 14, 'W6-S5-02: Tapping auto-focused cell MUST NOT deselect it');
+  assert.equal(tap1.selectionSource, SELECTION_SOURCES.USER);
+  assert.equal(tap1.promotedFromAuto, true);
+  assert.equal(tap1.deselected, false);
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_READY_MOVE0, 'Auto-focus promotion never arms Move-0 clock');
+
+  // Tap 2 on now user-selected cell 14 -> cleanly deselects to -1, unlocking 0 ms unselected Digit-First parity!
+  fsm.boardPointerDown({ pointerId: 2, cell: 14, pointerType: 'touch' });
+  const tap2 = fsm.boardPointerUp({ pointerId: 2, cell: 14 });
+  assert.equal(tap2.selectedCell, -1);
+  assert.equal(tap2.deselected, true);
+  assert.equal(fsm.getSnapshot().selectedCell, -1);
+
+  // Also verify mouse pointerdown promotion on Rung-4 (4,4) auto-focus (no double-toggle on pointerup!)
+  fsm.setAutoFocus(M_ALPHA_CENTER_CELL);
+  const mDown = fsm.boardPointerDown({ pointerId: 3, cell: M_ALPHA_CENTER_CELL, pointerType: 'mouse' });
+  assert.equal(mDown.selectRes.promotedFromAuto, true);
+  assert.equal(mDown.selectRes.selectedCell, M_ALPHA_CENTER_CELL);
+  const mUp = fsm.boardPointerUp({ pointerId: 3, cell: M_ALPHA_CENTER_CELL });
+  assert.equal(mUp.selectedCell, M_ALPHA_CENTER_CELL);
+  assert.equal(mUp.selectionSource, SELECTION_SOURCES.USER);
+  assert.equal(mUp.committedOnDown, true);
+});
+
+test('W6-S5-02: Same-Digit Action Truth Table across all 3 modes (pure + live createGameState integration)', () => {
+  // 1. Pure truth-table assertions
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 5, isGiven: false, pencilMode: false, digitFirstLocked: 0 }).action, 'noop_same_digit');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 5, isGiven: false, pencilMode: false, digitFirstLocked: 5 }).action, 'toggle_erase');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 3, isGiven: false, pencilMode: false, digitFirstLocked: 5 }).action, 'place_digit');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 0, isGiven: false, pencilMode: true, digitFirstLocked: 0 }).action, 'toggle_note');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 3, isGiven: false, pencilMode: true, digitFirstLocked: 0 }).action, 'noop_occupied_cell');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 5, isGiven: true, pencilMode: true, digitFirstLocked: 0 }).action, 'refuse_given');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 5, isGiven: true, pencilMode: false, digitFirstLocked: 0 }).action, 'noop_matching_given');
+  assert.equal(resolveSameDigitAction({ digit: 5, cellDigit: 4, isGiven: true, pencilMode: false, digitFirstLocked: 0 }).action, 'refuse_given');
+
+  // 2. End-to-end integration with real createGameState (R7 hidden own-cell note preservation on Digit-First toggle-erase!)
+  const rig = createRigContext({ animClockMs: 500 });
+  const spies = createSpies();
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+
+  const emptyCell = st0.givens.findIndex((v) => v === 0);
+  const givenCell = st0.givens.findIndex((v) => v !== 0);
+  const givenDigit = st0.givens[givenCell];
+  const otherDigit = (givenDigit % 9) + 1;
+  assert.ok(emptyCell >= 0 && givenCell >= 0);
+
+  // Pick a legal candidate digit for emptyCell (non-peer-blocked)
+  let legalD = 0;
+  for (let d = 1; d <= 9; d++) {
+    const r = game.toggleNote(emptyCell, d);
+    if (r.ok) { legalD = d; game.toggleNote(emptyCell, d); break; }
+  }
+  assert.ok(legalD >= 1);
+
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    gameState: game,
+    onAnnounce: spies.onAnnounce,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  // Mode 3a: Notes ON + empty cell -> toggles candidate ON
+  fsm.selectCell(emptyCell);
+  fsm.togglePencilMode(true);
+  const nOn = fsm.tapDigitPad(legalD);
+  assert.equal(nOn.action, 'toggle_note');
+  assert.equal((game.getState().manualNotes[emptyCell] & (1 << (legalD - 1))) !== 0, true, 'Candidate added');
+
+  // Place digit legalD (Notes OFF) -> keeps hidden note underneath
+  fsm.togglePencilMode(false);
+  const placed = fsm.tapDigitPad(legalD);
+  assert.equal(placed.action, 'place_digit');
+  assert.equal(game.getState().grid[emptyCell], legalD);
+  const undoAfterPlace = game.getState().undoDepth;
+
+  // Mode 1: Cell-First + Notes OFF + matching mutable digit -> IDEMPOTENT NO-OP (zero erase, zero undo frame!)
+  rig.animClockMs = 900; // > 280 ms so not a double-tap
+  const cfSame = fsm.tapDigitPad(legalD);
+  assert.equal(cfSame.action, 'noop_same_digit');
+  assert.equal(game.getState().grid[emptyCell], legalD, 'Cell-First same digit must NOT erase');
+  assert.equal(game.getState().undoDepth, undoAfterPlace);
+
+  // Mode 3b: Notes ON + occupied mutable player cell -> safe non-destructive no-op with #sr-polite feedback!
+  fsm.togglePencilMode(true);
+  spies.announcements.length = 0;
+  const occNote = fsm.tapDigitPad(legalD);
+  assert.equal(occNote.action, 'noop_occupied_cell');
+  assert.equal(game.getState().grid[emptyCell], legalD);
+  assert.equal(spies.announcements.some((a) => a.politeness === 'polite' && /Erase before adding notes/.test(a.msg)), true);
+
+  // Mode 3c: Notes ON + Given cell -> R4 Given refusal!
+  fsm.selectCell(givenCell);
+  const givNote = fsm.tapDigitPad(givenDigit);
+  assert.equal(givNote.action, 'refuse_given');
+  assert.equal(fsm.getCellState(givenCell), CELL_STATES.GIVEN_REFUSE_DETENT);
+
+  // Mode 2: Digit-First [legalD] + Notes OFF + matching mutable cell -> TOGGLE-ERASE (resurfacing hidden R7 note!)
+  fsm.togglePencilMode(false);
+  fsm.selectCell(-1);
+  fsm.tapDigitPad(legalD); // 0 ms unselected lock
+  assert.equal(fsm.getSnapshot().digitFirstLocked, legalD);
+  fsm.boardPointerDown({ pointerId: 10, cell: emptyCell, pointerType: 'touch' });
+  const dfErase = fsm.boardPointerUp({ pointerId: 10, cell: emptyCell });
+  assert.equal(dfErase.action, 'toggle_erase');
+  assert.equal(game.getState().grid[emptyCell], 0, 'Digit-First matching mutable must toggle-erase');
+  assert.equal((game.getState().manualNotes[emptyCell] & (1 << (legalD - 1))) !== 0, true, 'R7 hidden own-cell note resurfaces cleanly');
+
+  // Matching Given in Digit-First -> benign no-op (ZERO refusal!); non-matching Given -> R4 refusal!
+  fsm.setDigitFirstLock(givenDigit, 'test');
+  fsm.clearAudioEvents();
+  fsm.boardPointerDown({ pointerId: 11, cell: givenCell, pointerType: 'touch' });
+  const dfMatchGiv = fsm.boardPointerUp({ pointerId: 11, cell: givenCell });
+  assert.equal(dfMatchGiv.action, 'noop_matching_given');
+  assert.equal(fsm.getAudioEvents().some((e) => e.cueId === 'sfx_given_refusal'), false, 'Matching Given suppresses refusal');
+
+  fsm.setDigitFirstLock(otherDigit, 'test');
+  fsm.boardPointerDown({ pointerId: 12, cell: givenCell, pointerType: 'touch' });
+  const dfOtherGiv = fsm.boardPointerUp({ pointerId: 12, cell: givenCell });
+  assert.equal(dfOtherGiv.action, 'refuse_given');
+  assert.equal(fsm.getAudioEvents().some((e) => e.cueId === 'sfx_given_refusal'), true);
+});
+
+test('W6-S5-02: Global ban on destructive selected-cell 280 ms double-tap & all 4 zero-side-effect Digit-First lock paths', () => {
+  const rig = createRigContext({ animClockMs: 1000 });
+  const spies = createSpies();
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    onAnnounce: spies.onAnnounce,
+    initialPhase: DESK_PHASES.DESK_READY_MOVE0,
+  });
+
+  const givens = new Uint8Array(81);
+  const grid = new Uint8Array(81);
+  givens[0] = 4; grid[0] = 4; // Given 4 at cell 0
+  grid[1] = 3;                 // Mutable 3 at cell 1
+  // Cell 2 is empty (0)
+  grid[3] = 7;                 // Already-matching mutable 7 at cell 3
+  fsm.syncBoardActors({ givens, grid });
+
+  // 1. BANNED: Empty selected cell 2 + 280 ms double-tap (and triple-tap!) on 5 -> NEVER locks Digit-First!
+  fsm.selectCell(2);
+  const eTap1 = fsm.tapDigitPad(5);
+  assert.equal(eTap1.action, 'place_digit');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0);
+  rig.animClockMs = 1120; // 120 ms later <= 280 ms
+  const eTap2 = fsm.tapDigitPad(5);
+  assert.equal(eTap2.action, 'noop_same_digit');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0, 'CD-WF6-08: Destructive empty-cell 280 ms double-tap MUST NOT lock Digit-First');
+  rig.animClockMs = 1220; // 100 ms later (triple tap!)
+  fsm.tapDigitPad(5);
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0, 'Even triple-tap after empty write MUST NOT lock Digit-First');
+
+  // 2. BANNED: Non-matching mutable cell 1 (holds 3) + 280 ms double-tap on 8 -> NEVER locks Digit-First!
+  rig.animClockMs = 2000;
+  fsm.selectCell(1);
+  assert.equal(fsm.tapDigitPad(8).action, 'place_digit');
+  rig.animClockMs = 2120;
+  assert.equal(fsm.tapDigitPad(8).action, 'noop_same_digit');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0, 'CD-WF6-08: Destructive overwrite 280 ms double-tap MUST NOT lock Digit-First');
+
+  // 3. BANNED: Non-matching Given cell 0 (holds 4) + 280 ms double-tap on 9 -> fires refusal, NEVER locks!
+  rig.animClockMs = 3000;
+  fsm.selectCell(0);
+  assert.equal(fsm.tapDigitPad(9).action, 'refuse_given');
+  rig.animClockMs = 3120;
+  assert.equal(fsm.tapDigitPad(9).action, 'refuse_given');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0, 'CD-WF6-08: Non-matching Given double-tap MUST NOT lock Digit-First');
+
+  // 4. PERMITTED: Already-matching mutable cell 3 (holds 7 BEFORE Tap 1) + 280 ms double-tap on 7 -> clean non-destructive lock!
+  rig.animClockMs = 4000;
+  fsm.selectCell(3);
+  const mTap1 = fsm.tapDigitPad(7);
+  assert.equal(mTap1.action, 'noop_same_digit');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0);
+  rig.animClockMs = 4150;
+  const mTap2 = fsm.tapDigitPad(7);
+  assert.equal(mTap2.action, 'lock_digit');
+  assert.equal(mTap2.lockedBy, 'double_tap_matching');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 7);
+
+  // 5. PERMITTED: Already-matching Given cell 0 (holds 4 BEFORE Tap 1) + 280 ms double-tap on 4 -> ZERO Given refusal, clean lock!
+  fsm.setDigitFirstLock(0, 'reset');
+  fsm.clearAudioEvents();
+  rig.animClockMs = 5000;
+  fsm.selectCell(0);
+  const gTap1 = fsm.tapDigitPad(4);
+  assert.equal(gTap1.action, 'noop_matching_given');
+  rig.animClockMs = 5140;
+  const gTap2 = fsm.tapDigitPad(4);
+  assert.equal(gTap2.action, 'lock_digit');
+  assert.equal(gTap2.lockedBy, 'double_tap_matching');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 4);
+  assert.equal(fsm.getAudioEvents().some((e) => e.cueId === 'sfx_given_refusal'), false, 'Matching Given double-tap never fires refusal');
+
+  // 6. All 4 Zero-Side-Effect Digit-First Lock Paths:
+  // Path A: 0 ms unselected single tap (+ reinforcing unselected double-tap)
+  fsm.setDigitFirstLock(0, 'reset');
+  fsm.selectCell(-1);
+  rig.animClockMs = 6000;
+  const u1 = fsm.tapDigitPad(6);
+  assert.equal(u1.lockedBy, 'unselected_tap');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 6);
+  rig.animClockMs = 6150; // within 280 ms without board activity -> stays locked!
+  const u2 = fsm.tapDigitPad(6);
+  assert.equal(u2.lockedBy, 'double_tap_unselected');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 6);
+  rig.animClockMs = 6500; // deliberate tap > 280 ms -> unlocks cleanly
+  assert.equal(fsm.tapDigitPad(6).digitFirstLocked, 0);
+
+  // Path B: >= 320 ms non-destructive long-press with 120..320 ms charge bar on an EMPTY selected cell AND a NON-MATCHING GIVEN (0 board write, 0 clock arm, 0 Given refusal!)
+  const fsmFresh = createMotionFsm({ rigContext: createRigContext({ animClockMs: 100 }), canvas: spies.canvas, audio: spies.audio, onAnnounce: spies.onAnnounce, initialPhase: DESK_PHASES.DESK_READY_MOVE0 });
+  fsmFresh.syncBoardActors({ givens, grid });
+  fsmFresh.selectCell(0); // Given 4 selected at Move-0
+  spies.announcements.length = 0;
+  fsmFresh.controlsPointerDown({ pointerId: 50, controlId: 'digit', digit: 9, x: 10, y: 10, pointerType: 'touch' });
+  // 100 ms held -> inside 120 ms dead-zone (charge === 0)
+  fsmFresh.animAt(200);
+  assert.equal(fsmFresh.getLongPressState().charge, 0);
+  assert.equal(fsmFresh.getLongPressState().activeBar, false);
+  // 220 ms held -> 50% through 120..320 ms charge bar
+  fsmFresh.animAt(320);
+  assert.ok(Math.abs(fsmFresh.getLongPressState().charge - 0.5) < 0.02);
+  assert.equal(fsmFresh.getSnapshot().digitFirstLocked, 0);
+  // 320 ms held -> latches Digit 9 with ZERO board write, ZERO clock arm, ZERO Given refusal!
+  fsmFresh.animAt(420);
+  assert.equal(fsmFresh.getSnapshot().digitFirstLocked, 9);
+  assert.equal(fsmFresh.getSnapshot().deskPhase, DESK_PHASES.DESK_READY_MOVE0, 'Long-press lock MUST NOT arm Move-0 clock');
+  assert.equal(fsmFresh.getAudioEvents().some((e) => e.cueId === 'sfx_given_refusal'), false, 'Long-press on non-matching Given MUST NOT fire refusal');
+  assert.equal(spies.announcements.some((a) => a.politeness === 'polite' && /Digit 9 locked/.test(a.msg)), true);
+  // Lifting finger after long-press MUST NOT trigger a tap write or unlock!
+  const lpUp = fsmFresh.controlsPointerUp({ pointerId: 50 });
+  assert.equal(lpUp.lockedBy, 'long_press');
+  assert.equal(lpUp.mutatesBoard, false);
+  assert.equal(fsmFresh.getSnapshot().digitFirstLocked, 9);
+  assert.equal(computeLongPressCharge(119).charge, 0);
+  assert.equal(computeLongPressCharge(320).locked, true);
+
+  // Path C: 'L' key toggleDigitLock + persistence across Pencil N toggle
+  assert.equal(fsmFresh.togglePencilMode(true).digitFirstLocked, 9, 'Digit-First lock persists across Pencil N toggle');
+  assert.equal(fsmFresh.toggleDigitLock().digitFirstLocked, 0);
+  assert.equal(fsmFresh.toggleDigitLock(2).digitFirstLocked, 2);
+
+  // Path D: Pressroom Input Style ('digit_first' | 'cell_first' | 'smart')
+  fsmFresh.setInputStyle(INPUT_STYLES.CELL_FIRST);
+  assert.equal(fsmFresh.getSnapshot().digitFirstLocked, 0, 'Always Cell-First releases lock');
+  assert.equal(fsmFresh.toggleDigitLock(2).ok, false);
+  fsmFresh.setInputStyle(INPUT_STYLES.DIGIT_FIRST);
+  assert.equal(fsmFresh.tapDigitPad(6).lockedBy, 'always_digit_first');
+  assert.equal(fsmFresh.getSnapshot().digitFirstLocked, 6);
+});
+
+test('W6-S5-02: Independent two-thumb pointer ownership, 12px glide/cancel slop, Hint State-A single-tap & 4-level Esc cascade', () => {
+  const rig = createRigContext({ animClockMs: 1000 });
+  const spies = createSpies();
+  const metrics = computeBoardLayoutMetrics({ width: 375, height: 667, dpr: 2 });
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    onAnnounce: spies.onAnnounce,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  const givens = new Uint8Array(81);
+  const grid = new Uint8Array(81);
+  fsm.syncBoardActors({ givens, grid });
+
+  // 1. Overlapping two-thumb mobile play: boardPointerId=1 & controlsPointerId=2 run simultaneously with zero drops!
+  const c15 = metrics.cellRect[15];
+  const bDown = fsm.boardPointerDown({ pointerId: 1, x: c15.x + 10, y: c15.y + 10, pointerType: 'touch', metrics });
+  assert.equal(bDown.ok, true);
+  assert.equal(bDown.boardPointerId, 1);
+
+  const cDown = fsm.controlsPointerDown({ pointerId: 2, controlId: 'digit', digit: 7, x: 50, y: 50, pointerType: 'touch' });
+  assert.equal(cDown.ok, true);
+  assert.equal(cDown.controlsPointerId, 2);
+  assert.equal(cDown.boardPointerId, 1, 'Right thumb on Digit Pad never clobbers active left thumb on Board');
+  assert.equal(fsm.getSnapshot().depressedControl.digit, 7, 'Frame-1 keycap depress ack active');
+
+  // Left thumb lifts -> selects cell 15 while right thumb remains active on Digit 7
+  const bUp = fsm.boardPointerUp({ pointerId: 1, x: c15.x + 10, y: c15.y + 10, metrics });
+  assert.equal(bUp.selectedCell, 15);
+  assert.equal(fsm.getSnapshot().controlsPointerId, 2);
+
+  // Right thumb lifts -> inscribes 7 into cell 15 immediately!
+  const cUp = fsm.controlsPointerUp({ pointerId: 2 });
+  assert.equal(cUp.action, 'place_digit');
+  assert.equal(cUp.cell, 15);
+  assert.equal(cUp.digit, 7);
+  assert.equal(fsm.shouldIgnoreSyntheticClick(), true, 'Touch pointerup deduplicates synthetic trailing click');
+
+  // Isolated pointercancel: cancelling boardPointerId=3 leaves controlsPointerId=4 completely intact (and vice versa!)
+  fsm.boardPointerDown({ pointerId: 3, cell: 20, pointerType: 'touch' });
+  fsm.controlsPointerDown({ pointerId: 4, controlId: 'undo', x: 10, y: 10, pointerType: 'touch' });
+  const bCan = fsm.boardPointerCancel({ pointerId: 3 });
+  assert.equal(bCan.controlsPointerId, 4);
+  assert.equal(fsm.getSnapshot().boardPointerId, null);
+  assert.equal(fsm.getSnapshot().controlsPointerId, 4);
+  const cCan = fsm.controlsPointerCancel({ pointerId: 4 });
+  assert.equal(cCan.cancelled, true);
+  assert.equal(fsm.getSnapshot().depressedControl, null);
+
+  // 2. 12px touch slop: Cell-First drag glides Focus across Voronoi cells without inscribing; Digit-First drag cancels safely!
+  const c0 = metrics.cellRect[cellIndex(0, 0)];
+  const c2 = metrics.cellRect[cellIndex(0, 2)];
+  fsm.boardPointerDown({ pointerId: 5, x: c0.x + 5, y: c0.y + 5, pointerType: 'touch', metrics });
+  const mvGlide = fsm.boardPointerMove({ pointerId: 5, x: c2.x + 5, y: c2.y + 5, metrics });
+  assert.equal(mvGlide.gliding, true);
+  assert.equal(mvGlide.cell, cellIndex(0, 2));
+  const upGlide = fsm.boardPointerUp({ pointerId: 5, x: c2.x + 5, y: c2.y + 5, metrics });
+  assert.equal(upGlide.glidedToCell, cellIndex(0, 2));
+  assert.equal(upGlide.inscribed, false);
+  assert.equal(fsm.getSnapshot().selectedCell, cellIndex(0, 2));
+
+  // Digit-First drag > 12px cancels inscription safely (0 fat-finger smearing!)
+  fsm.setDigitFirstLock(3, 'test');
+  fsm.boardPointerDown({ pointerId: 6, x: c0.x + 5, y: c0.y + 5, pointerType: 'touch', metrics });
+  const mvDf = fsm.boardPointerMove({ pointerId: 6, x: c0.x + 5 + INPUT_TIMING.touchSlopPx + 4, y: c0.y + 5, metrics });
+  assert.equal(mvDf.cancelledBySlop, true);
+  const upDf = fsm.boardPointerUp({ pointerId: 6, x: c0.x + 25, y: c0.y + 5, metrics });
+  assert.equal(upDf.cancelledBySlop, true);
+  assert.equal(upDf.inscribed, false);
+
+  // Controls drag > 12px cancels press & clears depressed state
+  fsm.controlsPointerDown({ pointerId: 7, controlId: 'digit', digit: 5, x: 20, y: 20, pointerType: 'touch' });
+  assert.equal(fsm.controlsPointerMove({ pointerId: 7, x: 40, y: 20 }).cancelledBySlop, true);
+  assert.equal(fsm.getSnapshot().depressedControl, null);
+  assert.equal(fsm.controlsPointerUp({ pointerId: 7 }).cancelledBySlop, true);
+
+  // 3. Hint State-A Zero-Dead-Click (CD-WF4-04): 1 board tap simultaneously collapses HINT_INSPECT_A -> HINT_INSPECT_B AND acts on cell!
+  fsm.setDigitFirstLock(0, 'reset');
+  fsm.openHintInspect({ stage: 2, compactSheet: true });
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.HINT_INSPECT_A);
+  const hDown = fsm.boardPointerDown({ pointerId: 8, cell: 30, pointerType: 'touch' });
+  assert.equal(hDown.collapsedHintA, true);
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.HINT_INSPECT_B);
+  const hUp = fsm.boardPointerUp({ pointerId: 8, cell: 30 });
+  assert.equal(hUp.selectedCell, 30, 'Single tap in Hint State A collapses AND selects tapped cell');
+
+  // 4. 4-Level Escape Cascade (drawer -> Hint -> Digit-First lock -> selection; NEVER pauses!)
+  fsm.setDigitFirstLock(8, 'test');
+  fsm.openDrawer('editions');
+  assert.equal(fsm.handleEscape().level, 1, 'Esc Level 1 closes drawer & auto-resumes drawerAutoPause');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.HINT_INSPECT_B);
+  assert.equal(fsm.handleEscape().level, 2, 'Esc Level 2 dismisses Hint');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_ACTIVE);
+  assert.equal(fsm.handleEscape().level, 3, 'Esc Level 3 releases Digit-First lock');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 0);
+  assert.equal(fsm.handleEscape().level, 4, 'Esc Level 4 clears cell selection');
+  assert.equal(fsm.getSnapshot().selectedCell, -1);
+  assert.equal(fsm.handleEscape().level, 0, 'Root Esc NEVER triggers PAUSED_CURTAIN');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_ACTIVE);
+
+  // 5. Repeat interval ramps (Arrows 220->65 ms, Undo 320->90 ms) & L0 barrier pointer cleanup
+  assert.equal(computeRepeatIntervalMs('arrow', 0), 220);
+  assert.equal(computeRepeatIntervalMs('arrow', 20), 65);
+  assert.equal(computeRepeatIntervalMs('undo', 0), 320);
+  assert.equal(computeRepeatIntervalMs('undo', 20), 90);
+  fsm.boardPointerDown({ pointerId: 9, cell: 10, pointerType: 'touch' });
+  fsm.controlsPointerDown({ pointerId: 10, controlId: 'hint', x: 0, y: 0, pointerType: 'touch' });
+  fsm.runSystemBarrier('blur');
+  assert.equal(fsm.getSnapshot().boardPointerId, null);
+  assert.equal(fsm.getSnapshot().controlsPointerId, null);
+  assert.equal(fsm.getSnapshot().depressedControl, null);
+});
+
