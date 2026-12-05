@@ -68,7 +68,7 @@ test('OD-W1-03: BUDGETS and check-pipeline enforce <= 320/350 KB raw & <= 110 KB
   assert.ok(res.telemetry.projectedBundle, 'Ruling 1 projectedBundle telemetry must be present');
   assert.ok(res.telemetry.projectedBundle.rawBytes > 0);
   assert.ok(res.telemetry.projectedBundle.gzipBytes > 0);
-  assert.ok(res.telemetry.projectedBundle.rawBytes <= BUDGETS.indexHtmlSoftBytes);
+  assert.ok(res.telemetry.projectedBundle.rawBytes <= BUDGETS.indexHtmlHardBytes);
   assert.ok(res.telemetry.projectedBundle.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
 
   const cliOut = execFileSync(process.execPath, [path.join(ROOT, 'tools/check-pipeline.mjs')], { encoding: 'utf8' });

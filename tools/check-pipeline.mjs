@@ -122,15 +122,19 @@ function blankCommentsAndStrings(code, keepStrings = false) {
 }
 
 function compactJsApprox(code) {
-  // Fast pure-Node comment & indentation compactor approximating inline.mjs compactJs (Ruling 1 telemetry).
+  // Fast pure-Node comment & token-whitespace compactor matching inline.mjs compactJs (Ruling 1 telemetry).
   let out = '';
-  let lineStart = true;
+  let prevCh = '\n';
+  let pendingSpace = false;
+  const isWord = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$';
   for (let i = 0; i < code.length;) {
     const ch = code[i];
     if (ch === '"' || ch === "'" || ch === '`') {
       const end = skipQuoted(code, i);
+      if (pendingSpace && isWord(prevCh)) out += ' ';
       out += code.slice(i, end);
-      lineStart = false;
+      prevCh = code[end - 1];
+      pendingSpace = false;
       i = end;
       continue;
     }
@@ -144,17 +148,35 @@ function compactJsApprox(code) {
       const close = code.indexOf('*/', i + 2);
       if (close < 0) break;
       i = close + 2;
+      pendingSpace = true;
       continue;
     }
     if (ch === '\r') { i++; continue; }
     if (ch === '\n') {
-      if (!lineStart) { out += '\n'; lineStart = true; }
+      if (prevCh !== '\n' && prevCh !== '{' && prevCh !== '(' && prevCh !== '[' && prevCh !== ',' && prevCh !== ';') {
+        out += '\n';
+        prevCh = '\n';
+      }
+      pendingSpace = false;
       i++;
       continue;
     }
-    if (lineStart && (ch === ' ' || ch === '\t')) { i++; continue; }
+    if (ch === ' ' || ch === '\t') {
+      pendingSpace = true;
+      i++;
+      continue;
+    }
+    if (pendingSpace && (
+      (isWord(prevCh) && isWord(ch)) ||
+      (prevCh === '+' && ch === '+') ||
+      (prevCh === '-' && ch === '-') ||
+      (prevCh === '/' && (ch === '/' || ch === '*'))
+    )) {
+      out += ' ';
+    }
     out += ch;
-    lineStart = false;
+    prevCh = ch;
+    pendingSpace = false;
     i++;
   }
   return out;
