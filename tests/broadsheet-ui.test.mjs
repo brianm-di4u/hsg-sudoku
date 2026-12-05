@@ -735,4 +735,163 @@ export const tests = [
       t.expect((await t.state()).selectedCell >= 0, 'Jump to Clash focuses a conflicting cell');
     },
   },
+  {
+    name: 'W6-S4-09 follow-up: Move-0 Pure Proofread guard, openDirectToDesk 0-write boot, >=11px labels, SFX graphite audition & >=60m timer',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle();
+
+      // 1. Move-0 Pure Newsprint Proofread inline confirmation guard (CD-WF6-01, wf-6 §2.2)
+      await t.game('act', 'setPrefs', { pureNewsprint: true });
+      await t.game('newGame', { free: true, mode: 'classic', tier: 'easy' });
+      await t.waitIdle();
+      const pn0 = await t.state();
+      t.equal(pn0.pureNewsprintEligible, true, 'Pure Newsprint Move-0 starts eligible');
+      t.equal(pn0.cleanInkEligible, true, 'Clean Ink starts eligible');
+      t.equal(pn0.proofreadCount, 0, 'proofreadCount starts 0');
+
+      // Clicking Check button opens inline confirmation without reading solution[] or forfeiting seals
+      await t.page.click('#desk-controls [data-ctrl="proofread"]');
+      const promptInfo = await t.page.evaluate(() => {
+        const st = window.__game.getState();
+        const dock = document.getElementById('consult-dock');
+        const body = document.getElementById('consult-body')?.textContent?.trim() || '';
+        const btns = Array.from(document.querySelectorAll('#consult-actions button')).map((b) => b.textContent.trim());
+        return {
+          pendingKind: st.pendingConfirmation?.kind || null,
+          proofreadCount: st.proofreadCount,
+          cleanInk: st.cleanInkEligible,
+          pure: st.pureNewsprintEligible,
+          dockVisible: Boolean(dock && !dock.hidden),
+          body,
+          btns,
+          scrollY: document.documentElement.scrollHeight - window.innerHeight,
+        };
+      });
+      t.equal(promptInfo.pendingKind, 'proofread_pure_newsprint', 'UI Check triggers proofread_pure_newsprint pendingConfirmation');
+      t.equal(promptInfo.dockVisible, true, 'Consult Dock shows Move-0 Pure Newsprint confirmation');
+      t.expect(promptInfo.body.includes('forfeits Clean Ink & Pure Newsprint seals'), `Exact confirmation copy ("${promptInfo.body}")`);
+      t.equal(promptInfo.btns.join('|'), 'Check Board Now|Keep Solving', 'Confirmation exposes Check Board Now & Keep Solving');
+      t.equal(promptInfo.proofreadCount, 0, 'Unconfirmed Check does NOT run Proofread');
+      t.equal(promptInfo.cleanInk && promptInfo.pure, true, 'Unconfirmed Check preserves Clean Ink & Pure Newsprint');
+      t.expect(promptInfo.scrollY <= 1, `Move-0 confirmation causes 0px scroll (sy=${promptInfo.scrollY})`);
+
+      // Clicking [Keep Solving] cancels cleanly preserving seals
+      await t.page.click('#consult-actions button:nth-child(2)');
+      const afterCancel = await t.state();
+      t.equal(afterCancel.pendingConfirmation, null, '[Keep Solving] clears pendingConfirmation');
+      t.equal(afterCancel.proofreadCount, 0, 'Cancel leaves proofreadCount=0');
+      t.equal(afterCancel.cleanInkEligible && afterCancel.pureNewsprintEligible, true, 'Cancel preserves Clean Ink & Pure Newsprint');
+
+      // Pressing C key on desktop opens guard and Escape cancels cleanly
+      if (t.viewport === 'desktop') {
+        await t.page.keyboard.press('c');
+        t.equal((await t.state()).pendingConfirmation?.kind, 'proofread_pure_newsprint', 'Keyboard C opens Pure Proofread confirmation');
+        await t.page.keyboard.press('Escape');
+        t.equal((await t.state()).pendingConfirmation, null, 'Escape cancels Pure Proofread confirmation');
+        t.equal((await t.state()).cleanInkEligible, true, 'Escape cancel preserves Clean Ink');
+      }
+
+      // Clicking Check -> [Check Board Now] executes Proofread & forfeits seals
+      await t.page.click('#desk-controls [data-ctrl="proofread"]');
+      await t.page.click('#consult-actions button:first-child');
+      const afterConfirm = await t.state();
+      t.equal(afterConfirm.pendingConfirmation, null, 'Confirm clears pendingConfirmation');
+      t.equal(afterConfirm.proofreadCount, 1, 'Confirmed Check increments proofreadCount=1');
+      t.equal(afterConfirm.cleanInkEligible, false, 'Confirmed Check forfeits Clean Ink');
+      t.equal(afterConfirm.pureNewsprintEligible, false, 'Confirmed Check forfeits Pure Newsprint');
+      t.expect(afterConfirm.consultDock?.kind === 'PROOFREAD_CLEAN' || afterConfirm.consultDock?.kind === 'PROOFREAD_ERRORS', 'Confirmed Check shows Proofread result');
+      await t.game('act', 'dismissConsult');
+      await t.game('act', 'setPrefs', { pureNewsprint: false });
+
+      // 2. CD-WF5-03 >=11px micro-labels & coarse-pointer .kbd-hint rule
+      const typoAudit = await t.page.evaluate(() => {
+        const fsOf = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? parseFloat(getComputedStyle(el).fontSize) : 0;
+        };
+        const cssText = Array.from(document.querySelectorAll('style')).map((s) => s.textContent).join('\n');
+        return {
+          digitRem: fsOf('#desk-controls .digit-rem'),
+          pauseEyebrow: fsOf('.pause-eyebrow'),
+          keepsakeKicker: fsOf('#keepsake-clip-kicker'),
+          swState: fsOf('#qs-sfx-toggle .sw-state'),
+          kbdHint: fsOf('#desk-controls .kbd-hint'),
+          hasCoarseKbdRule: /@media\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[^}]*\.kbd-hint[^}]*display:\s*none/i.test(cssText),
+        };
+      });
+      t.expect(typoAudit.digitRem >= 11, `CD-WF5-03 .digit-rem >= 11px (${typoAudit.digitRem}px)`);
+      t.expect(typoAudit.pauseEyebrow >= 11, `CD-WF5-03 .pause-eyebrow >= 11px (${typoAudit.pauseEyebrow}px)`);
+      t.expect(typoAudit.keepsakeKicker >= 11, `CD-WF5-03 .keepsake-clip-kicker >= 11px (${typoAudit.keepsakeKicker}px)`);
+      t.expect(typoAudit.swState >= 11, `CD-WF5-03 .sw-state >= 11px (${typoAudit.swState}px)`);
+      t.equal(typoAudit.hasCoarseKbdRule, true, 'CD-WF5-03 coarse-pointer media query hides .kbd-hint');
+      if (t.viewport === 'desktop') {
+        t.expect(typoAudit.kbdHint >= 9.5 && typoAudit.kbdHint <= 10.5, `Desktop .kbd-hint calibrated to 9.5-10px (${typoAudit.kbdHint}px)`);
+      }
+
+      // 3. Pressroom SFX slider auditions with #2 graphite tap (sfx_inscribe_digit) in S5b, never sfx_ui_keycap
+      await t.page.click('#btn-menu');
+      const sfxAudit = await t.page.evaluate(() => {
+        const beforeLen = window.__game.audioTrace().length;
+        const sl = document.getElementById('qs-sfx-slider');
+        sl.value = '85';
+        sl.dispatchEvent(new Event('input', { bubbles: true }));
+        const added = window.__game.audioTrace().slice(beforeLen);
+        return {
+          musicState: window.__game.getState().audioState.musicState,
+          hasGraphiteAudition: added.some((e) => e.cueId === 'sfx_inscribe_digit' && e.auditionTap === true),
+          hasKeycapDoubleTap: added.some((e) => e.cueId === 'sfx_ui_keycap'),
+        };
+      });
+      t.equal(sfxAudit.musicState, 'S5b_AUDIO_AUDITION', 'SFX slider transitions Pause muffle to S5b_AUDIO_AUDITION');
+      t.equal(sfxAudit.hasGraphiteAudition, true, 'SFX slider fires #2 graphite audition tap (sfx_inscribe_digit)');
+      t.equal(sfxAudit.hasKeycapDoubleTap, false, 'SFX slider never fires redundant sfx_ui_keycap');
+      // Also check .clip-era >= 11px inside Scrapbook tab
+      await t.page.click('#tab-scrapbook');
+      const clipEraPx = await t.page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#scrapbook-grid .clip-era')).fontSize));
+      t.expect(clipEraPx >= 11, `CD-WF5-03 .clip-era >= 11px (${clipEraPx}px)`);
+      await t.page.click('#btn-close-pressroom');
+
+      // 4. openDirectToDesk returning-player boot with 0 localStorage writes + >=60m timer formatting (desktop)
+      if (t.viewport === 'desktop') {
+        const draftPick = await t.page.evaluate(() => {
+          const st = window.__game.getState();
+          const cell = st.givens.findIndex((v) => v === 0);
+          return { cell, digit: 1 };
+        });
+        await t.game('act', 'placeDigit', draftPick);
+        await t.game('act', 'setPrefs', { openDirectToDesk: true });
+        // Patch elapsedMs=3,900,000 ms (1:05:00) inside initScript right before boot (after prior pagehide flush) and spy on boot writes
+        await t.page.addInitScript(() => {
+          const raw = localStorage.getItem('hsg-sudoku:save:v1');
+          if (raw) {
+            const doc = JSON.parse(raw);
+            const s = doc.slots && doc.slots[doc.activeSlotIndex];
+            if (s) s.elapsedMs = 3900000;
+            localStorage.setItem('hsg-sudoku:save:v1', JSON.stringify(doc));
+          }
+          window.__bootSetItemCount = 0;
+          const orig = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (...args) {
+            window.__bootSetItemCount += 1;
+            return orig.apply(this, args);
+          };
+        });
+        await t.page.reload({ waitUntil: 'load' });
+        await t.waitIdle();
+        const directBoot = await t.page.evaluate(() => ({
+          screen: window.__game.getState().screen,
+          deskHidden: document.getElementById('broadsheet-desk').hidden,
+          coverHidden: document.getElementById('front-cover').hidden,
+          bootWrites: window.__bootSetItemCount,
+          timerText: document.getElementById('hdr-timer')?.textContent?.trim(),
+        }));
+        t.equal(directBoot.screen, 'desk', 'CD-WF2-09: openDirectToDesk boots returning player directly to Desk');
+        t.equal(directBoot.deskHidden, false, 'Desk visible immediately on openDirectToDesk boot');
+        t.equal(directBoot.coverHidden, true, 'Cover bypassed cleanly on openDirectToDesk boot');
+        t.equal(directBoot.bootWrites, 0, 'Ruling 10: openDirectToDesk boot performs 0 localStorage writes');
+        t.equal(directBoot.timerText, '1:05:00', 'Timer formats >=60m cleanly as 1:05:00');
+      }
+    },
+  },
 ];

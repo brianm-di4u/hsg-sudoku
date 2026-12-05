@@ -223,4 +223,12 @@ test('W6-S4-09: Static CSS & HTML Closed-Door guardrails (CD-WF2-01, CD-WF5-02/0
   assert.match(html, /class="skip-link" href="#grid-overlay"/);
   assert.equal(/https?:\/\//i.test(html), false, 'Zero external URLs in src/index.html');
   assert.equal(/href="vendor\//i.test(html), false, 'Zero static vendor stylesheet links in src/index.html');
+
+  // CD-WF5-03: Zero <11px player-facing CSS micro-labels & 1 Hz timer delegates to formatTimerClock()
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  assert.match(mainJs, /formatTimerClock\(st\.elapsedMs\)/, '1 Hz timer must use formatTimerClock() for >=60m parity');
+  assert.equal(/Math\.floor\(st\.elapsedMs\s*\/\s*60000\)/.test(mainJs), false, 'No inline MM:SS truncation in 1 Hz timer');
+  assert.match(css, /@media\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{\s*\.kbd-hint\s*\{\s*display:\s*none\s*!important\s*\}\s*\}/);
+  const sub11Lines = css.split('\n').filter((line) => /font-size:\s*(?:[0-9]|10(?:\.\d+)?)px\b/.test(line) && !/\.ghost-head\b|\.kbd-hint\b|\.fn-cell\b/.test(line));
+  assert.deepEqual(sub11Lines, [], `CD-WF5-03: unexpected <11px CSS micro-label rules: ${sub11Lines.join(' | ')}`);
 });

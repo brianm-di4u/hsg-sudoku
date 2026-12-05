@@ -14,7 +14,7 @@ import { createBroadsheetCanvas } from './render/broadsheet-canvas.js';
 import { DESK_PHASES, createMotionFsm } from './render/motion-fsm.js';
 import { createWebAudioEngine } from './audio/webaudio-engine.js';
 import { createUiMotion } from './ui/ui-motion.js';
-import { buildForcedColorsCanvasPalette, computeWoodcutInvert, createBroadsheetUi } from './ui/broadsheet-ui.js';
+import { buildForcedColorsCanvasPalette, computeWoodcutInvert, createBroadsheetUi, formatTimerClock } from './ui/broadsheet-ui.js';
 
 const doc = typeof document !== 'undefined' ? document : null;
 const win = typeof window !== 'undefined' ? window : null;
@@ -188,11 +188,14 @@ function pickVisit1SingleCell(state) {
   return -1;
 }
 
+const getTotalSolves = (st) => (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
+const getVeinSolves = (st) => st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
+const finishProofread = (res) => { if (res?.ok) fsm.triggerDiagnostic({ kind: 'proofread', clean: res.clean, cells: res.wrongCells }); refreshDesk(); return res; };
+
 function triggerVisit1WhisperIfEligible() {
   if (visit1WhisperShown || currentScreen !== 'desk') return false;
   const st = gs.getState();
-  const totalSolves = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
-  if (totalSolves > 0 || st.firstMoveArmed || st.solved || st.isIntroSeed || st.mode !== 'classic' || st.tier !== 'easy') return false;
+  if (getTotalSolves(st) > 0 || st.firstMoveArmed || st.solved || st.isIntroSeed || st.mode !== 'classic' || st.tier !== 'easy') return false;
   if (st.consultDock?.kind !== 'IDLE') return false;
   visit1WhisperShown = true;
   if (fsm.getSnapshot().selectedCell < 0) {
@@ -214,7 +217,6 @@ function syncOnboardingForActiveIssue() {
   ui.setRung2Pulse(false);
   const st = gs.getState();
   if (st.solved || st.firstMoveArmed) return;
-  const totalSolves = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   if (st.isIntroSeed) {
     const msg = 'The 9 chamfered sage squares trace the Alpha Fault and form one extra 1–9 group.';
     ui.setOnboardingWhisper({ kind: 'rung4', kicker: 'ALPHA FAULT PRIMER', text: msg });
@@ -226,7 +228,7 @@ function syncOnboardingForActiveIssue() {
     ui.setRung2Pulse(true);
     ui.setOnboardingWhisper({ kind: 'rung2', kicker: 'PENCIL NOTES', text: msg });
     ui.announce('polite', msg);
-  } else if (totalSolves === 0 && st.mode === 'classic' && st.tier === 'easy') {
+  } else if (getTotalSolves(st) === 0 && st.mode === 'classic' && st.tier === 'easy') {
     const singleCell = pickVisit1SingleCell(st);
     if (singleCell >= 0) fsm.setAutoFocus(singleCell);
   }
@@ -297,6 +299,7 @@ function applyPrefsPatch(patch) {
 function enterDesk(opts = {}) {
   ensureActivePuzzle(opts);
   const st = gs.getState(); currentScreen = st.solved ? 'solved' : 'desk';
+  fsm.syncBoardActors(st);
   computeAndApplyLayout(false);
   const res = fsm.openDesk();
   if (opts.instant !== false) fsm.flushToSettled('openDesk');
@@ -385,11 +388,7 @@ const ACTS = {
     }
     return r;
   },
-  proofread() {
-    ensureActivePuzzle(); const r = gs.proofreadBoard(CONFIRMED);
-    if (r?.ok) fsm.triggerDiagnostic({ kind: 'proofread', clean: r.clean, cells: r.wrongCells });
-    refreshDesk(); return r;
-  },
+  proofread(pl) { ensureActivePuzzle(); return finishProofread(gs.proofreadBoard({ confirmed: Boolean(pl?.confirmed) })); },
   clearMarkedErrors() {
     const r = gs.clearMarkedErrors();
     if (r?.ok) { if (r.clearedCells?.length) fsm.commitErase(r.clearedCells, { kind: 'clear_errors' }); refreshDesk(r.clearedCells); }
@@ -405,7 +404,7 @@ const ACTS = {
     if (r?.ok && Number.isInteger(r.cell)) { fsm.selectCell(r.cell, { source: 'user', toggleDeselect: false }); refreshDesk(); }
     return r;
   },
-  dismissConsult: () => { gs.dismissConsultDock(); fsm.dismissHint(); ui.setOnboardingWhisper(null); ui.setRung2Pulse(false); refreshDesk(); return { ok: true }; },
+  dismissConsult: () => { if (gs.getState().pendingConfirmation?.kind === 'proofread_pure_newsprint') gs.cancelPendingAction(); gs.dismissConsultDock(); fsm.dismissHint(); ui.setOnboardingWhisper(null); ui.setRung2Pulse(false); refreshDesk(); return { ok: true }; },
   togglePencil: (v) => { const r = fsm.togglePencilMode(v); ui.render(currentScreen); return r; },
   lockDigit: (d) => { const r = fsm.setDigitFirstLock(d); ui.render(currentScreen); return r; },
   pause(pl) {
@@ -456,23 +455,21 @@ const ui = createBroadsheetUi({
     toggleTheme: (opts) => applyTheme(gs.getState().prefs.theme === 'night_lamp' ? 'daylight' : 'night_lamp', true, opts),
     togglePref: (key) => applyPrefsPatch({ [key]: !gs.getState().prefs[key] }),
     startPrimaryFromCover() {
-      const st = gs.getState(), total = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
-      const slot = st.slots?.[st.activeSlotIndex];
+      const st = gs.getState(), slot = st.slots?.[st.activeSlotIndex];
       if (slot && !slot.solved && (slot.placedCount > 0 || slot.notesCount > 0)) { enterDesk({ instant: false }); return; }
-      if (total === 0) { openPuzzleSpec({ mode: 'classic', tier: 'easy' }); enterDesk({ instant: false }); return; }
+      if (getTotalSolves(st) === 0) { openPuzzleSpec({ mode: 'classic', tier: 'easy' }); enterDesk({ instant: false }); return; }
       const dow = getDayOfWeekUtc(st.todayDateKey), isVeinDay = dow === 0 || dow >= 4;
-      const vs = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
-      openPuzzleSpec(isVeinDay && vs === 0 ? { intro: true } : { mode: isVeinDay ? 'vein' : 'classic', tier: getFeaturedTierForDate(st.todayDateKey) });
+      openPuzzleSpec(isVeinDay && getVeinSolves(st) === 0 ? { intro: true } : { mode: isVeinDay ? 'vein' : 'classic', tier: getFeaturedTierForDate(st.todayDateKey) });
       enterDesk({ instant: false });
     },
     startFeaturedFromCover: () => { openPuzzleSpec({ mode: 'classic', tier: getFeaturedTierForDate(gs.getState().todayDateKey) }); enterDesk({ instant: false }); },
     startVeinFromCover: () => {
-      const st = gs.getState(), vs = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
-      openPuzzleSpec(vs === 0 ? { intro: true } : { mode: 'vein', tier: getFeaturedTierForDate(st.todayDateKey) }); enterDesk({ instant: false });
+      const st = gs.getState();
+      openPuzzleSpec(getVeinSolves(st) === 0 ? { intro: true } : { mode: 'vein', tier: getFeaturedTierForDate(st.todayDateKey) }); enterDesk({ instant: false });
     },
     startNextFromKeepsake: () => {
-      const st = gs.getState(), nextVein = !isVeinMode(st.mode), vs = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
-      openPuzzleSpec(nextVein && vs === 0 ? { intro: true } : { mode: nextVein ? 'vein' : 'classic', tier: getFeaturedTierForDate(st.todayDateKey) });
+      const st = gs.getState(), nextVein = !isVeinMode(st.mode);
+      openPuzzleSpec(nextVein && getVeinSolves(st) === 0 ? { intro: true } : { mode: nextVein ? 'vein' : 'classic', tier: getFeaturedTierForDate(st.todayDateKey) });
       mountOpenedEdition();
     },
     openDailyEdition: (mode, tier) => tryMount(gs.openDaily({ mode, tier })),
@@ -481,6 +478,8 @@ const ui = createBroadsheetUi({
     switchSlot: (idx) => { if (gs.switchToSlot(idx)?.ok) mountOpenedEdition(); },
     confirmPendingEdition: () => { if (gs.confirmPendingAction()?.ok) mountOpenedEdition(); },
     cancelPendingEdition: () => { gs.cancelPendingAction(); ui.render(currentScreen); },
+    confirmProofread: () => finishProofread(gs.confirmPendingAction()),
+    cancelProofread: () => { gs.cancelPendingAction(); refreshDesk(); },
     dispatchControl(id) {
       if (id === 'undo') runUndoRedo(false);
       else if (id === 'redo') runUndoRedo(true);
@@ -578,7 +577,7 @@ if (typeof win?.setInterval === 'function') {
       return;
     }
     if (st.relaxedTouched) return;
-    const txt = `${Math.floor(st.elapsedMs / 60000)}:${String(Math.floor((st.elapsedMs % 60000) / 1000)).padStart(2, '0')}`;
+    const txt = formatTimerClock(st.elapsedMs);
     const h = doc?.getElementById('hdr-timer'), l = doc?.getElementById('land-timer');
     if (h) h.textContent = txt; if (l) l.textContent = txt;
   }, 1000);
@@ -591,7 +590,14 @@ hasBootedArt = true;
 art.loadCoverEngraving(doc?.getElementById('cover-engraving-slot'));
 syncTabletopArt(true);
 art.loadMastheadFont();
-ui.render('cover');
+const bootSt = gs.getState(), bootSlot = bootSt.slots?.[bootSt.activeSlotIndex];
+const bootHasDraft = Boolean(bootSlot && !bootSlot.solved && (bootSlot.placedCount > 0 || bootSlot.notesCount > 0));
+if (initialPrefs.openDirectToDesk && !bootSt.saveStatus?.bannerMessage && (getTotalSolves(bootSt) > 0 || bootHasDraft)) {
+  if (!bootSt.puzzleInstanceId) openPuzzleSpec({ mode: 'classic', tier: getFeaturedTierForDate(bootSt.todayDateKey) });
+  enterDesk({ instant: true });
+} else {
+  ui.render('cover');
+}
 
 if (win) {
   win.__game = {
