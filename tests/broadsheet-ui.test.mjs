@@ -280,6 +280,7 @@ export const tests = [
       // 1. 320x568 emergency <356px portrait header (<=312px total: 98-104 + 106-112 + 44+2+44)
       await t.page.setViewportSize({ width: 320, height: 568 });
       await t.game('newGame', { mode: 'vein', tier: 'medium', dateKey: '2026-12-04' });
+      await t.game('act', 'dismissConsult');
       await t.waitIdle();
       await t.shot('w6s212-active-320x568');
 
@@ -547,6 +548,183 @@ export const tests = [
       t.equal(fb480.scrollFallback, 'true', '375x480 (<500px) engages graceful vertical scroll fallback');
       t.expect(fb480.overflowX <= 0, '375x480 keeps zero horizontal overflow');
       t.expect(fb480.minKeyH >= 43.5, `375x480 preserves >=44px external controls (${fb480.minKeyH.toFixed(1)}px)`);
+    },
+  },
+  {
+    name: 'W6-S2-01: 6-state Consult Dock (Visit-1 t=22s, Rung-2 Notes pulse, Rung-4 #513 Slot-3, BOARD_FULL_CONFLICT), Visit-1 Cover Chips & Pressroom 3 sections',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      // 1. Progressive Visit-1 Cover Move-0 Chips (totalSolves===0 hides Pure Newsprint)
+      const boot = await t.state();
+      t.equal(boot.screen, 'cover', 'Starts on Cover');
+      const v1Chips = await t.page.evaluate(() => ({
+        relaxedVis: !document.getElementById('chip-relaxed').hidden,
+        nightVis: !document.getElementById('chip-night').hidden,
+        pureHidden: document.getElementById('chip-pure').hidden,
+      }));
+      t.equal(v1Chips.relaxedVis && v1Chips.nightVis, true, 'Visit-1 Cover shows Relaxed & Night Lamp chips');
+      t.equal(v1Chips.pureHidden, true, 'Visit-1 Cover hides Pure Newsprint chip until totalSolves >= 1');
+
+      // 2. Visit-1 Turn-1 Single pre-focus (selectionSource=auto) + t=22s ONBOARDING_WHISPER + 0.0px shift on spareH=0 phones + yields on firstMoveArm
+      if (t.viewport === 'mobile') await t.page.setViewportSize({ width: 375, height: 553 });
+      await t.page.click('#cover-primary-cta');
+      await t.waitIdle();
+      const v1Desk = await t.state();
+      t.expect(v1Desk.selectedCell >= 0 && v1Desk.givens[v1Desk.selectedCell] === 0, `Visit-1 pre-focuses empty Turn-1 Single (cell ${v1Desk.selectedCell})`);
+      t.equal(v1Desk.selectionSource, 'auto', 'Visit-1 Turn-1 Single pre-focus sets selectionSource="auto"');
+      t.equal(v1Desk.firstMoveArmed, false, 'Visit-1 auto-focus does not arm Move-0 clock');
+
+      const yBeforeWhisper = await t.page.evaluate(() => document.getElementById('board-well').getBoundingClientRect().top);
+      const adv = await t.game('act', 'advanceIdleMs', 22000);
+      t.equal(adv.whisperFired, true, 't=22s idle fires Visit-1 ONBOARDING_WHISPER');
+      const whisperUi = await t.page.evaluate(() => {
+        const yAfter = document.getElementById('board-well').getBoundingClientRect().top;
+        const dock = document.getElementById('consult-dock');
+        const swap = document.getElementById('header-swap-ribbon');
+        const sr = document.getElementById('sr-polite').textContent.trim();
+        return {
+          yAfter,
+          dockState: dock.dataset.dockState,
+          dockVisible: !dock.hidden,
+          swapVisible: !swap.hidden,
+          swapKind: swap.dataset.swapKind,
+          swapText: document.getElementById('header-swap-text').textContent.trim(),
+          dockText: document.getElementById('consult-body').textContent.trim(),
+          sr,
+        };
+      });
+      t.expect(Math.abs(whisperUi.yAfter - yBeforeWhisper) < 0.5, `0.0px board shift when ONBOARDING_WHISPER mounts (${yBeforeWhisper} -> ${whisperUi.yAfter})`);
+      if (t.viewport === 'mobile') {
+        t.equal(whisperUi.swapVisible && whisperUi.swapKind === 'whisper', true, '375x553 (spareH=0) mounts ONBOARDING_WHISPER via Header-Swap with 0.0px shift');
+        t.expect(whisperUi.swapText.includes('only one legal number'), 'Visit-1 whisper copy matches Turn-1 Single');
+      } else {
+        t.equal(whisperUi.dockVisible && whisperUi.dockState === 'ONBOARDING_WHISPER', true, 'Desktop mounts ONBOARDING_WHISPER inside Consult Dock');
+        t.expect(whisperUi.dockText.includes('only one legal number'), 'Visit-1 whisper copy matches Turn-1 Single');
+      }
+      t.expect(whisperUi.sr.includes('only one legal number'), 'Visit-1 whisper announces via #sr-polite');
+      if (t.viewport === 'desktop') await t.shot('w6s201-visit1-whisper-desktop');
+
+      // Yields immediately on firstMoveArm (placing a digit or note)
+      await t.game('act', 'toggleNote', { cell: v1Desk.selectedCell, digit: 1 });
+      await t.game('act', 'placeDigit', { cell: v1Desk.selectedCell, digit: 1 });
+      const afterMove = await t.state();
+      t.equal(afterMove.firstMoveArmed, true, 'First move arms edition');
+      t.equal(afterMove.onboardingWhisper, null, 'ONBOARDING_WHISPER yields immediately on firstMoveArm');
+
+      // 3. Restored Rung-2 First Medium Notes keycap pulse + #sr-polite
+      await t.game('newGame', { mode: 'classic', tier: 'medium' });
+      const rung2 = await t.page.evaluate(() => ({
+        pulseAttr: document.querySelector('#desk-controls [data-ctrl="pencil"]')?.dataset.rung2Pulse,
+        sr: document.getElementById('sr-polite').textContent.trim(),
+        whisperKind: window.__game.getState().onboardingWhisper?.kind || null,
+      }));
+      t.equal(rung2.pulseAttr, 'true', 'First Medium issue pulses Notes keycap (data-rung2-pulse="true")');
+      t.equal(rung2.whisperKind, 'rung2', 'First Medium mounts Rung-2 ONBOARDING_WHISPER');
+      t.expect(/notes/i.test(rung2.sr), 'Rung-2 announces Notes cue via #sr-polite');
+      await t.game('act', 'dismissConsult');
+
+      // 4. Slot-3 Curated Intro Seed #513 ('Alpha Fault Primer') routing for veinSolves===0 leaving Slot 2 Daily untouched
+      await t.game('scene', 'cover');
+      await t.page.click('#cover-bypass-vein');
+      await t.waitIdle();
+      const primer = await t.state();
+      t.equal(primer.isIntroSeed, true, 'veinSolves===0 Cover Vein CTA routes to curated Intro Seed #513');
+      t.equal(primer.activeSlotIndex, 2, 'Intro Seed #513 mounts strictly in Slot 3 (index 2)');
+      t.equal(primer.slots[1], null, 'Slot 2 (Thermal Vein Daily) remains completely untouched');
+      t.equal(primer.selectedCell, 40, 'Alpha Fault Primer pre-focuses center cell (4,4) index 40');
+      t.equal(primer.selectionSource, 'auto', 'Alpha Fault Primer pre-focus uses selectionSource="auto"');
+      t.equal(primer.onboardingWhisper?.kind, 'rung4', 'Alpha Fault Primer mounts Rung-4 whisper');
+      await t.game('act', 'openDrawer', 'editions');
+      const veinCopy = await t.page.textContent('#ed-vein-summary');
+      t.expect(veinCopy.includes('9 shaded squares form one extra 1–9 group'), 'Edition Switcher preserves Thermal Vein daily summary');
+      await t.game('act', 'closeDrawer');
+
+      // 5. Complete 1 solve -> Cover promotes Pure Newsprint chip + 1-line caption
+      await t.game('act', 'triggerVictory');
+      await t.game('act', 'animAt', (await t.state()).animClockMs + 1600);
+      await t.game('act', 'animAt', null);
+      await t.game('scene', 'cover');
+      const v2Chips = await t.page.evaluate(() => ({
+        pureVisible: !document.getElementById('chip-pure').hidden,
+        captionHiddenBefore: document.getElementById('cover-pure-caption').hidden,
+      }));
+      t.equal(v2Chips.pureVisible, true, 'totalSolves >= 1 promotes Pure Newsprint chip onto Cover');
+      t.equal(v2Chips.captionHiddenBefore, true, 'Pure Newsprint caption stays hidden while OFF');
+      await t.page.click('#chip-pure');
+      const capAfter = await t.page.evaluate(() => ({
+        visible: !document.getElementById('cover-pure-caption').hidden,
+        text: document.getElementById('cover-pure-caption').textContent.trim(),
+      }));
+      t.equal(capAfter.visible, true, 'Toggling Pure Newsprint ON reveals 1-line caption');
+      t.equal(capAfter.text, 'Pure Newsprint: No peer highlights, digit counts, or auto-note cleanup.', 'Exact Pure Newsprint 1-line caption');
+      await t.page.click('#chip-pure'); // reset Pure OFF
+
+      // 6. Pressroom Tab 1: exact 3 Scotch-ruled sections, Desk Handedness label & Keyboard Controls disclosure
+      await t.game('act', 'openDrawer', 'pressroom');
+      const tab1 = await t.page.evaluate(() => {
+        const secs = Array.from(document.querySelectorAll('#panel-settings .scotch-section'));
+        const headings = secs.map((s) => s.querySelector('.section-heading')?.textContent.trim());
+        const handedLabel = Array.from(document.querySelectorAll('#panel-settings .setting-label')).map((e) => e.textContent.trim());
+        const discBtn = document.getElementById('btn-kbd-disclosure');
+        return {
+          sectionCount: secs.length,
+          headings,
+          hasHandedLabel: handedLabel.includes('Desk Handedness (Wide / Landscape)'),
+          hasKbdDisclosure: Boolean(discBtn),
+          kbdExpanded: discBtn?.getAttribute('aria-expanded'),
+        };
+      });
+      t.equal(tab1.sectionCount, 3, 'Pressroom Tab 1 has exact 3 Scotch-ruled editorial sections');
+      t.equal(tab1.headings.join('|'), 'Edition & Solving|Comfort & Accessibility|Issue & Device', 'Exact 3 Pressroom Tab 1 section titles');
+      t.equal(tab1.hasHandedLabel, true, 'Desk Handedness labeled "Desk Handedness (Wide / Landscape)"');
+      t.equal(tab1.hasKbdDisclosure, true, 'Keyboard Controls disclosure button mounted');
+      await t.page.click('#btn-kbd-disclosure');
+      const toggledExp = await t.page.getAttribute('#btn-kbd-disclosure', 'aria-expanded');
+      t.equal(toggledExp, tab1.kbdExpanded === 'true' ? 'false' : 'true', 'Keyboard Controls 1-tap disclosure toggles cleanly');
+      await t.game('act', 'closeDrawer');
+
+      // 7. BOARD_FULL_CONFLICT Consult Dock state (81 filled with a duplicate clash)
+      await t.game('newGame', { mode: 'classic', tier: 'easy' });
+      const bfc = await t.page.evaluate(() => {
+        const g = window.__game;
+        // Solve 80 cells via applyHint / legal placements, then place a duplicate in the last empty cell
+        let st = g.getState();
+        let guard = 0;
+        while (guard++ < 90) {
+          const empties = [];
+          for (let i = 0; i < 81; i++) if (st.grid[i] === 0) empties.push(i);
+          if (empties.length <= 1) break;
+          g.act('hint');
+          g.act('hint');
+          g.act('applyHint');
+          st = g.getState();
+        }
+        const lastEmpty = st.grid.findIndex((v) => v === 0);
+        if (lastEmpty >= 0) {
+          // Pick a digit already present in the same row to force BOARD_FULL_CONFLICT
+          const r = Math.floor(lastEmpty / 9);
+          let clashDigit = 1;
+          for (let c = 0; c < 9; c++) {
+            const v = st.grid[r * 9 + c];
+            if (v > 0) { clashDigit = v; break; }
+          }
+          g.act('placeDigit', { cell: lastEmpty, digit: clashDigit });
+        }
+        const dock = document.getElementById('consult-dock');
+        const btnLabels = Array.from(document.querySelectorAll('#consult-actions button')).map((b) => b.textContent.trim());
+        return {
+          dockKind: g.getState().consultDock?.kind,
+          dockAttr: dock.dataset.dockState,
+          dockVisible: !dock.hidden,
+          btnLabels,
+        };
+      });
+      t.equal(bfc.dockKind, 'BOARD_FULL_CONFLICT', '81 filled cells with clash enters BOARD_FULL_CONFLICT state');
+      t.equal(bfc.dockAttr, 'BOARD_FULL_CONFLICT', 'Consult Dock mounts BOARD_FULL_CONFLICT');
+      t.equal(bfc.dockVisible, true, 'BOARD_FULL_CONFLICT Consult Dock is visible');
+      t.equal(bfc.btnLabels.join('|'), 'Jump to Clash|Proofread Board', 'BOARD_FULL_CONFLICT exposes Jump to Clash & Proofread Board');
+      await t.page.click('#consult-actions button');
+      t.expect((await t.state()).selectedCell >= 0, 'Jump to Clash focuses a conflicting cell');
     },
   },
 ];

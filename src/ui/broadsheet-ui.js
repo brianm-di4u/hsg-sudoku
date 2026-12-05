@@ -336,9 +336,9 @@ export function createBroadsheetUi(deps = {}) {
     setText('land-ed-l2', state.isIntroSeed ? 'Primer' : dateline);
     setHidden('land-ed-l2', isCompactLand); setHidden('land-vein-count', isCompactLand);
 
-    const spareH = currentMetrics?.spareH ?? 80;
     const isHintB = snap.deskPhase === DESK_PHASES.HINT_INSPECT_B && state.consultDock?.kind === 'HINT_A';
-    const isWhisperSwap = !isSolved && !isHintB && Boolean(onboardingWhisper) && state.consultDock?.kind === 'IDLE' && (currentMetrics?.breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || isLand) && spareH < 18;
+    const useSwapForWhisper = currentMetrics?.hintDockMode === 'two_state';
+    const isWhisperSwap = !isSolved && !isHintB && Boolean(onboardingWhisper) && state.consultDock?.kind === 'IDLE' && useSwapForWhisper;
     const showSwap = !isSolved && (isHintB || isWhisperSwap), swapKind = isHintB ? 'hint' : 'whisper';
     const swapText = isHintB ? (state.consultDock.hint?.stage1?.nudgeText || state.consultDock.hint?.summary || 'Smart Hint active — tap to reopen') : (onboardingWhisper?.text || '');
 
@@ -390,7 +390,7 @@ export function createBroadsheetUi(deps = {}) {
     };
 
     if (dk.kind === 'IDLE') {
-      if (onboardingWhisper && !(isCompact && (currentMetrics?.spareH ?? 80) < 18)) {
+      if (onboardingWhisper && currentMetrics?.hintDockMode !== 'two_state') {
         mountDock('ONBOARDING_WHISPER', onboardingWhisper.kicker || 'PRESS NOTE', onboardingWhisper.text, '', [['Got It', '', () => { onboardingWhisper = null; render(); }]]);
       } else { dockEl.hidden = true; dockEl.dataset.dockState = 'IDLE'; }
       return;
