@@ -1428,3 +1428,54 @@ test('W6-S5-09: calm BOARD_FULL_CONFLICT when emptyCells === 0 and board is conf
   assert.ok(winRes.completion !== null);
   assert.equal(winRes.events.some((e) => e.type === 'victory'), true);
 });
+
+test('OD-W3-04: enterDesk() immediately resumes wall-clock timer on reloaded active firstMoveArmed draft with 0 storage writes', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 4, 15, 0, 0);
+  const g1 = createGameState({ storage, dateKey: '2026-12-04', nowFn: () => now });
+  g1.openDaily({ mode: 'classic', tier: 'easy' });
+  const cell = findFirstEmptyCell(g1.getState());
+  g1.placeDigit(cell, 1);
+  now += 5000;
+  g1.persistNow();
+  assert.equal(g1.getState().elapsedMs, 5000);
+
+  // Simulate full browser reload with write counter
+  let writes = 0;
+  const spyStorage = {
+    getItem: (k) => storage.getItem(k),
+    setItem: (k, v) => { writes += 1; storage.setItem(k, v); },
+    removeItem: (k) => storage.removeItem(k),
+  };
+  const g2 = createGameState({ storage: spyStorage, dateKey: '2026-12-04', nowFn: () => now });
+  assert.equal(g2.getState().firstMoveArmed, true, 'Reloaded active draft preserves firstMoveArmed=true');
+  assert.equal(g2.getState().timerRunning, false, 'Timer remains stopped while on Cover');
+
+  // Opening & closing drawer on Cover MUST NOT start timer
+  g2.setDrawerAutoPaused(true);
+  g2.setDrawerAutoPaused(false);
+  assert.equal(g2.getState().timerRunning, false, 'Closing drawer on Cover keeps timer stopped');
+
+  // enterDesk() resumes wall-clock timer immediately with 0 storage writes
+  const ent = g2.enterDesk();
+  assert.equal(ent.timerRunning, true, 'enterDesk() sets timerRunning=true on active firstMoveArmed draft');
+  assert.equal(writes, 0, 'enterDesk() performs 0 localStorage writes');
+  now += 3000;
+  assert.equal(g2.getState().elapsedMs, 8000, 'Wall-clock elapsedMs advances immediately after reload enterDesk()');
+
+  // Drawer auto-pause pauses & resumes timer on Desk cleanly
+  g2.setDrawerAutoPaused(true);
+  assert.equal(g2.getState().timerRunning, false);
+  now += 4000;
+  assert.equal(g2.getState().elapsedMs, 8000, 'Drawer open freezes wall-clock timer');
+  g2.setDrawerAutoPaused(false);
+  assert.equal(g2.getState().timerRunning, true);
+  now += 2000;
+  assert.equal(g2.getState().elapsedMs, 10000, 'Drawer close resumes wall-clock timer');
+
+  // leaveDesk() stops timer when returning to Front Page Cover
+  g2.leaveDesk();
+  assert.equal(g2.getState().timerRunning, false);
+  now += 6000;
+  assert.equal(g2.getState().elapsedMs, 10000, 'Returning to Cover stops wall-clock timer');
+});

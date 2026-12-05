@@ -881,16 +881,76 @@ export const tests = [
         await t.waitIdle();
         const directBoot = await t.page.evaluate(() => ({
           screen: window.__game.getState().screen,
+          timerRunning: window.__game.getState().timerRunning,
+          elapsedAtBoot: window.__game.getState().elapsedMs,
           deskHidden: document.getElementById('broadsheet-desk').hidden,
           coverHidden: document.getElementById('front-cover').hidden,
           bootWrites: window.__bootSetItemCount,
           timerText: document.getElementById('hdr-timer')?.textContent?.trim(),
         }));
         t.equal(directBoot.screen, 'desk', 'CD-WF2-09: openDirectToDesk boots returning player directly to Desk');
+        t.equal(directBoot.timerRunning, true, 'OD-W3-04: reload into active firstMoveArmed draft immediately arms timerRunning=true');
         t.equal(directBoot.deskHidden, false, 'Desk visible immediately on openDirectToDesk boot');
         t.equal(directBoot.coverHidden, true, 'Cover bypassed cleanly on openDirectToDesk boot');
         t.equal(directBoot.bootWrites, 0, 'Ruling 10: openDirectToDesk boot performs 0 localStorage writes');
-        t.equal(directBoot.timerText, '1:05:00', 'Timer formats >=60m cleanly as 1:05:00');
+        t.expect(/^1:05:0\d$/.test(directBoot.timerText), `Timer formats >=60m cleanly (${directBoot.timerText})`);
+        // Verify live 1 Hz timer display ticks upward without requiring any extra move
+        await t.page.waitForFunction(
+          (initialText) => {
+            const cur = document.getElementById('hdr-timer')?.textContent?.trim();
+            return Boolean(cur && cur !== initialText);
+          },
+          directBoot.timerText,
+          { timeout: 3000 },
+        );
+        const ticked = await t.page.evaluate(() => ({
+          timerText: document.getElementById('hdr-timer')?.textContent?.trim(),
+          elapsedMs: window.__game.getState().elapsedMs,
+        }));
+        t.expect(ticked.elapsedMs > directBoot.elapsedAtBoot, `OD-W3-04: reloaded draft elapsedMs advances live (${directBoot.elapsedAtBoot} -> ${ticked.elapsedMs}, label=${ticked.timerText})`);
+
+        // 5. OD-W3-04: Keyboard M dual-mutes SFX & Music and restores prior Music state cleanly on unmute
+        await t.game('act', 'setPrefs', { sfxEnabled: true, musicEnabled: true });
+        await t.page.keyboard.press('m');
+        const mutedBoth = await t.state();
+        t.equal(mutedBoth.sfxEnabled, false, 'OD-W3-04: M shortcut mutes SFX');
+        t.equal(mutedBoth.musicEnabled, false, 'OD-W3-04: M shortcut also mutes Music when Music was ON');
+        t.equal(mutedBoth.audioState.sfxEnabled, false, 'WebAudio sfxEnabled synced OFF');
+        t.equal(mutedBoth.audioState.musicEnabled, false, 'WebAudio musicEnabled synced OFF');
+
+        await t.page.keyboard.press('m');
+        const restoredBoth = await t.state();
+        t.equal(restoredBoth.sfxEnabled, true, 'OD-W3-04: second M press restores SFX ON');
+        t.equal(restoredBoth.musicEnabled, true, 'OD-W3-04: second M press preserves prior Music ON state');
+
+        // When Music was OFF, M mutes SFX and unmute keeps Music OFF (OQ-WF4-01 safety)
+        await t.game('act', 'setPrefs', { sfxEnabled: true, musicEnabled: false });
+        await t.page.keyboard.press('m');
+        t.equal((await t.state()).sfxEnabled, false, 'M mutes SFX when Music is OFF');
+        await t.page.keyboard.press('m');
+        const restoredSfxOnly = await t.state();
+        t.equal(restoredSfxOnly.sfxEnabled, true, 'Unmute restores SFX ON');
+        t.equal(restoredSfxOnly.musicEnabled, false, 'Unmute keeps Music OFF when Music was previously OFF');
+
+        // 6. OD-W3-04: Custom dry-matte .pica-slider appearance & >=44px touch target across Daylight & Night Lamp
+        await t.page.click('#btn-menu');
+        const sliderAudit = await t.page.evaluate(() => {
+          const sfx = document.getElementById('qs-sfx-slider');
+          const cs = getComputedStyle(sfx);
+          const r = sfx.getBoundingClientRect();
+          return {
+            appearance: cs.appearance || cs.webkitAppearance,
+            height: Math.round(r.height),
+            width: Math.round(r.width),
+          };
+        });
+        t.equal(sliderAudit.appearance, 'none', 'OD-W3-04: .pica-slider removes native OS range chrome (appearance: none)');
+        t.expect(sliderAudit.height >= 44 && sliderAudit.width >= 44, `OD-W3-04: .pica-slider preserves >=44px touch target (${sliderAudit.width}x${sliderAudit.height})`);
+        await t.shot('odw304-pressroom-sliders-daylight');
+        await t.game('act', 'setTheme', 'night_lamp');
+        await t.shot('odw304-pressroom-sliders-night');
+        await t.game('act', 'setTheme', 'daylight');
+        await t.page.click('#btn-close-pressroom');
       }
     },
   },

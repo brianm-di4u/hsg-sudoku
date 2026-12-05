@@ -32,7 +32,7 @@ const cAF = win?.cancelAnimationFrame?.bind(win) || null;
 let seedValue = 1, currentScreen = 'cover', currentMetrics = null, hasBootedArt = false;
 let scrubMode = false, rafId = null, uiRafId = null, pendingCanvasCb = null, prevRafTs = -1;
 let resizeHeightTimer = null, lastViewportW = win?.innerWidth || 1280, lastViewportH = win?.innerHeight || 800;
-let idleElapsedMs = 0, visit1WhisperShown = false, rung2Shown = false, lastWoodcutInvert = false, lastFcCanvasBg = null;
+let idleElapsedMs = 0, visit1WhisperShown = false, rung2Shown = false, lastWoodcutInvert = false, lastFcCanvasBg = null, muteRestoreState = null;
 
 function stopRafLoop(id) {
   prevRafTs = -1;
@@ -284,6 +284,7 @@ function handleBoardInteraction(res) {
 
 function applyPrefsPatch(patch) {
   if (!patch || typeof patch !== 'object' || !Object.keys(initialPrefs).some((k) => k in patch)) return gs.getState().prefs;
+  if (patch.sfxEnabled === true || patch.musicEnabled === true) muteRestoreState = null;
   const prevTheme = gs.getState().prefs.theme;
   const prefs = gs.setPrefs(patch).prefs || gs.getState().prefs;
   if ('theme' in patch && prefs.theme !== prevTheme) { applyTheme(prefs.theme, false); fsm.runSystemBarrier('applyTheme', { theme: prefs.theme }); }
@@ -296,8 +297,24 @@ function applyPrefsPatch(patch) {
   return prefs;
 }
 
+function toggleMuteAll() {
+  const { sfxEnabled, musicEnabled } = gs.getState().prefs;
+  if (sfxEnabled || musicEnabled) {
+    muteRestoreState = { sfxEnabled: Boolean(sfxEnabled), musicEnabled: Boolean(musicEnabled) };
+    applyPrefsPatch({ sfxEnabled: false, musicEnabled: false });
+    ui.announce('polite', 'Audio muted');
+    return { ok: true, muted: true, sfxEnabled: false, musicEnabled: false };
+  }
+  const restore = muteRestoreState || { sfxEnabled: true, musicEnabled: false };
+  muteRestoreState = null;
+  applyPrefsPatch({ sfxEnabled: restore.sfxEnabled, musicEnabled: restore.musicEnabled });
+  ui.announce('polite', restore.musicEnabled ? 'Sound effects and music unmuted' : 'Sound effects unmuted');
+  return { ok: true, muted: false, sfxEnabled: restore.sfxEnabled, musicEnabled: restore.musicEnabled };
+}
+
 function enterDesk(opts = {}) {
   ensureActivePuzzle(opts);
+  gs.enterDesk();
   const st = gs.getState(); currentScreen = st.solved ? 'solved' : 'desk';
   fsm.syncBoardActors(st);
   computeAndApplyLayout(false);
@@ -313,6 +330,7 @@ function enterDesk(opts = {}) {
 function openDrawerFlow(name, openerEl = null) {
   const drawerName = typeof name === 'string' ? name : (name?.drawer || 'pressroom');
   const fsmName = drawerName === 'editions' ? 'editions' : (drawerName === 'scrapbook' ? 'scrapbook' : 'pressroom');
+  gs.setDrawerAutoPaused(true);
   const res = fsm.openDrawer(fsmName);
   if (fsmName === 'scrapbook') au.enterScrapbookReprise(); else au.enterPauseMuffle();
   ui.openDrawerUi(drawerName, openerEl);
@@ -320,7 +338,9 @@ function openDrawerFlow(name, openerEl = null) {
 }
 
 function closeDrawerFlow() {
-  const res = fsm.closeDrawer(); au.exitPauseOrDrawer(); ui.closeDrawerUi(); ui.render(currentScreen); return res;
+  const res = fsm.closeDrawer();
+  gs.setDrawerAutoPaused(false);
+  au.exitPauseOrDrawer(); ui.closeDrawerUi(); ui.render(currentScreen); return res;
 }
 
 function mountOpenedEdition() {
@@ -435,7 +455,7 @@ const ACTS = {
   },
   clearAllData() {
     const r = gs.clearAllData();
-    if (r?.ok) { rung2Shown = false; visit1WhisperShown = false; idleElapsedMs = 0; fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.COVER_IDLE }); closeDrawerFlow(); currentScreen = 'cover'; applyTheme(gs.getState().prefs.theme, false); }
+    if (r?.ok) { rung2Shown = false; visit1WhisperShown = false; idleElapsedMs = 0; muteRestoreState = null; fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.COVER_IDLE }); closeDrawerFlow(); currentScreen = 'cover'; applyTheme(gs.getState().prefs.theme, false); }
     return r;
   },
   advanceIdleMs(pl) {
@@ -445,6 +465,7 @@ const ACTS = {
   },
   playCue: (pl) => au.playCue(pl?.id || pl, typeof pl === 'object' ? pl : {}),
   markClippingRead: (id) => gs.markClippingRead(id),
+  toggleMute: () => toggleMuteAll(),
 };
 
 const tryMount = (res) => { if (!res?.needsConfirmation) mountOpenedEdition(); else ui.render(currentScreen); };
@@ -455,6 +476,7 @@ const ui = createBroadsheetUi({
     skipVictory: () => ACTS.skipVictory({ programmatic: false }), onBoardInteraction: handleBoardInteraction,
     toggleTheme: (opts) => applyTheme(gs.getState().prefs.theme === 'night_lamp' ? 'daylight' : 'night_lamp', true, opts),
     togglePref: (key) => applyPrefsPatch({ [key]: !gs.getState().prefs[key] }),
+    toggleMute: () => toggleMuteAll(),
     startPrimaryFromCover() {
       const st = gs.getState(), slot = st.slots?.[st.activeSlotIndex];
       if (slot && !slot.solved && (slot.placedCount > 0 || slot.notesCount > 0)) { enterDesk({ instant: false }); return; }
@@ -524,6 +546,7 @@ function getStateSnapshot() {
 function goToScene(name = 'cover') {
   const next = name || 'cover'; scrubMode = false; currentScreen = next;
   if (next === 'cover') {
+    gs.leaveDesk();
     fsm.runSystemBarrier('newGame', { nextPhase: DESK_PHASES.COVER_IDLE });
     ui.closeDrawerUi(); ui.render('cover'); au.updateGameContext({ phase: DESK_PHASES.COVER_IDLE });
     return getStateSnapshot();
@@ -531,7 +554,7 @@ function goToScene(name = 'cover') {
   ensureActivePuzzle(); computeAndApplyLayout(false);
   const ph = fsm.getSnapshot().deskPhase;
   if (next === 'desk' || next === 'paused') {
-    if (ph === DESK_PHASES.COVER_IDLE) { fsm.openDesk(); fsm.flushToSettled('scene'); }
+    if (ph === DESK_PHASES.COVER_IDLE) { gs.enterDesk(); fsm.openDesk(); fsm.flushToSettled('scene'); }
     if (next === 'paused') ACTS.pause({ instant: true }); else if (ph === DESK_PHASES.PAUSED_CURTAIN) ACTS.resume();
   } else if (next === 'settings' || next === 'scrapbook' || next === 'editions') {
     if (ph === DESK_PHASES.COVER_IDLE) { fsm.openDesk(); fsm.flushToSettled('scene'); }

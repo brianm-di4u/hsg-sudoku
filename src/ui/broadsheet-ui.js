@@ -1350,7 +1350,7 @@ export function createBroadsheetUi(deps = {}) {
     }
     if (cmd.type === 'lock_digit') { fsm.toggleDigitLock(); render(); return; }
     if (cmd.type === 'pause') { actions.pause?.(); return; }
-    if (cmd.type === 'mute') { actions.togglePref?.('sfxEnabled'); return; }
+    if (cmd.type === 'mute') { actions.toggleMute?.(); return; }
     if (cmd.type === 'help') { actions.openDrawer?.('colophon', doc.activeElement); return; }
   });
   on(doc, 'keyup', (ev) => { if (modMap[ev.key]) fsm.setModifier(modMap[ev.key], false); });

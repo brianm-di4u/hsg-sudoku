@@ -233,4 +233,12 @@ test('W6-S4-09: Static CSS & HTML Closed-Door guardrails (CD-WF2-01, CD-WF5-02/0
   assert.match(css, /@media\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{\s*\.kbd-hint\s*\{\s*display:\s*none\s*!important\s*\}\s*\}/);
   const sub11Lines = css.split('\n').filter((line) => /font-size:\s*(?:[0-9]|10(?:\.\d+)?)px\b/.test(line) && !/\.ghost-head\b|\.kbd-hint\b|\.fn-cell\b/.test(line));
   assert.deepEqual(sub11Lines, [], `CD-WF5-03: unexpected <11px CSS micro-label rules: ${sub11Lines.join(' | ')}`);
+
+  // OD-W3-04: Custom dry-matte .pica-slider track/thumb rules (WebKit + Mozilla + forced-colors, >=44px touch target)
+  assert.match(css, /\.pica-slider\{[^}]*-webkit-appearance:none;appearance:none[^}]*min-height:44px/);
+  assert.match(css, /\.pica-slider::-webkit-slider-runnable-track\{/);
+  assert.match(css, /\.pica-slider::-webkit-slider-thumb\{/);
+  assert.match(css, /\.pica-slider::-moz-range-track\{/);
+  assert.match(css, /\.pica-slider::-moz-range-thumb\{/);
+  assert.match(css, /@media \(forced-colors:active\)\{[\s\S]*\.pica-slider::-webkit-slider-thumb/);
 });

@@ -529,7 +529,7 @@ export function createGameState(options = {}) {
 
   function startTimerIfEligible() {
     const slot = getActiveSlot();
-    if (!slot || slot.solved || !slot.firstMoveArmed || slot.relaxedTouched || ui.paused || ui.drawerAutoPaused) {
+    if (!slot || ui.screen !== 'desk' || slot.solved || !slot.firstMoveArmed || slot.relaxedTouched || ui.paused || ui.drawerAutoPaused) {
       ui.timerRunning = false;
       return;
     }
@@ -1656,6 +1656,30 @@ export function createGameState(options = {}) {
     return { ok: true, prefs: { ...save.prefs }, bakedNoteCells };
   }
 
+  function enterDesk() {
+    const slot = getActiveSlot();
+    ui.paused = false;
+    ui.drawerAutoPaused = false;
+    ui.screen = slot && slot.solved ? 'solved' : 'desk';
+    startTimerIfEligible();
+    return { ok: true, screen: ui.screen, timerRunning: ui.timerRunning };
+  }
+
+  function leaveDesk() {
+    stopTimerAndFlush();
+    ui.paused = false;
+    ui.drawerAutoPaused = false;
+    ui.screen = 'cover';
+    return { ok: true, screen: 'cover', timerRunning: false };
+  }
+
+  function setDrawerAutoPaused(active) {
+    ui.drawerAutoPaused = Boolean(active);
+    if (ui.drawerAutoPaused) stopTimerAndFlush();
+    else startTimerIfEligible();
+    return { ok: true, drawerAutoPaused: ui.drawerAutoPaused, timerRunning: ui.timerRunning };
+  }
+
   function pause() {
     stopTimerAndFlush();
     ui.paused = true;
@@ -1841,6 +1865,7 @@ export function createGameState(options = {}) {
       paused: ui.paused,
       solved: slot ? slot.solved : false,
       elapsedMs: slot ? slot.elapsedMs : 0,
+      timerRunning: ui.timerRunning,
       firstMoveArmed: slot ? slot.firstMoveArmed : false,
       cleanInkEligible: slot ? slot.cleanInkEligible : true,
       pureNewsprintEligible: slot ? slot.pureNewsprintEligible : false,
@@ -1903,6 +1928,9 @@ export function createGameState(options = {}) {
     undo,
     redo,
     setPrefs,
+    enterDesk,
+    leaveDesk,
+    setDrawerAutoPaused,
     pause,
     resume,
     setDateKey,
