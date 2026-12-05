@@ -41,6 +41,7 @@ import {
   computeFocusEdgeOutsets,
   computeMAlphaRimStyle,
   computeNibTuckParams,
+  computeRmRefusalBarRect,
   computeSubCellMarksGeometry,
   createBroadsheetCanvas,
   evalCrumbAlpha,
@@ -778,6 +779,139 @@ test('W6-S4-03: High-Contrast hairlines, M_alpha cell-size boost gating, >=38px 
   const s39Hc = caches.sync({ metrics: m39, theme: 'daylight', highContrast: true });
   assert.ok(Math.abs(s39Hc.microStrip.glyphStrokeW - (m39.radial.noteStrokeW + 0.20)) < 1e-9);
   caches.dispose();
+
+  engine.dispose();
+});
+
+// ============================================================================
+// W6-S4-10: Reduced-Motion Given-Refusal Detent
+//           (180 ms Night #38312B / Day #EFE5CF fill + 1.5px neutral base bar, 0px shake)
+// ============================================================================
+
+test('W6-S4-10: Reduced-Motion Given-Refusal renders 180 ms Night #38312B / Day #EFE5CF + 1.5px press-lock bar with 0px shake & 0px overlap', () => {
+  // 1. Canonical config tokens (Night upgraded from #2E2924 -> #38312B; 180 ms; 1.5px bar)
+  assert.equal(PALETTES.night_lamp.accents.rm_refusal_fill, '#38312B');
+  assert.notEqual(PALETTES.night_lamp.accents.rm_refusal_fill, '#2E2924');
+  assert.equal(PALETTES.night_lamp.accents.rm_refusal_bar, '#D8CCB4');
+  assert.equal(PALETTES.daylight.accents.rm_refusal_fill, '#EFE5CF');
+  assert.equal(PALETTES.daylight.accents.rm_refusal_bar, '#2A2420');
+  assert.equal(MATERIAL_CONFIG.rmRefusalDurationMs, 180);
+  assert.equal(MATERIAL_CONFIG.rmRefusalBarHeightPx, 1.5);
+
+  // 2. Deterministic pose timing & 0.0px shake invariant
+  for (const t of [0, 1, 90, 179]) {
+    const pose = evalGivenRefusalPose(t, true);
+    assert.equal(pose.active, true, `RM refusal must be active at t=${t}ms`);
+    assert.equal(pose.done, false);
+    assert.equal(pose.dx, 0, 'RM refusal must have 0.0px horizontal shake');
+    assert.equal(pose.dy, 0, 'RM refusal must have 0.0px vertical shake');
+    assert.equal(pose.showBaseBar, true, `RM press-lock base bar must show at t=${t}ms`);
+    assert.equal(pose.barHeightPx, 1.5);
+    assert.equal(pose.durationMs, 180);
+  }
+  const donePose = evalGivenRefusalPose(180, true);
+  assert.equal(donePose.active, false);
+  assert.equal(donePose.done, true);
+  assert.equal(donePose.showBaseBar, false);
+  assert.equal(donePose.dx, 0);
+  assert.equal(donePose.dy, 0);
+
+  // Standard motion must NOT show the RM base bar
+  assert.equal(evalGivenRefusalPose(20, false).showBaseBar, false);
+
+  // 3. Verify 0.0px Focus halo & M_alpha collision across EVERY c in [33..62] (Classic & Vein, Std & HC)
+  for (let c = 33; c <= 62; c++) {
+    const g = computeRadialGeometry(c);
+    const classicBar = computeRmRefusalBarRect(c, { isVein: false });
+    assert.equal(classicBar.height, 1.5);
+    assert.ok(classicBar.x >= g.haloEnd + 0.99, `c=${c}: Classic bar intrudes on left Focus halo`);
+    assert.ok(classicBar.x + classicBar.width <= c - g.haloEnd - 0.99, `c=${c}: Classic bar intrudes on right Focus halo`);
+    assert.ok(classicBar.y + classicBar.height <= c - g.haloEnd + 1e-9, `c=${c}: Classic bar intrudes on bottom Focus halo`);
+
+    for (const hc of [false, true]) {
+      const rim = computeMAlphaRimStyle(c, 2, hc);
+      const veinBar = computeRmRefusalBarRect(c, { isVein: true, highContrast: hc, effectiveDpr: 2 });
+      assert.equal(veinBar.height, 1.5);
+      assert.ok(veinBar.x >= rim.innerBound + rim.bevel - 1e-9, `c=${c} hc=${hc}: Vein bar collides with left 45-deg chamfer`);
+      assert.ok(veinBar.x + veinBar.width <= c - (rim.innerBound + rim.bevel) + 1e-9, `c=${c} hc=${hc}: Vein bar collides with right 45-deg chamfer`);
+      assert.ok(veinBar.y + veinBar.height <= c - rim.innerBound - 0.34, `c=${c} hc=${hc}: Vein bar collides with bottom M_alpha wall`);
+    }
+  }
+
+  // 4. End-to-end rendered canvas verification in BOTH Night Lamp and Daylight polarities
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'night_lamp', reducedMotion: true, animClockMs: 0 });
+  const rafQueue = [];
+  let nextId = 1;
+  const engine = createBroadsheetCanvas({
+    createCanvas: harness.createCanvas,
+    rigContext: rig,
+    requestAnimationFrame: (cb) => { const id = nextId++; rafQueue.push({ id, cb }); return id; },
+    cancelAnimationFrame: (id) => {
+      const idx = rafQueue.findIndex((r) => r.id === id);
+      if (idx >= 0) rafQueue.splice(idx, 1);
+    },
+    nowFn: () => rig.animClockMs,
+  });
+
+  const mDesk = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(mDesk);
+  const state = makeBoardState({ selectedCell: 0 });
+  engine.setBoardState(state);
+
+  // 4a. Benign Given tap/selection MUST NOT trigger refusal detent
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(0);
+  assert.equal(engine.boardCanvas._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#38312B').length, 0);
+  assert.equal(engine.boardCanvas._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#D8CCB4').length, 0);
+
+  // 4b. Non-Given cell rejects triggerGivenRefusal
+  assert.equal(engine.triggerGivenRefusal(1, 100), false, 'Mutable cell must not trigger Given refusal');
+
+  // 4c. Night Lamp RM refusal on Classic Given (cell 0)
+  assert.equal(engine.triggerGivenRefusal(0, 100), true);
+  assert.equal(engine.perfStats().rAFActive, true);
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(190); // elapsed = 90 ms (< 180 ms)
+
+  const nightFill = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillRect' && o.fillStyle === '#38312B');
+  const oldNightFill = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillRect' && o.fillStyle === '#2E2924');
+  const nightBar = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillRect' && o.fillStyle === '#D8CCB4' && o.h === 1.5);
+  const nightDigit = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillText' && o.text === '5');
+  assert.ok(nightFill, 'Night Lamp RM refusal must render #38312B interior fill');
+  assert.equal(oldNightFill, undefined, 'Deprecated #2E2924 fill must NEVER be drawn');
+  assert.ok(nightBar, 'Night Lamp RM refusal must render crisp 1.5px #D8CCB4 horizontal press-lock base bar');
+  assert.ok(nightBar.w > mDesk.cellCss * 0.5, 'Press-lock base bar must span cell bottom clearly');
+  assert.ok(nightDigit && Math.abs(nightDigit.x - (mDesk.colX[0] + mDesk.cellCss * 0.5)) < 1e-9, 'RM Given digit must render with 0.0px shake');
+
+  // At t=280 ms (elapsed = 180 ms), RM refusal completes cleanly and rAF sleeps to 0 Hz
+  rig.animClockMs = 280;
+  engine.boardCanvas._ctx.ops.length = 0;
+  while (rafQueue.length > 0) rafQueue.shift().cb();
+  assert.equal(engine.perfStats().rAFActive, false, 'rAF must sleep back to 0 Hz at 180 ms');
+  assert.equal(engine.boardCanvas._ctx.ops.filter((o) => o.op === 'fillRect' && o.fillStyle === '#D8CCB4' && o.h === 1.5).length, 0);
+
+  // 4d. Daylight RM refusal on Thermal Vein center Given (4,4) at compact 33px
+  rig.theme = 'daylight';
+  const m33 = computeBoardLayoutMetrics({ width: 320, height: 568, dpr: 2 });
+  engine.setLayout(m33);
+  engine.setBoardState(makeBoardState({ selectedCell: M_ALPHA_CENTER_CELL }));
+  assert.equal(engine.triggerGivenRefusal(M_ALPHA_CENTER_CELL, 500, { noStartLoop: true }), true);
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(600); // elapsed = 100 ms (< 180 ms)
+
+  const dayFill = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillRect' && o.fillStyle === '#EFE5CF');
+  const dayBar = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillRect' && o.fillStyle === '#2A2420' && o.h === 1.5);
+  const dayDigit = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fillText' && o.text === '4');
+  const expectedVeinBar = computeRmRefusalBarRect(m33.cellCss, { isVein: true, highContrast: false, effectiveDpr: 2 });
+  const ox4 = m33.colX[4];
+  const oy4 = m33.rowY[4];
+  assert.ok(dayFill, 'Daylight RM refusal must render #EFE5CF interior fill');
+  assert.ok(dayBar, 'Daylight RM refusal must render crisp 1.5px #2A2420 horizontal press-lock base bar');
+  assert.ok(Math.abs(dayBar.x - (ox4 + expectedVeinBar.x)) < 1e-9);
+  assert.ok(Math.abs(dayBar.y - (oy4 + expectedVeinBar.y)) < 1e-9);
+  assert.ok(Math.abs(dayBar.w - expectedVeinBar.width) < 1e-9);
+  assert.ok(dayDigit && Math.abs(dayDigit.x - (ox4 + m33.cellCss * 0.5)) < 1e-9, 'Daylight Vein RM Given digit must have 0.0px shake');
 
   engine.dispose();
 });

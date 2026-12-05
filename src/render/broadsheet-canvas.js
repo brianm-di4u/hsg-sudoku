@@ -355,23 +355,69 @@ export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
   };
 }
 
-// WF-4 Section 1C: 70ms standard asymmetric cast-lead horizontal jam (<= +-1.5px, dy=0).
+// W6-S4-10: Reduced-Motion Given-Refusal 1.5px neutral horizontal press-lock base bar geometry.
+// Strictly clears Focus Ring inner halo [0..haloEnd] AND intact M_alpha rim [haloEnd..innerBound] (+45-deg chamfers).
+export function computeRmRefusalBarRect(cellCss, opts = {}) {
+  const g = computeRadialGeometry(cellCss);
+  const c = g.cellCss;
+  const height = MATERIAL_CONFIG.rmRefusalBarHeightPx; // 1.5px
+  const isVein = Boolean(opts.isVein);
+  if (isVein) {
+    const rim = computeMAlphaRimStyle(c, opts.effectiveDpr ?? 2, Boolean(opts.highContrast));
+    const clipInset = rim.innerBound;
+    const clipBevel = Math.max(1.5, rim.bevel - rim.bandWidth * 0.4);
+    const xInset = clipInset + rim.bevel;
+    return {
+      x: xInset,
+      y: c - clipInset - 0.35 - height,
+      width: Math.max(6, c - 2 * xInset),
+      height,
+      clipInset,
+      clipBevel,
+      isVein: true,
+    };
+  }
+  const xInset = g.haloEnd + 1.0;
+  return {
+    x: xInset,
+    y: c - g.haloEnd - height,
+    width: Math.max(8, c - 2 * xInset),
+    height,
+    clipInset: g.haloEnd,
+    clipBevel: 0,
+    isVein: false,
+  };
+}
+
+// WF-4 Section 1C + W6-S4-10: 70ms standard asymmetric cast-lead horizontal jam (<= +-1.5px, dy=0),
+// or 180ms Reduced-Motion Night #38312B / Day #EFE5CF interior fill + 1.5px neutral press-lock base bar (0px shake).
 export function evalGivenRefusalPose(elapsedMs, reducedMotion = false) {
   const t = Math.max(0, Number(elapsedMs) || 0);
   if (reducedMotion) {
-    const dur = 140;
+    const dur = MATERIAL_CONFIG.rmRefusalDurationMs; // 180 ms
+    const active = t < dur;
     return {
-      active: t < dur,
-      done: t >= dur,
+      active,
+      done: !active,
       dx: 0,
       dy: 0,
-      tintAlpha: t < dur ? 1.0 : 0.0,
-      showBaseBar: false,
+      tintAlpha: active ? 1.0 : 0.0,
+      showBaseBar: active,
+      barHeightPx: active ? MATERIAL_CONFIG.rmRefusalBarHeightPx : 0,
       durationMs: dur,
     };
   }
   if (t >= STANDARD_REFUSAL_MS) {
-    return { active: false, done: true, dx: 0, dy: 0, tintAlpha: 0, showBaseBar: false, durationMs: STANDARD_REFUSAL_MS };
+    return {
+      active: false,
+      done: true,
+      dx: 0,
+      dy: 0,
+      tintAlpha: 0,
+      showBaseBar: false,
+      barHeightPx: 0,
+      durationMs: STANDARD_REFUSAL_MS,
+    };
   }
   let dx = 0;
   if (t < 14) {
@@ -387,7 +433,16 @@ export function evalGivenRefusalPose(elapsedMs, reducedMotion = false) {
     const p = (t - 50) / 20;
     dx = -0.35 * (1 - p);
   }
-  return { active: true, done: false, dx, dy: 0, tintAlpha: 0, showBaseBar: false, durationMs: STANDARD_REFUSAL_MS };
+  return {
+    active: true,
+    done: false,
+    dx,
+    dy: 0,
+    tintAlpha: 0,
+    showBaseBar: false,
+    barHeightPx: 0,
+    durationMs: STANDARD_REFUSAL_MS,
+  };
 }
 
 function appendChamferSubpath(target, ox, oy, c, inset, bevel) {
@@ -1791,16 +1846,37 @@ export function createBroadsheetCanvas(options = {}) {
     const oy = metrics.rowY[CELL_ROW[idx]];
     const c = metrics.cellCss;
     const digit = boardState && boardState.grid ? (boardState.grid[idx] | 0) : 0;
+    const veinOn = Boolean(boardState && isVeinMode(boardState.mode));
+    const isVein = veinOn && IS_VEIN_CELL[idx] === 1;
+    const barRect = computeRmRefusalBarRect(c, {
+      isVein,
+      highContrast: rig.highContrast,
+      effectiveDpr: metrics.effectiveDpr || 1,
+    });
     const cacheState = offscreenCaches.getState();
     const opt = cacheState.opticalGiven || { font: `700 ${Math.round(0.64 * c)}px serif`, yOffsetPx: 0 };
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(ox + 1, oy + 1, c - 2, c - 2);
+    if (barRect.isVein) {
+      // Clip strictly inside intact M_alpha rim so refusal tint never overwrites Vein walls or (4,4) pockets
+      appendChamferSubpath(ctx, ox, oy, c, barRect.clipInset, barRect.clipBevel);
+    } else {
+      // Clip strictly inside Focus Ring inner halo [haloEnd .. c - haloEnd]
+      ctx.rect(ox + barRect.clipInset, oy + barRect.clipInset, c - 2 * barRect.clipInset, c - 2 * barRect.clipInset);
+    }
     ctx.clip();
+
     ctx.fillStyle = rig.reducedMotion ? colors.rmRefusalFill : colors.surfaces[resolveCellSurfaceKey(idx)];
-    ctx.fillRect(ox + 1, oy + 1, c - 2, c - 2);
+    ctx.fillRect(ox + barRect.clipInset, oy + barRect.clipInset, c - 2 * barRect.clipInset, c - 2 * barRect.clipInset);
     countDraw();
+
+    if (pose.showBaseBar) {
+      // W6-S4-10: 180 ms crisp 1.5px neutral horizontal press-lock base bar along cell bottom (both polarities)
+      ctx.fillStyle = colors.rmRefusalBar;
+      ctx.fillRect(ox + barRect.x, oy + barRect.y, barRect.width, barRect.height);
+      countDraw();
+    }
 
     if (digit > 0) {
       ctx.fillStyle = colors.givenDigit;
@@ -2127,11 +2203,13 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function triggerGivenRefusal(cellIdx, startMs, opts = {}) {
-    if (!metrics || cellIdx < 0 || cellIdx >= CELL_COUNT) return;
+    if (!metrics || cellIdx < 0 || cellIdx >= CELL_COUNT) return false;
+    if (boardState && boardState.givens && (boardState.givens[cellIdx] | 0) === 0) return false;
     refusalState.active = true;
     refusalState.cell = cellIdx;
     refusalState.startMs = startMs;
     if (!opts.noStartLoop) startLoop();
+    return true;
   }
 
   function triggerSweep(kind, houseIndex, startMs, opts = {}) {
