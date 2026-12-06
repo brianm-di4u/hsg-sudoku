@@ -4,7 +4,6 @@
 
 import { PALETTES } from './core/config.js';
 import { rigContext, updateRigContext } from './core/rig-context.js';
-import { getFeaturedTierForDate } from './core/daily.js';
 import { HOUSES, isVeinMode } from './core/houses.js';
 import { POPCOUNT, derivedValidMask, findNextStep } from './core/human-solver.js';
 import { createGameState } from './core/state.js';
@@ -17,7 +16,7 @@ import { createUiMotion } from './ui/ui-motion.js';
 import {
   buildForcedColorsCanvasPalette, computeWoodcutInvert, createBroadsheetUi,
   findUnfinishedDraftSlot, formatTimerClock, getNotesKeyLabel, isTouchOrNoSingleKey,
-  resolveCoverBypassActions, resolveCoverPrimaryAction, resolveKeepsakeNextAction,
+  pickDailyTierForPlayer, resolveCoverBypassActions, resolveCoverPrimaryAction, resolveKeepsakeNextAction,
 } from './ui/broadsheet-ui.js';
 
 const doc = typeof document !== 'undefined' ? document : null;
@@ -26,7 +25,8 @@ const DP = DESK_PHASES, rc = rigContext, CONF = { confirmed: true };
 const PA_KEYS = ['pureNewsprint', 'musicEnabled', 'musicVolume', 'sfxEnabled', 'sfxVolume'];
 const ALL_C = Array.from({ length: 81 }, (_, i) => i);
 
-const gs = createGameState(), S = () => gs.getState(), initP = S().prefs;
+let uiReady = false;
+const gs = createGameState({ onTabConflict: () => { if (uiReady) ui.render(scr); } }), S = () => gs.getState(), initP = S().prefs;
 const au = createWebAudioEngine({ rigContext: rc, ...initP, attachWindowHide: false });
 const uim = createUiMotion({ rigContext: rc, document: doc, window: win });
 const art = createArtLoader({ document: doc, window: win });
@@ -38,7 +38,7 @@ const isInt = Number.isInteger;
 
 let seedV = 1, scr = 'cover', cm = null, bootedArt = false, cvLay = false;
 let scM = false, supCv = false, rId = null, uRId = null, pCb = null, pTs = -1;
-let rHtm = null, lVw = win?.innerWidth || 1280, lVh = win?.innerHeight || 800;
+let rHtm = null, lVw = win?.innerWidth || 1280, lVh = win?.innerHeight || 800, lZt = 'standard';
 let iEl = 0, iIn = 0, v1W = false, r1C = false, nTs = false, r2D = false, r4S = false, s2f = false;
 let lWi = false, lFc = null, mRs = null, tId = null, lUw = -Infinity, uBd = 0, lUk = -Infinity;
 let lTs = null, lTt = null, lTf = null, lTsh = null;
@@ -140,13 +140,16 @@ function buildCvState(st = S(), sn = SN()) {
   };
 }
 
+const actPN = (st = S()) => Boolean((scr !== 'cover' && st.puzzleInstanceId && st.activeRules) ? st.activeRules.pureNewsprint : st.prefs.pureNewsprint);
+const actRel = (st = S()) => Boolean(st.activeRules ? st.activeRules.relaxed : st.relaxedTouched);
+
 function syncAu(st = S(), sn = SN()) {
   if (sn.activeDrawer || sn.deskPhase === DP.PAUSED_CURTAIN) return;
   let emp = 0, cf = 0;
   for (let i = 0; i < 81; i++) { if (!(st.grid[i] | 0)) emp++; if (st.conflicts[i]) cf++; }
   au.updateGameContext({
     phase: sn.deskPhase, mode: st.mode, progress: (81 - emp) / 81, emptyCells: emp, conflicts: cf,
-    relaxedMode: st.relaxedTouched, pureNewsprint: st.prefs.pureNewsprint, hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
+    relaxedMode: actRel(st), pureNewsprint: actPN(st), hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
   });
 }
 
@@ -159,11 +162,12 @@ function safeInsets() {
 function cAL(force = false) {
   const vw = Math.max(240, Math.round(win?.visualViewport?.width || win?.innerWidth || 1280));
   const vh = Math.max(240, Math.round(win?.visualViewport?.height || win?.innerHeight || 800));
-  const nx = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1, ...safeInsets() });
+  const zt = uiReady ? ui.syncZoomTier() : 'standard';
+  const nx = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1, zoomTier: zt, ...safeInsets() });
   const ch = force || !cm || nx.viewportWidth !== cm.viewportWidth || nx.viewportHeight !== cm.viewportHeight
     || nx.effectiveDpr !== cm.effectiveDpr || nx.boardPx !== cm.boardPx || nx.breakpoint !== cm.breakpoint
-    || nx.usableW !== cm.usableW || nx.usableH !== cm.usableH;
-  cm = nx; lVw = vw; lVh = vh;
+    || nx.usableW !== cm.usableW || nx.usableH !== cm.usableH || nx.hintDockMode !== cm.hintDockMode || zt !== lZt;
+  cm = nx; lVw = vw; lVh = vh; lZt = zt;
   if (ch) {
     updateRigContext({ dpr: nx.effectiveDpr });
     fsm.setShowPassivePencil?.(nx.showPassivePencil);
@@ -203,23 +207,26 @@ function rf(dirty) {
   pumpUi();
 }
 
+const sTAtr = (st = S(), o = {}) => {
+  const sn = SN();
+  ui.applyThemeAttrs(st.prefs, { reducedMotion: sn.reducedMotion, motionPref: sn.motionPref, forcedColors: rc.forcedColors, woodcutInvert: lWi, activePureNewsprint: actPN(st), ...o });
+};
+
 function applyTheme(nextTheme, persist = true, { tugLamp = false } = {}) {
   const th = nextTheme === 'night_lamp' ? 'night_lamp' : 'daylight', pal = PALETTES[th];
   if (persist) gs.setPrefs({ theme: th });
-  const fc = !!(win?.matchMedia?.('(forced-colors: active)')?.matches);
-  const sc = fc ? ui.probeForcedColors() : null;
-  const wi = computeWoodcutInvert({ forcedColorsActive: fc, osCanvasRgb: sc?.canvas, theme: th });
-  lWi = wi; lFc = sc?.canvas || null;
+  const fc = !!(win?.matchMedia?.('(forced-colors: active)')?.matches), sc = fc ? ui.probeForcedColors() : null;
+  lWi = computeWoodcutInvert({ forcedColorsActive: fc, osCanvasRgb: sc?.canvas, theme: th }); lFc = sc?.canvas || null;
   updateRigContext({ theme: th, forcedColors: fc });
   cv.setForcedColorsPalette(fc ? buildForcedColorsCanvasPalette(sc) : null);
   au.applyTheme(th);
   if (persist) fsm.runSystemBarrier('applyTheme', { theme: th, forcedColors: fc });
-  const sn = SN();
-  ui.applyThemeAttrs(S().prefs, { reducedMotion: sn.reducedMotion, motionPref: sn.motionPref, tugLamp, forcedColors: fc, woodcutInvert: wi });
+  const sn = SN(), st = S();
+  ui.applyThemeAttrs(st.prefs, { reducedMotion: sn.reducedMotion, motionPref: sn.motionPref, tugLamp, forcedColors: fc, woodcutInvert: lWi, activePureNewsprint: actPN(st) });
+  if (cm && ui.getZoomTier() !== lZt) cAL(false);
   if (doc?.body) { doc.body.style.background = fc ? '' : pal.surfaces.sheet_bg; doc.body.style.color = fc ? '' : pal.foregrounds.given_digit; }
   if (bootedArt) sTA(false);
-  rf();
-  return th;
+  rf(); return th;
 }
 
 function pickVisit1SingleCell(st) {
@@ -253,7 +260,7 @@ const finProof = (r) => { if (r?.ok) fsm.triggerDiagnostic({ kind: 'proofread', 
 function peerBlocked(r) {
   if (r?.reason !== 'peer_blocked') return;
   if (r.message) { ui.announce('polite', r.message); ui.showToast?.(r.message); }
-  if (!S().prefs.pureNewsprint) {
+  if (!actPN()) {
     if (r.blockingPeers?.length) cv.triggerBlockingPeerPulse?.(r.blockingPeers, rc.animClockMs, { durationMs: r.pulseMs || 220 });
     au.playCue('sfx_given_refusal', { reason: 'peer_blocked' });
   }
@@ -368,10 +375,16 @@ function aPP(patch) {
   const pTh = S().prefs.theme, pf = gs.setPrefs(patch).prefs || S().prefs;
   if ('motionPref' in patch) fsm.setMotionPref(pf.motionPref);
   if ('inputStyle' in patch) fsm.setInputStyle(pf.inputStyle);
-  for (const k of PA_KEYS) if (k in patch) au[`set${k[0].toUpperCase()}${k.slice(1)}`](pf[k]);
+  for (const k of PA_KEYS) if (k in patch) au[`set${k[0].toUpperCase()}${k.slice(1)}`](k === 'pureNewsprint' ? actPN() : pf[k]);
   if ('theme' in patch && pf.theme !== pTh) { fsm.runSystemBarrier('applyTheme', { theme: pf.theme }); applyTheme(pf.theme, false); }
-  else { const sn = SN(); ui.applyThemeAttrs(pf, { reducedMotion: sn.reducedMotion, motionPref: sn.motionPref, forcedColors: rc.forcedColors, woodcutInvert: lWi }); rf(); }
+  else { sTAtr(); rf(); }
   return pf;
+}
+
+function syncSolvedSlotState(st = S()) {
+  if (!st?.solved) return false;
+  scr = 'solved'; stopTT(); fsm.hydrateSolvedState?.(true); cv.settleVictoryToRibbon?.(); uim.flushUiMotion?.('editionSwitch');
+  return true;
 }
 
 function togMute() {
@@ -388,13 +401,17 @@ function togMute() {
 
 function enterDesk(o = {}) {
   eAP(o); gs.enterDesk();
-  const st = S(); scr = st.solved ? 'solved' : 'desk';
+  const st = S();
   fsm.syncBoardActors(st);
   if (st.selectedCell >= 0) fsm.setAutoFocus(st.selectedCell);
   cAL(false); eCL();
   const r = fsm.openDesk();
-  if (o.instant !== false) fsm.flushToSettled('openDesk');
-  else { uim.startCoverFold(rc.animClockMs); pumpUi(); }
+  if (!syncSolvedSlotState(st)) {
+    scr = 'desk';
+    if (o.instant !== false) fsm.flushToSettled('openDesk');
+    else { uim.startCoverFold(rc.animClockMs); pumpUi(); }
+  }
+  au.setPureNewsprint?.(actPN(st));
   syncOb(); rf(); sTT(); ui.focusActiveCell(SN().selectedCell);
   return r;
 }
@@ -421,12 +438,16 @@ function cDF() {
 }
 
 function mountEd() {
-  s2f = false; fsm.runSystemBarrier('editionSwitch', { nextPhase: DP.DESK_READY_MOVE0 });
+  s2f = false;
+  const st0 = S();
+  fsm.runSystemBarrier('editionSwitch', { nextPhase: st0.solved ? DP.SOLVED_SUMMARY : DP.DESK_READY_MOVE0 });
   gs.enterDesk(); gs.resume?.();
   const st = S(); fsm.syncBoardActors(st);
   if (st.selectedCell >= 0) fsm.setAutoFocus(st.selectedCell);
-  cDF(); scr = st.solved ? 'solved' : 'desk';
-  eCL(); au.exitPauseOrDrawer(); syncOb(); rf(); sTT();
+  cDF(); eCL();
+  if (!syncSolvedSlotState(st)) scr = 'desk';
+  au.setPureNewsprint?.(actPN(st));
+  au.exitPauseOrDrawer(); syncOb(); rf(); sTT();
 }
 
 const openIntEd = (r, { fromCover = false } = {}) => { if (r?.needsConfirmation) { ui.render(scr); return r; } if (fromCover) enterDesk({ instant: false }); else mountEd(); return r; };
@@ -487,8 +508,13 @@ const ACTS = {
   },
   openDesk: (pl) => enterDesk(pl || {}),
   setTheme: (pl) => (pl ? applyTheme(pl, true) : rc.theme),
-  syncTheme: () => { applyTheme(S().prefs.theme, false); return { forcedColors: rc.forcedColors, woodcutInvert: lWi, forcedColorsCanvasBg: lFc, zoomTier: ui.getZoomTier() }; },
+  syncTheme: () => { applyTheme(S().prefs.theme, false); cAL(false); return { forcedColors: rc.forcedColors, woodcutInvert: lWi, forcedColorsCanvasBg: lFc, zoomTier: ui.getZoomTier() }; },
   setPrefs: aPP,
+  setActiveSlotRule(pl, val) {
+    const k = typeof pl === 'string' ? pl : pl?.ruleKey, v = typeof pl === 'string' ? val : pl?.value, r = gs.setActiveSlotRule?.(k, v);
+    if (r?.ok) { const st = S(); fsm.syncBoardActors(st); sTAtr(st); au.setPureNewsprint?.(actPN(st)); rf(); sTT(); }
+    return r || { ok: false, reason: 'unsupported' };
+  },
   setDate: (pl) => { gs.setDateKey(pl); ui.render(scr); return getSnap(); },
   selectCell: (pl) => { eAP(); iIn = 0; const r = fsm.selectCell(cOf(pl), typeof pl === 'object' && pl ? pl : undefined); if (r?.selectedCell >= 0) markS2(); rf(); return r; },
   placeDigit: (pl) => { eAP(); iIn = 0; const { cell, digit, viaShift } = pl || {}, r = fsm.executeDigitOnCell(cell, digit, { viaShift }); hBI(r); return r; },
@@ -594,8 +620,10 @@ const ACTS = {
   togglePencil: (v) => { iIn = 0; const r = fsm.togglePencilMode(v); if (r?.pencilMode) markNotes(true); ui.render(scr); return r; },
   lockDigit: (d) => { iIn = 0; const r = fsm.setDigitFirstLock(d); ui.render(scr); return r; },
   pause(pl) {
-    stopTT(); gs.pause(); const r = fsm.pause({ instant: !!pl?.instant }); scr = 'paused';
-    uim.startPauseCurtain(rc.animClockMs, { instant: !!pl?.instant }); au.enterPauseMuffle(); ui.render(scr); pumpUi(); return r;
+    if (S().solved && SN().deskPhase === DP.SOLVED_SUMMARY) return { ok: false, reason: 'already_solved', phase: DP.SOLVED_SUMMARY };
+    stopTT(); gs.pause(); const r = fsm.pause({ instant: !!pl?.instant });
+    if (!r?.ok && r?.reason === 'already_solved') return r;
+    scr = 'paused'; uim.startPauseCurtain(rc.animClockMs, { instant: !!pl?.instant }); au.enterPauseMuffle(); ui.render(scr); pumpUi(); return r;
   },
   resume() { iIn = 0; gs.resume(); const r = fsm.resume(); scr = S().solved ? 'solved' : 'desk'; au.exitPauseOrDrawer(); rf(); sTT(); return r; },
   openDrawer: (pl) => oDF(pl), closeDrawer: () => cDF(),
@@ -637,6 +665,7 @@ const ACTS = {
   toggleMute: () => togMute(),
 };
 
+const cPA = () => { gs.cancelPendingAction(); rf(); };
 const tryMnt = (r) => { if (!r?.needsConfirmation) mountEd(); else ui.render(scr); };
 const openActEd = (a) => (a.kind === 'intro' ? gs.openIntroAlpha() : (a.kind === 'free' ? gs.openFreeIssue({ mode: a.mode, tier: a.tier }) : gs.openDaily({ mode: a.mode, tier: a.tier })));
 
@@ -656,8 +685,8 @@ const ui = createBroadsheetUi({
       if (a.kind === 'continue_slot') { if (a.slotIndex !== st.activeSlotIndex) gs.switchToSlot(a.slotIndex); enterDesk({ instant: false }); return; }
       openIntEd(openActEd(a), { fromCover: true });
     },
-    startFeaturedFromCover: (op = null) => { const a = resolveCoverBypassActions(S()).slot1; if (a.kind === 'editions') oDF('editions', op); else openIntEd(openActEd(a), { fromCover: true }); },
-    startVeinFromCover: (op = null) => { const a = resolveCoverBypassActions(S()).slot2; if (a.kind === 'editions') oDF('editions', op); else openIntEd(openActEd(a), { fromCover: true }); },
+    startFeaturedFromCover: () => { const a = resolveCoverBypassActions(S()).slot1; if (a) openIntEd(openActEd(a), { fromCover: true }); },
+    startVeinFromCover: () => { const a = resolveCoverBypassActions(S()).slot2; if (a) openIntEd(openActEd(a), { fromCover: true }); },
     startNextFromKeepsake: () => openIntEd(openActEd(resolveKeepsakeNextAction(S())), { fromCover: false }),
     openDailyEdition: (m, t) => tryMnt(gs.openDaily({ mode: m, tier: t })),
     openFreeEdition: (m, t) => tryMnt(gs.openFreeIssue({ mode: m, tier: t })),
@@ -669,12 +698,8 @@ const ui = createBroadsheetUi({
       if (gs.confirmPendingAction()?.ok) { if (fc) enterDesk({ instant: false }); else mountEd(); }
     },
     cancelPendingEdition: () => { gs.cancelPendingAction(); ui.render(scr); },
-    confirmHint: finHintConf,
-    cancelHint: () => { gs.cancelPendingAction(); rf(); },
-    confirmProofread: () => finProof(gs.confirmPendingAction()),
-    cancelProofread: () => { gs.cancelPendingAction(); rf(); },
-    confirmRewind: () => { const r = gs.confirmPendingAction(); if (r?.ok) fsm.commitBulkMutation(ALL_C.slice(), { kind: 'rewind_clean' }); rf(); return r; },
-    cancelRewind: () => { gs.cancelPendingAction(); rf(); },
+    confirmHint: finHintConf, cancelHint: cPA, confirmProofread: () => finProof(gs.confirmPendingAction()), cancelProofread: cPA,
+    confirmRewind: () => { const r = gs.confirmPendingAction(); if (r?.ok) fsm.commitBulkMutation(ALL_C.slice(), { kind: 'rewind_clean' }); rf(); return r; }, cancelRewind: cPA,
     dispatchControl(id) {
       iIn = 0;
       if (id === 'undo') undoRedo(false);
@@ -703,7 +728,12 @@ const ui = createBroadsheetUi({
       if (dk?.kind === 'HINT_A') { fsm.openHintInspect({ stage: dk.stage ?? 1, compactSheet: true }); ui.render(scr); }
       else if (ui.getOnboardingWhisper()) ui.expandOnboardingWhisper?.(true);
     },
-    resolveTabConflict: (ch) => { gs.resolveTabConflict(ch); fsm.syncBoardActors(S()); rf(); },
+    resolveTabConflict: (ch) => {
+      gs.resolveTabConflict(ch);
+      const st = S(); fsm.syncBoardActors(st);
+      if (st.solved && scr !== 'cover') syncSolvedSlotState(st); else if (!st.solved && scr === 'solved') { scr = 'desk'; fsm.hydrateSolvedState?.(false); }
+      rf(); sTT();
+    },
     onEscapeHandled: (esc) => {
       if (esc.dismissed === 'hint_b' || (esc.dismissed === 'hint_a' && cm?.hintDockMode !== 'two_state')) { gs.dismissConsultDock(); fsm.dismissHint(); s2f = false; }
       rf();
@@ -711,6 +741,7 @@ const ui = createBroadsheetUi({
     },
   },
 });
+uiReady = true;
 
 function getSnap() {
   const s = S(), f = SN();
@@ -759,7 +790,7 @@ function sTT() {
     const sn = SN(), st = S();
     if (!st.firstMoveArmed) { iEl += 1000; if (iEl >= 22000) trigV1(); return; }
     iIn += 1000; syncAu(st, sn);
-    if (st.relaxedTouched) return;
+    if (actRel(st)) return;
     const txt = formatTimerClock(st.elapsedMs), h = doc?.getElementById('hdr-timer'), l = doc?.getElementById('land-timer');
     if (h) h.textContent = txt; if (l) l.textContent = txt;
   }, 1000);
@@ -775,7 +806,7 @@ gs.saveManager.attachLifecycle(win, doc, {
     const r = gs.handleStorageEvent(ev);
     if (!r) return;
     if (r.action === 'cleared_remotely' || r.kind === 'cleared_remotely') { goScene('cover'); return; }
-    fsm.syncBoardActors(S()); rf();
+    const st = S(); fsm.syncBoardActors(st); if (st.solved && scr !== 'cover') syncSolvedSlotState(st); rf(); sTT();
   },
 });
 win?.addEventListener?.('focus', () => { au.handleTabReturn?.(); sTT(); });
@@ -803,8 +834,11 @@ const bSt = S(), bDr = findUnfinishedDraftSlot(bSt);
 const openDir = !!(initP.openDirectToDesk && !bSt.saveStatus?.bannerMessage && (totSolves(bSt) > 0 || bDr));
 art.loadMastheadFont(doc, { onFontReady: () => { if (scr !== 'cover' && cvLay) cv.notifyFontLoaded?.(); } });
 if (openDir) {
-  if (bDr && bDr.index !== bSt.activeSlotIndex) gs.switchToSlot(bDr.index);
-  else if (!bSt.puzzleInstanceId) openSpec({ mode: 'classic', tier: getFeaturedTierForDate(bSt.todayDateKey) });
+  if (bDr) {
+    if (bDr.index !== bSt.activeSlotIndex) gs.switchToSlot(bDr.index);
+  } else if (!bSt.puzzleInstanceId || (bSt.solved && bSt.dateKey && bSt.dateKey !== bSt.todayDateKey)) {
+    openSpec({ mode: 'classic', tier: pickDailyTierForPlayer(bSt, 'classic').tier });
+  }
   enterDesk({ instant: true }); bootedArt = true; sTA(true, true);
 } else {
   bootedArt = true; art.loadCoverEngraving(doc?.getElementById('cover-engraving-slot'), { theme: rc.theme });

@@ -333,7 +333,7 @@ def lathe_profile(name, profile_rz, mat, segs=96, z_off=0.0):
     return ob
 
 
-def camera_lights(ortho_scale, center=(0, 0), key_energy=950, tilt_deg=0.0, crisp_shadow=False):
+def camera_lights(ortho_scale, center=(0, 0), key_energy=950, tilt_deg=0.0, crisp_shadow=False, top_glint_mult=0.22):
     cam = bpy.data.cameras.new('cam')
     cam.type = 'ORTHO'
     cam.ortho_scale = ortho_scale
@@ -356,8 +356,9 @@ def camera_lights(ortho_scale, center=(0, 0), key_energy=950, tilt_deg=0.0, cris
         ('key_softbox', (-4.2, 4.8, 7.2), key_energy, k_sz, (1.0, 0.94, 0.85)),
         ('fill_warm', (5.0, -3.2, 5.8), key_energy * 0.28, f_sz, (0.88, 0.92, 1.0)),
         ('rim_gold', (-1.5, -5.8, 2.8), key_energy * 0.32, 2.6, (1.0, 0.86, 0.62)),
-        ('top_glint', (-2.0, 2.6, 8.5), key_energy * 0.22, 1.5, (1.0, 0.98, 0.94)),
     ]
+    if top_glint_mult > 0:
+        rig.append(('top_glint', (-2.0, 2.6, 8.5), key_energy * top_glint_mult, 1.5, (1.0, 0.98, 0.94)))
     for nm, loc, en, sz, col in rig:
         L = bpy.data.lights.new(nm, 'AREA')
         L.energy = en
@@ -380,11 +381,11 @@ def render(name, px_w, px_h):
 
 
 # ------------------------------------------------------------------ 1-4: 1920s Typewriter Keys
-def build_typewriter_key(name, face_col, rim_col, dark_rim_col, face_rough=0.18, face_coat=0.88, face_metal=0.0, depressed=False):
+def build_typewriter_key(name, face_col, rim_col, dark_rim_col, face_rough=0.18, face_coat=0.88, coat_rough=0.07, face_metal=0.0, depressed=False, soft_dark=False):
     reset(samples=96)
     brass = mat_brushed_brass('brass', rim_col, rough=0.22, bump_strength=0.05)
     brass_dk = mat_brushed_brass('brass_dk', dark_rim_col, rough=0.34, bump_strength=0.04)
-    face = mat_enamel('key_face', face_col, rough=face_rough, coat=face_coat, coat_rough=0.07, metallic=face_metal)
+    face = mat_enamel('key_face', face_col, rough=face_rough, coat=face_coat, coat_rough=coat_rough, metallic=face_metal)
     plunger = mat_brushed_brass('stem', (0.14, 0.11, 0.08), rough=0.45, bump_strength=0.02)
 
     add_shadow_catcher(size=10.0, z=0.0)
@@ -428,7 +429,10 @@ def build_typewriter_key(name, face_col, rim_col, dark_rim_col, face_rough=0.18,
         t_ob = bpy.context.object
         t_ob.data.materials.append(brass_dk)
 
-    camera_lights(2.42, (0.0, -0.02), key_energy=1050, tilt_deg=9.0)
+    if soft_dark:
+        camera_lights(2.42, (0.0, -0.02), key_energy=820, tilt_deg=9.0, top_glint_mult=0.0)
+    else:
+        camera_lights(2.42, (0.0, -0.02), key_energy=1050, tilt_deg=9.0)
     render(name, 256, 256)
 
 
@@ -450,10 +454,10 @@ def typewriter_key_ebony():
 
 def typewriter_key_active():
     build_typewriter_key('typewriter-key-active',
-                         face_col=(0.075, 0.135, 0.285),
-                         rim_col=(0.94, 0.76, 0.38),
-                         dark_rim_col=(0.56, 0.40, 0.16),
-                         face_rough=0.15, face_coat=0.95, depressed=True)
+                         face_col=(0.022, 0.048, 0.135),
+                         rim_col=(0.98, 0.80, 0.42),
+                         dark_rim_col=(0.60, 0.43, 0.18),
+                         face_rough=0.42, face_coat=0.15, coat_rough=0.42, depressed=True, soft_dark=True)
 
 
 def typewriter_key_gold():
@@ -765,11 +769,12 @@ def seal_wax_brass():
 
 
 # ------------------------------------------------------------------ 11-13: 3D Rectangular Royal Typewriter Action/Tab Keys
-def build_action_key(name, face_col, rim_col, dark_rim_col, face_rough=0.19, face_coat=0.84, face_metal=0.0):
+def build_action_key(name, face_col, rim_col, dark_rim_col, face_rough=0.19, face_coat=0.84, face_metal=0.0,
+                     coat_rough=0.24, soft_dark=False):
     reset(samples=96)
     brass = mat_brushed_brass('act_brass', rim_col, rough=0.22, bump_strength=0.05)
     brass_dk = mat_brushed_brass('act_brass_dk', dark_rim_col, rough=0.35, bump_strength=0.04)
-    face = mat_enamel('act_face', face_col, rough=face_rough, coat=face_coat, coat_rough=0.24, metallic=face_metal)
+    face = mat_enamel('act_face', face_col, rough=face_rough, coat=face_coat, coat_rough=coat_rough, metallic=face_metal)
     plunger = mat_brushed_brass('act_stem', (0.14, 0.11, 0.08), rough=0.45, bump_strength=0.02)
 
     add_shadow_catcher(size=10.0, z=0.0)
@@ -784,7 +789,12 @@ def build_action_key(name, face_col, rim_col, dark_rim_col, face_rough=0.19, fac
     plate = rrect_pts(-1.35, -0.71, 1.35, 0.71, 0.11, n=10)
     poly_obj('act_plate', plate, 0.30, 0.028, face, z=0.16)
 
-    camera_lights(3.38, (0.0, -0.02), key_energy=1050, tilt_deg=8.0, crisp_shadow=True)
+    if soft_dark:
+        # W6-S4-03: Soft satin studio dome with zero direct top-left mirror glare across the dark enamel interior
+        # so text/icon contrast clears >=4.5:1 across all 4 Machado 2009 CVD profiles while preserving 3D brass depth.
+        camera_lights(3.38, (0.0, -0.02), key_energy=760, tilt_deg=8.0, crisp_shadow=False, top_glint_mult=0.0)
+    else:
+        camera_lights(3.38, (0.0, -0.02), key_energy=1050, tilt_deg=8.0, crisp_shadow=True)
     render(name, 256, 160)
 
 
@@ -795,8 +805,8 @@ def action_key_ivory():
 
 def action_key_ebony():
     build_action_key('action-key-ebony',
-                     face_col=(0.065, 0.052, 0.044), rim_col=(0.80, 0.60, 0.27), dark_rim_col=(0.35, 0.24, 0.10),
-                     face_rough=0.30, face_coat=0.35)
+                     face_col=(0.030, 0.023, 0.019), rim_col=(0.90, 0.70, 0.34), dark_rim_col=(0.42, 0.29, 0.12),
+                     face_rough=0.48, face_coat=0.12, coat_rough=0.45, soft_dark=True)
 
 
 def action_key_gold():
@@ -807,8 +817,8 @@ def action_key_gold():
 
 def action_key_navy():
     build_action_key('action-key-navy',
-                     face_col=(0.022, 0.048, 0.148), rim_col=(0.94, 0.76, 0.38), dark_rim_col=(0.50, 0.35, 0.13),
-                     face_rough=0.28, face_coat=0.32, face_metal=0.0)
+                     face_col=(0.014, 0.034, 0.112), rim_col=(0.96, 0.80, 0.42), dark_rim_col=(0.54, 0.38, 0.15),
+                     face_rough=0.46, face_coat=0.12, coat_rough=0.45, face_metal=0.0, soft_dark=True)
 
 
 BUILDERS = {

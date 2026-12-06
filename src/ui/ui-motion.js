@@ -225,6 +225,10 @@ export function createUiMotion(o = {}) {
       clrWa(); Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
       if (el.flipStamp) { el.flipStamp.hidden = true; el.flipStamp.style.display = 'none'; el.flipStamp.style.transform = ''; }
       if (el.deskControls) { el.deskControls.style.pointerEvents = ''; el.deskControls.style.opacity = ''; }
+      if (el.ribbonStamp) el.ribbonStamp.style.opacity = '';
+      if (el.keepsakeTray) { el.keepsakeTray.style.opacity = ''; el.keepsakeTray.style.transform = ''; }
+      if (el.beat2Card) el.beat2Card.style.clipPath = '';
+      if (el.beat3Row) el.beat3Row.style.opacity = '';
     } else if (vs.a || vs.t0 >= 0) {
       clrWa(); vs.a = false; vs.s = true; vs.lp = evalVictoryUiPose(TM.victoryTotalMs, true, vs.nc); applyVDom(vs.lp, null);
     }

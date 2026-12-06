@@ -1708,3 +1708,48 @@ test('W6-S3-02 (CD-WF6-39): Alpha Fault Primer #513 Move-0 Hint surfaces (4,4) f
     }
   }
 });
+
+// ============================================================================
+// Wave-10 Regression Tests (W6-S3-01 CD-WF6-32/CD-WF6-41 proof-scope invariant)
+// ============================================================================
+
+test('W6-S3-01 (CD-WF6-32/CD-WF6-41): Pure Newsprint detectStaleManualNotes preserves proof-scoped scan across real classic/hard & vein/expert seeds', () => {
+  for (const [mode, tier] of [['classic', 'hard'], ['vein', 'expert']]) {
+    const g = decodeBankSeed(mode, tier, 0);
+    const step = findNextStep(g, mode);
+    assert.ok(step !== null);
+    const scope = new Set([
+      ...(step.proofCells || []),
+      ...(step.placements || []).map((p) => p.cell),
+      ...(step.eliminations || []).map((e) => e.cell),
+    ]);
+    const inScope = Array.from(scope).filter((c) => g[c] === 0).sort((a, b) => a - b);
+    assert.ok(inScope.length >= 1);
+
+    // 1. Stale notes strictly OUTSIDE proofCells U targetCells NEVER block Pure Newsprint hints (CD-WF6-32)
+    const outsideNotes = new Uint16Array(81);
+    let outsideCount = 0;
+    for (let c = 0; c < 81; c++) {
+      if (g[c] !== 0 || scope.has(c)) continue;
+      const illegal = ALL_DIGITS_MASK & ~derivedValidMask(g, c, mode);
+      if (illegal) { outsideNotes[c] = illegal; outsideCount++; }
+    }
+    assert.ok(outsideCount >= 10);
+    const hUnblocked = getSmartHint({ grid: g, manualNotes: outsideNotes, mode, pureNewsprint: true });
+    assert.equal(hUnblocked.stage0Kind, 'ok', `${mode}/${tier} unrelated stale notes must not trigger stale_notes`);
+    assert.equal(hUnblocked.technique, step.technique);
+
+    // 2. Adding stale notes inside proofCells U targetCells flags ONLY the scoped cells (never unrelated notes)
+    const mixedNotes = Uint16Array.from(outsideNotes);
+    for (const c of inScope) {
+      const illegal = ALL_DIGITS_MASK & ~derivedValidMask(g, c, mode);
+      if (illegal) mixedNotes[c] = illegal;
+    }
+    const hScoped = getSmartHint({ grid: g, manualNotes: mixedNotes, mode, pureNewsprint: true });
+    assert.equal(hScoped.kind, 'stage0');
+    assert.equal(hScoped.stage0Kind, 'stale_notes');
+    assert.equal(hScoped.applyWaivesSeals, true);
+    assert.ok(hScoped.cells.every((c) => scope.has(c)), `${mode}/${tier} stale_notes must only include proof/target cells`);
+    assert.deepEqual(hScoped.cells, inScope.filter((c) => mixedNotes[c] !== 0));
+  }
+});

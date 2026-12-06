@@ -7,7 +7,7 @@ import {
   IS_VEIN_CELL, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC, PEERS_VEIN, isVeinMode,
 } from '../core/houses.js';
 import {
-  NOTE_MICRO_SKELETONS, NOTE_VARIANT_COUNT, buildStrokeRibbonPolygon, computeNoteSlotRect,
+  NOTE_DURATIONS_MS, NOTE_MICRO_SKELETONS, NOTE_VARIANT_COUNT, buildStrokeRibbonPolygon, computeNoteSlotRect,
   evalStrokePose, getEffectiveDurationMs, getPlayerGlyphRig, selectGlyphHandStyle,
 } from './glyph-rigs.js';
 import {
@@ -1364,7 +1364,7 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < NOTE_POOL_SIZE; i++) if (notePool[i].active && notePool[i].cell === cellIdx && notePool[i].digit === digit) notePool[i].active = false;
     Object.assign(allocBakeSlot(notePool), {
       active: true, cell: cellIdx, digit, variant: (cellIdx + digit) % NOTE_VARIANT_COUNT,
-      removing: Boolean(removing), startMs, durationMs: removing ? 65 : 95, seq: ++seqCounter,
+      removing: Boolean(removing), startMs, durationMs: removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95), seq: ++seqCounter,
     });
     repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();

@@ -300,7 +300,7 @@ export const tests = [
       await t.game('newGame', { mode: 'vein', tier: 'easy' });
       await t.waitIdle();
 
-      // Helper: sample Canvas cell background luminance & verify woodcut filter computed value
+      // Helper: sample Canvas cell background luminance, woodcut filter & HCM active button polarity (W6-S4-01 / W6-P-N03)
       const sampleHcmState = () => t.page.evaluate(() => {
         let probeImg = document.getElementById('test-woodcut-probe');
         if (!probeImg) {
@@ -310,6 +310,13 @@ export const tests = [
           probeImg.alt = '';
           document.getElementById('cover-engraving-slot').appendChild(probeImg);
         }
+        let hlProbe = document.getElementById('test-hcm-hl-probe');
+        if (!hlProbe) {
+          hlProbe = document.createElement('button');
+          hlProbe.id = 'test-hcm-hl-probe';
+          hlProbe.style.cssText = 'position:fixed;left:-9999px;background:Highlight;color:HighlightText;border:3px solid Highlight';
+          document.body.appendChild(hlProbe);
+        }
         const cv = document.getElementById('broadsheet-canvas');
         const ctx = cv.getContext('2d');
         const lm = window.__game.layoutMetrics();
@@ -318,6 +325,21 @@ export const tests = [
         const px = ctx.getImageData(sx, sy, 1, 1).data;
         const luma = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
         const st = window.__game.getState();
+        const hlCs = getComputedStyle(hlProbe);
+        const bodyBg = getComputedStyle(document.body).backgroundColor;
+        const readBtn = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          const kbd = el.querySelector('.kbd-hint');
+          const kbdVisible = Boolean(kbd && getComputedStyle(kbd).display !== 'none' && kbd.textContent.trim().length > 0);
+          return {
+            bg: cs.backgroundColor,
+            fg: cs.color,
+            bw: parseFloat(cs.borderTopWidth) || 0,
+            kbdColor: kbdVisible ? getComputedStyle(kbd).color : null,
+          };
+        };
         return {
           forcedColors: st.forcedColors,
           woodcutInvert: st.woodcutInvert,
@@ -325,11 +347,22 @@ export const tests = [
           woodcutFilter: getComputedStyle(probeImg).filter,
           canvasRgb: [px[0], px[1], px[2]],
           canvasLuma: Math.round(luma),
+          hlBg: hlCs.backgroundColor,
+          hlFg: hlCs.color,
+          bodyBg,
+          notesBtn: readBtn('[data-ctrl="pencil"][aria-pressed="true"]'),
+          hintBtn: readBtn('[data-ctrl="hint"][aria-pressed="true"]'),
+          consultPrimary: readBtn('#consult-actions .btn-primary-sm'),
         };
       });
 
+      // Turn Notes ON & open Smart Hint so W6-S4-01 active HCM button polarity is verified live
+      await t.game('act', 'togglePencil', true);
+      await t.game('act', 'hint');
+      await t.waitIdle();
+
       // 1. Dark HCM (forcedColors: 'active', colorScheme: 'dark') with saved theme = 'daylight':
-      //    Live matchMedia listener MUST automatically invert woodcuts AND paint Canvas dark (ZERO cream #FBF6EA glare!)
+      //    Live matchMedia listener MUST automatically invert woodcuts, paint Canvas dark, and apply Highlight to active Notes/Hint/.btn-primary-sm
       await t.game('act', 'setTheme', 'daylight');
       await t.page.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' });
       await t.waitFrames(2);
@@ -339,10 +372,27 @@ export const tests = [
       t.equal(darkHcm.datasetInvert, 'true', 'data-woodcut-invert="true" applied in dark HCM');
       t.expect(darkHcm.woodcutFilter.includes('hsg-night-woodcut'), `Dark HCM toggles #hsg-night-woodcut filter (${darkHcm.woodcutFilter})`);
       t.expect(darkHcm.canvasLuma < 80, `Dark HCM Canvas eliminates cream glare (canvas rgb=${darkHcm.canvasRgb.join(',')}, luma=${darkHcm.canvasLuma})`);
+      t.expect(darkHcm.hlBg !== darkHcm.bodyBg, `W6-S4-01 Dark HCM Highlight (${darkHcm.hlBg}) distinct from Canvas (${darkHcm.bodyBg})`);
+      if (darkHcm.notesBtn) {
+        t.equal(darkHcm.notesBtn.bg, darkHcm.hlBg, `W6-S4-01 Dark HCM active Notes uses Highlight bg (${darkHcm.notesBtn.bg} vs ${darkHcm.hlBg})`);
+        t.equal(darkHcm.notesBtn.fg, darkHcm.hlFg, 'W6-S4-01 Dark HCM active Notes uses HighlightText fg');
+        t.expect(darkHcm.notesBtn.bw >= 2.5, `W6-S4-01 Dark HCM active Notes has 3px Highlight border (${darkHcm.notesBtn.bw}px)`);
+        if (darkHcm.notesBtn.kbdColor) t.equal(darkHcm.notesBtn.kbdColor, darkHcm.hlFg, 'W6-S4-01 Dark HCM active Notes .kbd-hint uses HighlightText');
+      }
+      if (darkHcm.hintBtn) {
+        t.equal(darkHcm.hintBtn.bg, darkHcm.hlBg, `W6-S4-01 Dark HCM active Hint uses Highlight bg (${darkHcm.hintBtn.bg} vs ${darkHcm.hlBg})`);
+        t.equal(darkHcm.hintBtn.fg, darkHcm.hlFg, 'W6-S4-01 Dark HCM active Hint uses HighlightText fg');
+        t.expect(darkHcm.hintBtn.bw >= 2.5, `W6-S4-01 Dark HCM active Hint has 3px Highlight border (${darkHcm.hintBtn.bw}px)`);
+      }
+      t.expect(Boolean(darkHcm.consultPrimary), 'W6-S4-01 Dark HCM Consult Dock .btn-primary-sm mounted');
+      if (darkHcm.consultPrimary) {
+        t.equal(darkHcm.consultPrimary.bg, darkHcm.hlBg, 'W6-S4-01 Dark HCM .btn-primary-sm uses Highlight bg');
+        t.equal(darkHcm.consultPrimary.fg, darkHcm.hlFg, 'W6-S4-01 Dark HCM .btn-primary-sm uses HighlightText fg');
+      }
       if (t.viewport === 'desktop') await t.shot('w5s503-dark-hcm-desktop');
 
       // 2. Light HCM (forcedColors: 'active', colorScheme: 'light') with saved theme = 'night_lamp':
-      //    Live matchMedia listener MUST automatically disable woodcut invert AND paint Canvas light!
+      //    Live matchMedia listener MUST automatically disable woodcut invert, paint Canvas light, and preserve Highlight on active Notes/Hint/.btn-primary-sm
       await t.game('act', 'setTheme', 'night_lamp');
       await t.page.emulateMedia({ forcedColors: 'active', colorScheme: 'light' });
       await t.waitFrames(2);
@@ -352,15 +402,33 @@ export const tests = [
       t.equal(lightHcm.datasetInvert, 'false', 'data-woodcut-invert="false" applied in light HCM');
       t.equal(lightHcm.woodcutFilter, 'none', 'Light HCM disables #hsg-night-woodcut filter');
       t.expect(lightHcm.canvasLuma > 180, `Light HCM Canvas renders light OS surface (canvas rgb=${lightHcm.canvasRgb.join(',')}, luma=${lightHcm.canvasLuma})`);
+      if (lightHcm.notesBtn) {
+        t.equal(lightHcm.notesBtn.bg, lightHcm.hlBg, `W6-S4-01 Light HCM active Notes uses Highlight bg (${lightHcm.notesBtn.bg} vs ${lightHcm.hlBg})`);
+        t.equal(lightHcm.notesBtn.fg, lightHcm.hlFg, 'W6-S4-01 Light HCM active Notes uses HighlightText fg');
+        t.expect(lightHcm.notesBtn.bw >= 2.5, `W6-S4-01 Light HCM active Notes has 3px Highlight border (${lightHcm.notesBtn.bw}px)`);
+      }
+      if (lightHcm.hintBtn) {
+        t.equal(lightHcm.hintBtn.bg, lightHcm.hlBg, `W6-S4-01 Light HCM active Hint uses Highlight bg (${lightHcm.hintBtn.bg} vs ${lightHcm.hlBg})`);
+        t.equal(lightHcm.hintBtn.fg, lightHcm.hlFg, 'W6-S4-01 Light HCM active Hint uses HighlightText fg');
+      }
+      if (lightHcm.consultPrimary) {
+        t.equal(lightHcm.consultPrimary.bg, lightHcm.hlBg, 'W6-S4-01 Light HCM .btn-primary-sm uses Highlight bg');
+        t.equal(lightHcm.consultPrimary.fg, lightHcm.hlFg, 'W6-S4-01 Light HCM .btn-primary-sm uses HighlightText fg');
+      }
       if (t.viewport === 'desktop') await t.shot('w5s503-light-hcm-desktop');
 
-      // Restore normal media & Daylight theme
+      // Restore normal media, Daylight theme, dismiss Hint & turn Notes OFF
       await t.page.emulateMedia({ forcedColors: 'none', colorScheme: 'light' });
       await t.game('act', 'setTheme', 'daylight');
+      await t.game('act', 'dismissConsult');
+      await t.game('act', 'togglePencil', false);
       const restored = await sampleHcmState();
       t.equal(restored.forcedColors, false, 'Exiting HCM restores forcedColors=false');
       t.equal(restored.woodcutInvert, false, 'Restored Daylight sets woodcutInvert=false');
-      await t.page.evaluate(() => document.getElementById('test-woodcut-probe')?.remove());
+      await t.page.evaluate(() => {
+        document.getElementById('test-woodcut-probe')?.remove();
+        document.getElementById('test-hcm-hl-probe')?.remove();
+      });
 
       // 3. Large Print 1.25x reflow check (zero horizontal overflow, >=44px external controls)
       await t.game('act', 'setPrefs', { largePrint: true });
@@ -407,12 +475,19 @@ export const tests = [
               minInsetX: Number(Math.min(minLeft - br.left, br.right - maxRight).toFixed(1)),
             };
           });
+          const visBtns = Array.from(document.querySelectorAll('#desk-controls button, #consult-dock button'))
+            .filter((b) => {
+              const r = b.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && getComputedStyle(b).visibility !== 'hidden';
+            });
           return {
             zoomTier: document.documentElement.dataset.zoomTier,
             iconWidth: icons[0] ? Math.round(icons[0].getBoundingClientRect().width) : 0,
             allIconsHidden: icons.every((ic) => getComputedStyle(ic).display === 'none'),
             labelFontPx: labels[0] ? parseFloat(getComputedStyle(labels[0]).fontSize) : 0,
             minBtnH: Math.min(...actions.map((b) => b.getBoundingClientRect().height)),
+            maxCtrlBottom: visBtns.length ? Number(Math.max(...visBtns.map((b) => b.getBoundingClientRect().bottom)).toFixed(1)) : 0,
+            innerH: window.innerHeight,
             overflowX: document.documentElement.scrollWidth - window.innerWidth,
             labelGeom,
           };
@@ -426,12 +501,70 @@ export const tests = [
         }
         t.expect(zm.minBtnH >= 43.5, `${z.pct}% zoom preserves >=44px Action Bar buttons (${zm.minBtnH.toFixed(1)}px)`);
         t.expect(zm.overflowX <= 0, `${z.pct}% font zoom produces zero horizontal overflow (ox=${zm.overflowX})`);
+        t.expect(zm.maxCtrlBottom <= zm.innerH + 1, `W6-S5-01: ${z.pct}% zoom keeps every visible control within viewport height (${zm.maxCtrlBottom} <= ${zm.innerH})`);
         if (z.pct === 200) {
           const splitWords = zm.labelGeom.filter((g) => g.wrappedSingleWord);
           const clippedBezels = zm.labelGeom.filter((g) => g.minInsetX < 6);
           t.equal(splitWords.length, 0, `W6-S4-02: 200% zoom has zero mid-word label splits (${JSON.stringify(splitWords)})`);
           t.equal(clippedBezels.length, 0, `W6-S4-02: 200% zoom preserves >=6px bezel clearance (${JSON.stringify(clippedBezels)})`);
           await t.shot(`w5s503-zoom-200-${t.viewport}`);
+        }
+      }
+
+      // 5. W6-S5-01 / W6-P-N03: 200% zoom vertical containment sweep across 390x844, 360x680 (idle + Hint dock) & 640x360 mobile_landscape
+      if (t.viewport === 'desktop') {
+        const sweep = [
+          { name: '390x844', w: 390, h: 844, checkHint: true, expectTwoState: true },
+          { name: '360x680', w: 360, h: 680, checkHint: true, expectTwoState: true },
+          { name: '640x360', w: 640, h: 360, checkHint: false, expectTwoState: true },
+        ];
+        try {
+          await t.page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+          for (const vp of sweep) {
+            await t.page.setViewportSize({ width: vp.w, height: vp.h });
+            await t.game('act', 'syncTheme');
+            await t.waitFrames(2);
+            const idleGeom = await t.page.evaluate(() => {
+              const btns = Array.from(document.querySelectorAll('#desk-controls button, #desk-top-bar button, #landscape-active-bar button'))
+                .filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+              return {
+                hintDockMode: window.__game.layoutMetrics().hintDockMode,
+                maxBottom: btns.length ? Number(Math.max(...btns.map((b) => b.getBoundingClientRect().bottom)).toFixed(1)) : 0,
+                minH: btns.length ? Number(Math.min(...btns.map((b) => b.getBoundingClientRect().height)).toFixed(1)) : 0,
+                overflowX: document.documentElement.scrollWidth - window.innerWidth,
+                innerH: window.innerHeight,
+              };
+            });
+            if (vp.expectTwoState) {
+              t.equal(idleGeom.hintDockMode, 'two_state', `W6-S5-01 (${vp.name} @200%): routes Consult Dock to two_state`);
+            }
+            t.expect(idleGeom.overflowX <= 0, `W6-S5-01 (${vp.name} @200% idle): zero horizontal overflow (ox=${idleGeom.overflowX})`);
+            t.expect(idleGeom.maxBottom <= idleGeom.innerH + 1, `W6-S5-01 (${vp.name} @200% idle): all controls inside viewport (${idleGeom.maxBottom} <= ${idleGeom.innerH})`);
+            t.expect(idleGeom.minH >= 43.5, `W6-S5-01 (${vp.name} @200% idle): all buttons >=44px (${idleGeom.minH}px)`);
+            if (vp.checkHint) {
+              await t.game('act', 'hint');
+              await t.waitFrames(2);
+              const hintGeom = await t.page.evaluate(() => {
+                const dock = document.getElementById('consult-dock');
+                const btns = Array.from(document.querySelectorAll('#consult-dock button'))
+                  .filter((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+                return {
+                  controlsHidden: Boolean(document.getElementById('desk-controls')?.hidden),
+                  dockBottom: dock ? Number(dock.getBoundingClientRect().bottom.toFixed(1)) : 0,
+                  maxBtnBottom: btns.length ? Number(Math.max(...btns.map((b) => b.getBoundingClientRect().bottom)).toFixed(1)) : 0,
+                  innerH: window.innerHeight,
+                };
+              });
+              t.equal(hintGeom.controlsHidden, true, `W6-S5-01 (${vp.name} @200% Hint): two_state swaps #desk-controls while Consult Dock is open`);
+              t.expect(hintGeom.dockBottom <= hintGeom.innerH + 1 && hintGeom.maxBtnBottom <= hintGeom.innerH + 1, `W6-S5-01 (${vp.name} @200% Hint): Consult Dock stays above fold (dock=${hintGeom.dockBottom}, btn=${hintGeom.maxBtnBottom} <= ${hintGeom.innerH})`);
+              await t.shot(`w10-zoom-200-${vp.name}-hint`);
+              await t.game('act', 'dismissConsult');
+            } else {
+              await t.shot(`w10-zoom-200-${vp.name}`);
+            }
+          }
+        } finally {
+          await t.page.setViewportSize({ width: t.vp.width, height: t.vp.height });
         }
       }
 

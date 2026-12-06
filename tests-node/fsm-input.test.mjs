@@ -792,7 +792,8 @@ test('W6-S5-02: Global ban on destructive selected-cell 280 ms double-tap & all 
   assert.equal(fsm.tapDigitPad(6).digitFirstLocked, 0);
 
   // Path B: >= 320 ms non-destructive long-press with 120..320 ms charge bar on an EMPTY selected cell AND a NON-MATCHING GIVEN (0 board write, 0 clock arm, 0 Given refusal!)
-  const fsmFresh = createMotionFsm({ rigContext: createRigContext({ animClockMs: 100 }), canvas: spies.canvas, audio: spies.audio, onAnnounce: spies.onAnnounce, initialPhase: DESK_PHASES.DESK_READY_MOVE0 });
+  const rigFresh = createRigContext({ animClockMs: 100 });
+  const fsmFresh = createMotionFsm({ rigContext: rigFresh, nowFn: () => rigFresh.animClockMs, canvas: spies.canvas, audio: spies.audio, onAnnounce: spies.onAnnounce, initialPhase: DESK_PHASES.DESK_READY_MOVE0 });
   fsmFresh.syncBoardActors({ givens, grid });
   fsmFresh.selectCell(0); // Given 4 selected at Move-0
   spies.announcements.length = 0;
@@ -1156,6 +1157,103 @@ test('W6-S5-02 (CD-WF6-34): Stationary mouse re-click toggles deselect (1:1 touc
   const au2 = fsm.boardPointerUp({ pointerId: 5, cell: 14 });
   assert.equal(au2.deselected, true);
   assert.equal(au2.selectedCell, -1);
+
+  fsm.dispose();
+});
+
+// ============================================================================
+// Wave-10 Track B Regression: W6-P-N01 (CD-WF6-42) Solved-Slot FSM Hydration,
+//                             Zero PAUSED_CURTAIN on Solved Drawers / Pause
+// ============================================================================
+
+test('W6-P-N01 (CD-WF6-42): hydrateSolvedState(true) settles SOLVED_SUMMARY idle, blocks PAUSED_CURTAIN on drawers/pause/blur, and supports editionSwitch barrier', () => {
+  const rig = createRigContext({ animClockMs: 500 });
+  const spies = createSpies();
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    uiMotion: spies.uiMotion,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  // Dirty up active desk with live stroke, live note, and Stage-1 hint before hydrating a solved slot
+  fsm.commitDigitStroke({ cell: 10, digit: 4 });
+  fsm.commitNoteToggle({ cell: 11, digit: 7 });
+  fsm.openHintInspect({ stage: 1, compactSheet: true });
+  assert.equal(fsm.isIdle(), false);
+
+  // 1. Hydrate solved state -> aborts pools, enters SOLVED_SUMMARY, guarantees isIdle() === true
+  const hTrue = fsm.hydrateSolvedState(true);
+  assert.equal(hTrue.ok, true);
+  assert.equal(hTrue.phase, DESK_PHASES.SOLVED_SUMMARY);
+  assert.equal(hTrue.solved, true);
+  assert.equal(hTrue.idle, true);
+  const snSolved = fsm.getSnapshot();
+  assert.equal(snSolved.deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+  assert.equal(snSolved.solvedCommitted, true);
+  assert.equal(snSolved.victoryStartMs, -1);
+  assert.equal(snSolved.victoryBeat2Ready, true);
+  assert.equal(snSolved.explicitPaused, false);
+  assert.equal(snSolved.drawerAutoPaused, false);
+  assert.equal(snSolved.hintStage, 0);
+  assert.equal(snSolved.activeStrokes, 0);
+  assert.equal(snSolved.activeNotes, 0);
+  assert.equal(fsm.isIdle(), true);
+
+  // 2. Opening Scrapbook, Editions, or Pressroom on a hydrated solved slot NEVER enters PAUSED_CURTAIN!
+  for (const drw of ['scrapbook', 'editions', 'pressroom']) {
+    const dOpen = fsm.openDrawer(drw);
+    assert.equal(dOpen.ok, true);
+    assert.equal(dOpen.drawer, drw);
+    assert.equal(dOpen.phase, DESK_PHASES.SOLVED_SUMMARY, `openDrawer('${drw}') on solved slot MUST keep SOLVED_SUMMARY (never PAUSED_CURTAIN)`);
+    assert.equal(dOpen.drawerAutoPaused, false);
+    assert.equal(dOpen.explicitPaused, false);
+    assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+    assert.equal(fsm.getSnapshot().activeDrawer, drw);
+
+    const dClose = fsm.closeDrawer();
+    assert.equal(dClose.ok, true);
+    assert.equal(dClose.closed, drw);
+    assert.equal(dClose.phase, DESK_PHASES.SOLVED_SUMMARY, `closeDrawer() on solved slot MUST stay SOLVED_SUMMARY`);
+    assert.equal(fsm.getSnapshot().activeDrawer, null);
+    assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+  }
+
+  // 3. Explicit pause() on a hydrated solved slot is cleanly rejected without PAUSED_CURTAIN or audio pause barrier
+  spies.events.length = 0;
+  const pRes = fsm.pause();
+  assert.equal(pRes.ok, false);
+  assert.equal(pRes.reason, 'already_solved');
+  assert.equal(pRes.phase, DESK_PHASES.SOLVED_SUMMARY);
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+  assert.equal(fsm.getSnapshot().explicitPaused, false);
+  assert.equal(spies.events.some((e) => e.op === 'onSystemBarrier' && e.reason === 'pause'), false);
+
+  // 4. Tab hide / blur on a hydrated solved slot NEVER drops PAUSED_CURTAIN
+  fsm.runSystemBarrier('visibilitychange');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+  fsm.runSystemBarrier('blur');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+
+  // 5. hydrateSolvedState(false) resets solved flags and returns SOLVED_SUMMARY -> DESK_READY_MOVE0
+  const hFalse = fsm.hydrateSolvedState(false);
+  assert.equal(hFalse.ok, true);
+  assert.equal(hFalse.solved, false);
+  assert.equal(hFalse.phase, DESK_PHASES.DESK_READY_MOVE0);
+  assert.equal(fsm.getSnapshot().solvedCommitted, false);
+  assert.equal(fsm.getSnapshot().victoryBeat2Ready, false);
+
+  // 6. runSystemBarrier('editionSwitch', { solved: true, nextPhase: SOLVED_SUMMARY }) hydrates cleanly
+  fsm.commitDigitStroke({ cell: 5, digit: 3 });
+  const barRes = fsm.runSystemBarrier('editionSwitch', { solved: true, nextPhase: DESK_PHASES.SOLVED_SUMMARY });
+  assert.equal(barRes.aborted, true);
+  assert.equal(barRes.solved, true);
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.SOLVED_SUMMARY);
+  assert.equal(fsm.getSnapshot().solvedCommitted, true);
+  assert.equal(fsm.isIdle(), true);
+  assert.equal(fsm.openDrawer('scrapbook').phase, DESK_PHASES.SOLVED_SUMMARY);
+  assert.equal(fsm.closeDrawer().phase, DESK_PHASES.SOLVED_SUMMARY);
 
   fsm.dispose();
 });

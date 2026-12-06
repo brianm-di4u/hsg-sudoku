@@ -281,6 +281,29 @@ export function createMotionFsm(o = {}) {
     cv?.abortAllPools?.(); uim?.flushUiMotion?.(reason);
   }
 
+  function hydrateSolvedState(isSolved = true) {
+    if (isSolved) {
+      clearPool(sPool); clearPool(nPool);
+      resetOv(); resetLastTap(); clearLpTimer();
+      coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = 0;
+      for (let i = 0; i < CELL_COUNT; i++) {
+        if (cst[i] === C.ERASING || cst[i] === C.BULK_MUTATION_FOLD) cst[i] = C.IDLE_EMPTY;
+        else if (cst[i] === C.GIVEN_REFUSE_DETENT || cst[i] === C.GIVEN_BENIGN_SELECT) cst[i] = C.SETTLED_GIVEN;
+        else if (cst[i] === C.DRAWING_DIGIT || cst[i] === C.REPLACING_DIGIT) cst[i] = C.SETTLED_PLAYER;
+        else if (cst[i] === C.DRAWING_NOTE || cst[i] === C.TOGGLING_NOTE) cst[i] = C.SETTLED_NOTES;
+        cUntil[i] = 0;
+      }
+      cv?.abortAllPools?.();
+      solved = true; vStart = -1; vStamp = vFlip = vShear = true; vClip = null;
+      expPaused = drwPaused = false;
+      setPhase(P.SOLVED_SUMMARY);
+      return ok({ phase, solved: true, idle: isIdle() });
+    }
+    solved = false; vStart = -1; vStamp = vFlip = vShear = false; vClip = null;
+    if (phase === P.SOLVED_SUMMARY) setPhase(P.DESK_READY_MOVE0);
+    return ok({ phase, solved: false, idle: isIdle() });
+  }
+
   function runSystemBarrier(reason, opts = {}) {
     tel.systemBarriers++; clearModifiers(); resetPointers();
     if (solved && inVic() && (reason === 'pause' || reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide')) {
@@ -291,12 +314,17 @@ export function createMotionFsm(o = {}) {
     }
     if (HARD_BARRIERS.has(reason)) {
       abortAllPools(reason);
-      if (opts.nextPhase) setPhase(opts.nextPhase);
+      if (opts.solved || opts.nextPhase === P.SOLVED_SUMMARY) {
+        solved = true; vStart = -1; vStamp = vFlip = vShear = true;
+        setPhase(opts.nextPhase || P.SOLVED_SUMMARY);
+      } else if (opts.nextPhase) {
+        setPhase(opts.nextPhase);
+      }
       au?.onSystemBarrier?.(reason, opts);
-      return { priority: CP.L0_SYSTEM_BARRIER, reason, aborted: true };
+      return { priority: CP.L0_SYSTEM_BARRIER, reason, aborted: true, ...(solved ? { solved: true } : {}) };
     }
     const res = flushToSettled(reason);
-    if ((reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide') && (phase === P.DESK_ACTIVE || inHint())) {
+    if ((reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide') && !solved && (phase === P.DESK_ACTIVE || inHint())) {
       prePause = phase; expPaused = true; drwPaused = false; pauseEnd = now(); setPhase(P.PAUSED_CURTAIN);
     }
     au?.onSystemBarrier?.(reason, opts);
@@ -321,8 +349,9 @@ export function createMotionFsm(o = {}) {
   function markFirstMoveArmed() { if (phase === P.DESK_READY_MOVE0) setPhase(P.DESK_ACTIVE); }
 
   function pause({ instant = false } = {}) {
-    if (solved) return runSystemBarrier('pause');
-    if (phase === P.COVER_IDLE || phase === P.SOLVED_SUMMARY) return { ok: false, phase };
+    if (solved && inVic()) return runSystemBarrier('pause');
+    if (solved || phase === P.SOLVED_SUMMARY) return fail('already_solved', { phase });
+    if (phase === P.COVER_IDLE) return { ok: false, phase };
     if (phase !== P.PAUSED_CURTAIN) prePause = phase;
     runSystemBarrier('pause');
     expPaused = true; drwPaused = false;
@@ -341,7 +370,11 @@ export function createMotionFsm(o = {}) {
 
   function openDrawer(name) {
     drawer = name;
-    if (phase === P.DESK_ACTIVE || phase === P.DESK_READY_MOVE0 || inHint()) {
+    if (solved || phase === P.SOLVED_SUMMARY) {
+      if (inVic()) { flushToSettled('openDrawer'); vStart = -1; }
+      drwPaused = false; expPaused = false;
+      setPhase(P.SOLVED_SUMMARY);
+    } else if (phase === P.DESK_ACTIVE || phase === P.DESK_READY_MOVE0 || inHint()) {
       prePause = phase; flushToSettled('openDrawer');
       drwPaused = true; expPaused = false;
       pauseEnd = rig.reducedMotion ? now() : now() + T.pauseFoldMs;
@@ -355,8 +388,13 @@ export function createMotionFsm(o = {}) {
     if (!drawer) return { ok: false, closed: false };
     const closed = drawer; drawer = null;
     foldSfx('drawer_close', { drawer: closed });
+    if (solved || phase === P.SOLVED_SUMMARY) {
+      drwPaused = false; expPaused = false; pauseEnd = 0;
+      setPhase(P.SOLVED_SUMMARY);
+      return ok({ closed, autoResumed: false, phase });
+    }
     if (drwPaused && !expPaused && phase === P.PAUSED_CURTAIN) {
-      drwPaused = false; pauseEnd = 0; setPhase(solved ? P.SOLVED_SUMMARY : prePause);
+      drwPaused = false; pauseEnd = 0; setPhase(prePause);
       return ok({ closed, autoResumed: true, phase });
     }
     return ok({ closed, autoResumed: false, phase });
@@ -1007,7 +1045,7 @@ export function createMotionFsm(o = {}) {
   return {
     openDesk, bufferOrExecuteCoverInput, markFirstMoveArmed, pause, resume, openDrawer, closeDrawer,
     openHintInspect, collapseHintToLivePad, dismissHint, requestApplyHintStage3,
-    syncBoardActors, runSystemBarrier, flushToSettled, abortAllPools,
+    syncBoardActors, hydrateSolvedState, runSystemBarrier, flushToSettled, abortAllPools,
     commitDigitStroke, commitNoteToggle, commitNoteClear, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,
     triggerGivenRefusal, triggerFocusSelect, triggerDiagnostic, triggerHouseSweeps, triggerDigitRetire, triggerRung4Pulse,
     triggerVictory, skipVictory, isKeepsakeCtaArmed: () => (ksGuard <= 0 || inputNowMs() >= ksGuard),

@@ -15,12 +15,13 @@ const TL = F({ easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' })
 const TC = F({ easy: 'Easy', medium: 'Med', hard: 'Hard', expert: 'Exp' });
 const BK = F({ 1: 'clip-geology', 2: 'clip-landmarks', 3: 'clip-civic', 4: 'clip-legends' });
 const MP = ['medium', 'hard', 'expert'];
+export const COMPLETE_ARCHIVE_LABEL = 'Complete Press Morgue (Archive) · 28/28';
 
 const BCAP = F({
-  r1: 'Row 2 shares two Thermal Vein squares (R2C2 & R2C6). A digit confined to both clears Row 2 or the remaining 7 Vein squares.',
-  r7: 'Row 8 shares two Thermal Vein squares (R8C4 & R8C8). Candidates locked to this bridge clear Row 8 or the Thermal Vein.',
-  c1: 'Column 2 intersects the Alpha Fault at R2C2 & R7C2, forming a vertical Vein-to-Column pointing bridge.',
-  c7: 'Column 8 intersects the Alpha Fault at R3C8 & R8C8, mirroring Column 2 across the 180-degree symmetric fault line.',
+  r1: 'Row 2 shares two Thermal Vein squares (Row 2, Columns 2 & 6). A digit confined to both clears Row 2 or the remaining 7 Vein squares.',
+  r7: 'Row 8 shares two Thermal Vein squares (Row 8, Columns 4 & 8). Candidates locked to this bridge clear Row 8 or the Thermal Vein.',
+  c1: 'Column 2 intersects the Alpha Fault at Column 2, Rows 2 & 7, forming a vertical Vein-to-Column pointing bridge.',
+  c7: 'Column 8 intersects the Alpha Fault at Column 8, Rows 3 & 8, mirroring Column 2 across the 180-degree symmetric fault line.',
 });
 
 const abM = {};
@@ -79,9 +80,9 @@ export function resolveCoverPrimaryAction(st) {
   const tot = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   const vS = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
   if (tot === 0) return { kind: 'daily', mode: 'classic', tier: 'easy', label: "Start Here · Today's Easy Classic" };
-  if (vS === 0) return { kind: 'intro', mode: 'vein', tier: 'easy', label: 'Start Alpha Fault Primer (Intro Vein)' };
-  const ft = getFeaturedTierForDate(st.todayDateKey), tg = !hasMidPlus(st) && (ft === 'hard' || ft === 'expert') ? 'medium' : ft;
   const cD = new Set(getTodayCompletedTiers(st, 'classic')), vD = new Set(getTodayCompletedTiers(st, 'vein'));
+  if (vS === 0 && cD.size > 0) return { kind: 'intro', mode: 'vein', tier: 'easy', label: 'Start Alpha Fault Primer (Intro Vein)' };
+  const ft = getFeaturedTierForDate(st.todayDateKey), tg = !hasMidPlus(st) && (ft === 'hard' || ft === 'expert') ? 'medium' : ft;
   if (!cD.has(tg)) return { kind: 'daily', mode: 'classic', tier: tg, label: `Today's ${TL[tg]} Classic` };
   if (!vD.has(tg)) return { kind: 'daily', mode: 'vein', tier: tg, label: `Today's ${TL[tg]} Thermal Vein` };
   const pm = lastMode(st), am = pm === 'vein' ? 'classic' : 'vein';
@@ -92,28 +93,53 @@ export function resolveCoverPrimaryAction(st) {
   return { kind: 'free', mode: pm, tier: tg, label: `Fresh Free ${TL[tg]} ${pm === 'vein' ? 'Thermal Vein' : 'Classic'}` };
 }
 
+const cSig = (a) => (!a ? '' : (a.kind === 'intro' ? 'intro' : `${a.kind}:${a.mode}:${a.tier}`));
+
+function pkByp(st, m, ex, opt = false) {
+  const iv = m === 'vein', ft = getFeaturedTierForDate(st.todayDateKey), dn = new Set(getTodayCompletedTiers(st, m));
+  const mk = (k, t, l) => ({ kind: k, mode: m, tier: t, isVein: iv, label: l });
+  if (opt && !hasMidPlus(st) && (ft === 'hard' || ft === 'expert') && !dn.has(ft)) {
+    const o = mk('daily', ft, iv ? `Featured Vein: ${TL[ft]}` : `Today's Featured: ${TL[ft]}`);
+    if (cSig(o) !== ex) return o;
+  }
+  for (const t of [ft, ...DAILY_TIERS]) {
+    if (dn.has(t)) continue;
+    const c = mk('daily', t, iv ? `Thermal Vein (${TL[t]})` : `${TL[t]} Classic`);
+    if (cSig(c) !== ex) return c;
+  }
+  const fr = mk('free', ft, iv ? 'Fresh Free Vein' : 'Fresh Free Classic');
+  return cSig(fr) !== ex ? fr : null;
+}
+
 export function resolveCoverBypassActions(st) {
-  const pr = resolveCoverPrimaryAction(st);
+  const pr = resolveCoverPrimaryAction(st), pS = cSig(pr);
   const tot = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   const vS = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
   const ft = getFeaturedTierForDate(st.todayDateKey), cP = pickDailyTierForPlayer(st, 'classic'), vP = pickDailyTierForPlayer(st, 'vein');
-  const edA = { kind: 'editions', isVein: false, label: 'All Editions' };
-  const inA = { kind: 'intro', mode: 'vein', tier: 'easy', isVein: true, label: 'Alpha Fault Primer' };
-  const vSl = { kind: vP.allSolvedToday ? 'free' : 'daily', mode: 'vein', tier: vP.tier, isVein: true, label: `Thermal Vein (${TL[vP.tier]})` };
-  const cSl = { kind: cP.allSolvedToday ? 'free' : 'daily', mode: 'classic', tier: cP.tier, isVein: false, label: `${cP.allSolvedToday ? 'Fresh Free' : 'Classic'} (${TL[cP.tier]})` };
-  const cDay = { kind: cP.allSolvedToday ? 'free' : 'daily', mode: 'classic', tier: cP.tier, isVein: false, label: `${cP.allSolvedToday ? 'Fresh Free' : "Today's"} ${TL[cP.tier]} Classic` };
-  const featA = { kind: 'daily', mode: 'classic', tier: ft, isVein: false, label: `Today's Featured: ${TL[ft]}` };
-
+  const mk = (k, m, t, l) => ({ kind: k, mode: m, tier: t, isVein: m === 'vein', label: l });
+  const inA = mk('intro', 'vein', 'easy', 'Alpha Fault Primer');
+  const vSl = mk(vP.allSolvedToday ? 'free' : 'daily', 'vein', vP.tier, `${vP.allSolvedToday ? 'Fresh Free Vein' : 'Thermal Vein'} (${TL[vP.tier]})`);
+  const cSl = mk(cP.allSolvedToday ? 'free' : 'daily', 'classic', cP.tier, `${cP.allSolvedToday ? 'Fresh Free' : 'Classic'} (${TL[cP.tier]})`);
+  const cDay = mk(cP.allSolvedToday ? 'free' : 'daily', 'classic', cP.tier, `${cP.allSolvedToday ? 'Fresh Free' : "Today's"} ${TL[cP.tier]} Classic`);
+  const fA = mk('daily', 'classic', ft, `Today's Featured: ${TL[ft]}`);
   if (pr.kind === 'continue_slot') {
+    const ds = st.slots?.[pr.slotIndex];
     if (vS === 0) {
-      if (st.slots?.[pr.slotIndex]?.isIntroSeed) return { slot1: cDay, slot2: edA };
-      return { slot1: (pr.mode === 'classic' && pr.tier === ft) ? edA : featA, slot2: inA };
+      if (ds?.isIntroSeed) return { slot1: cDay, slot2: null };
+      const sk = (pr.mode === 'classic' && pr.tier === ft && ds?.dateKey === st.todayDateKey) || getTodayCompletedTiers(st, 'classic').includes(ft);
+      return { slot1: sk ? null : fA, slot2: inA };
     }
-    return isVeinMode(pr.mode) ? { slot1: cSl, slot2: edA } : { slot1: edA, slot2: vSl };
+    return isVeinMode(pr.mode) ? { slot1: cSl, slot2: null } : { slot1: null, slot2: vSl };
   }
-  if (tot === 0) return { slot1: ft === 'easy' ? { kind: 'daily', mode: 'classic', tier: 'medium', isVein: false, label: 'Medium Classic' } : featA, slot2: inA };
-  if (vS === 0) return { slot1: cDay, slot2: edA };
-  return isVeinMode(pr.mode) ? { slot1: cSl, slot2: edA } : { slot1: edA, slot2: vSl };
+  if (tot === 0) return { slot1: ft === 'easy' ? mk('daily', 'classic', 'medium', 'Medium Classic') : fA, slot2: inA };
+  if (vS === 0) {
+    if (pr.kind === 'intro') {
+      const s2 = cP.steppedToMedium && !getTodayCompletedTiers(st, 'classic').includes(ft) ? fA : pkByp(st, 'classic', cSig(cDay));
+      return { slot1: cDay, slot2: s2 };
+    }
+    return { slot1: pkByp(st, 'classic', pS, true), slot2: inA };
+  }
+  return isVeinMode(pr.mode) ? { slot1: cSl, slot2: pkByp(st, 'vein', pS, true) } : { slot1: pkByp(st, 'classic', pS, true), slot2: vSl };
 }
 
 export function isTouchOrNoSingleKey(st, m = null, w = (typeof window !== 'undefined' ? window : null)) {
@@ -136,10 +162,12 @@ export function resolveKeepsakeNextAction(st) {
   return { kind: 'free', mode: nm, tier: np.tier, isVein: niv, label: niv ? 'Fresh Free Vein' : 'Fresh Free Classic' };
 }
 
+const D9 = ['digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9'];
+const A5 = ['undo', 'redo', 'pencil', 'hint', 'proofread'];
 export const CONTROLS_ORDER = F({
-  desktop_landscape: F(['digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'undo', 'redo', 'erase', 'pencil', 'hint', 'proofread']),
-  mobile_portrait: F(['undo', 'redo', 'pencil', 'hint', 'proofread', 'digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'erase']),
-  tablet_portrait: F(['digit:1', 'digit:2', 'digit:3', 'digit:4', 'digit:5', 'digit:6', 'digit:7', 'digit:8', 'digit:9', 'erase', 'undo', 'redo', 'pencil', 'hint', 'proofread']),
+  desktop_landscape: F([...D9, 'undo', 'redo', 'erase', 'pencil', 'hint', 'proofread']),
+  mobile_portrait: F([...A5, ...D9, 'erase']),
+  tablet_portrait: F([...D9, 'erase', ...A5]),
 });
 
 const ACTION_BUTTON_DEFS = F([
@@ -151,46 +179,39 @@ const ACTION_BUTTON_DEFS = F([
   ['proofread', 'ic-proofread', 'Proofread', 'Check', 'C', 'Editorial Proofread', ''],
 ]);
 
-const KBD_HINT_MAPS = F({
+const KBD_MAPS = F({
   standard: F({ undo: 'Z', redo: 'Y', erase: '⌫', pencil: 'N', hint: 'H', proofread: 'C' }),
   wasd: F({ undo: 'R', redo: 'T', erase: 'E', pencil: 'Q', hint: 'F', proofread: 'G' }),
   arrows_numpad: F({ undo: '−', redo: '', erase: '⌫', pencil: '+', hint: '/', proofread: '' }),
 });
-const KBD_NO_SINGLE_STD = F({ undo: '', redo: '', erase: '⌫', pencil: '', hint: '', proofread: '' });
+const KBD_NO_SK = F({ undo: '', redo: '', erase: '⌫', pencil: '', hint: '', proofread: '' });
 
-export function getKbdHintsForPrefs(prefs = {}) {
-  const preset = prefs?.keyboardPreset || 'standard';
-  const base = KBD_HINT_MAPS[preset] || KBD_HINT_MAPS.standard;
-  return prefs?.singleKeyShortcuts === false ? (preset === 'arrows_numpad' ? base : KBD_NO_SINGLE_STD) : base;
+export function getKbdHintsForPrefs(pf = {}) {
+  const p = pf?.keyboardPreset || 'standard', b = KBD_MAPS[p] || KBD_MAPS.standard;
+  return pf?.singleKeyShortcuts === false ? (p === 'arrows_numpad' ? b : KBD_NO_SK) : b;
 }
 
-export function getNotesKeyLabel(prefs = {}) {
-  const p = prefs?.keyboardPreset || 'standard';
+export function getNotesKeyLabel(pf = {}) {
+  const p = pf?.keyboardPreset || 'standard';
   if (p === 'arrows_numpad') return '+';
-  if (prefs?.singleKeyShortcuts === false) return '';
-  return p === 'wasd' ? 'Q' : 'N';
+  return pf?.singleKeyShortcuts === false ? '' : (p === 'wasd' ? 'Q' : 'N');
 }
 
-export function formatDeskGuideCopy(prefs = {}, isTouch = false) {
-  const style = prefs?.inputStyle || 'smart', preset = prefs?.keyboardPreset || 'standard';
-  const sk = !isTouch && prefs?.singleKeyShortcuts !== false, verb = isTouch ? 'Tap' : 'Click';
-  const nav = !sk ? `${verb} any square` : (preset === 'wasd' ? 'Use WASD or click a square' : (preset === 'arrows_numpad' ? 'Use Arrows or click a square' : 'Click any square'));
-  const num = isTouch ? ', then tap a digit' : (preset === 'arrows_numpad' && sk ? ' and press Numpad 1–9' : ' and press 1–9');
-  const lockKey = !sk ? '' : (preset === 'wasd' ? ' (or press X)' : (preset === 'standard' ? ' (or press L)' : ''));
-  const notesCue = isTouch ? 'Tap Notes for pencil marks.' : (sk ? `Press ${getNotesKeyLabel(prefs)} for pencil notes.` : 'Click Notes or hold Shift+1–9 for pencil marks.');
-  if (style === 'cell_first') return `${nav}${num} to inscribe. ${notesCue}`;
-  if (style === 'digit_first') return `${verb} a digit${lockKey} to lock & stamp across the sheet. ${notesCue}`;
-  return `${nav}${num} to inscribe. Hold any digit key${lockKey} to lock & stamp across the sheet. ${notesCue}`;
+export function formatDeskGuideCopy(pf = {}, t = false) {
+  const sy = pf?.inputStyle || 'smart', p = pf?.keyboardPreset || 'standard';
+  const sk = !t && pf?.singleKeyShortcuts !== false, vb = t ? 'Tap' : 'Click';
+  const nv = !sk ? `${vb} any square` : (p === 'wasd' ? 'Use WASD or click a square' : (p === 'arrows_numpad' ? 'Use Arrows or click a square' : 'Click any square'));
+  const nm = t ? ', then tap a digit' : (p === 'arrows_numpad' && sk ? ' and press Numpad 1–9' : ' and press 1–9');
+  const lk = !sk ? '' : (p === 'wasd' ? ' (or press X)' : (p === 'standard' ? ' (or press L)' : ''));
+  const nc = t ? 'Tap Notes for pencil marks.' : (sk ? `Press ${getNotesKeyLabel(pf)} for pencil notes.` : 'Click Notes or hold Shift+1–9 for pencil marks.');
+  if (sy === 'cell_first') return `${nv}${nm} to inscribe. ${nc}`;
+  if (sy === 'digit_first') return `${vb} a digit${lk} to lock & stamp across the sheet. ${nc}`;
+  return `${nv}${nm} to inscribe. Hold any digit key${lk} to lock & stamp across the sheet. ${nc}`;
 }
 
 const SLIP_RETURN_FOCUS = F({
-  'preview-pure-slip': 'set-pure',
-  'preview-autocheck-slip': 'set-autocheck',
-  'set-restart-confirm': 'set-btn-restart',
-  'set-clear-step1': 'set-btn-clear-all',
-  'set-clear-step2': 'set-btn-clear-all',
-  'pause-restart-confirm': 'pause-btn-restart',
-  'keepsake-share-slip': 'keepsake-share-btn',
+  'preview-pure-slip': 'set-pure', 'preview-autocheck-slip': 'set-autocheck', 'set-restart-confirm': 'set-btn-restart',
+  'set-clear-step1': 'set-btn-clear-all', 'set-clear-step2': 'set-btn-clear-all', 'pause-restart-confirm': 'pause-btn-restart', 'keepsake-share-slip': 'keepsake-share-btn',
 });
 
 export function getControlsOrderForBreakpoint(bp) {
@@ -198,81 +219,81 @@ export function getControlsOrderForBreakpoint(bp) {
 }
 
 export function formatTimerClock(ms) {
-  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-  const hrs = Math.floor(sec / 3600), mins = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const sc = Math.max(0, Math.floor((+ms || 0) / 1000)), h = Math.floor(sc / 3600), m = Math.floor((sc % 3600) / 60), s = sc % 60;
   const s2 = s < 10 ? `0${s}` : `${s}`;
-  return hrs > 0 ? `${hrs}:${mins < 10 ? `0${mins}` : mins}:${s2}` : `${mins}:${s2}`;
+  return h > 0 ? `${h}:${m < 10 ? `0${m}` : m}:${s2}` : `${m}:${s2}`;
 }
 
-const isPracticeReplayState = (st) => Boolean(st?.practiceReplay || st?.lastCompletion?.practiceReplay);
-const getNewlyUnlockedClippingId = (st) => (st?.lastCompletion?.newlyUnlockedClipping ?? st?.newlyUnlockedClippingId ?? null);
+const isPR = (st) => !!(st?.practiceReplay || st?.lastCompletion?.practiceReplay);
+const newClip = (st) => (st?.lastCompletion?.newlyUnlockedClipping ?? st?.newlyUnlockedClippingId ?? null);
 
 export function getCraftSealLabel(st) {
-  if (isPracticeReplayState(st)) return 'Practice Replay';
-  if (st?.restarted) return 'Restarted Edition';
-  if (st?.pureNewsprintEligible) return 'Pure Newsprint';
-  return st?.cleanInkEligible ? 'Clean Ink' : 'Assisted';
+  return isPR(st) ? 'Practice Replay' : (st?.restarted ? 'Restarted Edition' : (st?.pureNewsprintEligible ? 'Pure Newsprint' : (st?.cleanInkEligible ? 'Clean Ink' : 'Assisted')));
 }
 
 export function getSealSummaryLabel(st) {
-  if (isPracticeReplayState(st)) return 'Practice Replay';
-  const rel = Boolean(st?.relaxedTouched);
-  if (st?.restarted) return rel ? 'Restarted · Relaxed' : 'Restarted Edition';
-  if (st?.pureNewsprintEligible) return rel ? 'Pure Newsprint · Relaxed' : 'Pure Newsprint';
-  if (st?.cleanInkEligible) return rel ? 'Clean Ink · Relaxed' : 'Clean Ink';
-  return rel ? 'Relaxed · Assisted' : 'Assisted';
+  if (isPR(st)) return 'Practice Replay';
+  const r = !!st?.relaxedTouched;
+  if (st?.restarted) return r ? 'Restarted · Relaxed' : 'Restarted Edition';
+  if (st?.pureNewsprintEligible) return r ? 'Pure Newsprint · Relaxed' : 'Pure Newsprint';
+  if (st?.cleanInkEligible) return r ? 'Clean Ink · Relaxed' : 'Clean Ink';
+  return r ? 'Relaxed · Assisted' : 'Assisted';
 }
 
-function getNarrowSealLabel(st) {
-  if (isPracticeReplayState(st)) return 'Replay';
-  if (st?.restarted) return 'Restarted';
-  if (st?.pureNewsprintEligible) return 'Pure Print';
-  return st?.cleanInkEligible ? 'Clean Ink' : 'Assisted';
-}
+const narrowSeal = (st) => (isPR(st) ? 'Replay' : (st?.restarted ? 'Restarted' : (st?.pureNewsprintEligible ? 'Pure Print' : (st?.cleanInkEligible ? 'Clean Ink' : 'Assisted'))));
 
-export function encodePressProofGrid(boxEvents = null, mode = 'classic') {
-  const vein = isVeinMode(mode);
-  const evs = Array.isArray(boxEvents) || ArrayBuffer.isView(boxEvents) ? boxEvents : null;
-  const rows = [];
+export function encodePressProofGrid(be = null, md = 'classic') {
+  const vn = isVeinMode(md), ev = Array.isArray(be) || ArrayBuffer.isView(be) ? be : null, rs = [];
   for (let r = 0; r < 3; r++) {
-    const cells = [];
-    for (let c = 0; c < 3; c++) {
-      const idx = r * 3 + c, ev = evs ? (Number(evs[idx]) | 0) : 0;
-      cells.push(ev >= 2 ? '◪' : (ev === 1 ? '◩' : (vein ? (idx === 4 ? '◈' : '◆') : '■')));
-    }
-    rows.push(cells.join(' '));
+    const cs = [];
+    for (let c = 0; c < 3; c++) { const i = r * 3 + c, v = ev ? (Number(ev[i]) | 0) : 0; cs.push(v >= 2 ? '◪' : (v === 1 ? '◩' : (vn ? (i === 4 ? '◈' : '◆') : '■'))); }
+    rs.push(cs.join(' '));
   }
-  return rows;
+  return rs;
 }
 
-export function formatLockedMorgueStub(clip, beatMeta = null) {
-  const beat = beatMeta || getBeatMeta(clip?.beat || 1);
-  return `${clip?.eraStamp || beat.shortTitle} · ${beat.title} — Complete any fresh edition to clip this story.`;
+export function formatLockedMorgueStub(cl, bm = null) {
+  const b = bm || getBeatMeta(cl?.beat || 1);
+  return `${cl?.eraStamp || b.shortTitle} · ${b.title} — Complete any fresh edition to clip this story.`;
 }
 
-export function getCompletedBeatSeals(unlockedIds = []) {
-  const set = new Set(unlockedIds || []), seals = [];
+export function getCompletedBeatSeals(ids = []) {
+  const s = new Set(ids || []), out = [];
   for (const b of CLIPPING_BEATS) {
-    let all = true;
-    for (let id = b.rangeStart; id <= b.rangeEnd; id++) if (!set.has(id)) { all = false; break; }
-    if (all) seals.push({ id: b.id, sealName: b.sealName, shortTitle: b.shortTitle });
+    let ok = true;
+    for (let id = b.rangeStart; id <= b.rangeEnd; id++) if (!s.has(id)) { ok = false; break; }
+    if (ok) out.push({ id: b.id, sealName: b.sealName, shortTitle: b.shortTitle });
   }
-  return seals;
+  return out;
+}
+
+export function formatCompactHintSwapText(dk) {
+  const h = dk?.hint; if (!h) return 'Smart Hint active';
+  const hs = h.stage1?.houseLabels?.[0] || 'Spotlight';
+  if (h.kind === 'stage0' || (dk.stage ?? 1) === 0) return h.isContradiction ? 'Clash detected' : (h.stage0Kind === 'stale_notes' ? 'Stale pencil notes' : 'Diagnostic note');
+  if ((dk.stage ?? 1) >= 2) {
+    const p = h.placements?.[0];
+    if (p && Number.isInteger(p.cell) && p.digit) return `Row ${CELL_ROW[p.cell] + 1}, Col ${CELL_COL[p.cell] + 1} = ${p.digit}`;
+    const ed = h.stage2?.eliminatedDigits?.length ? h.stage2.eliminatedDigits.join('/') : (h.eliminations?.[0]?.digits?.join('/') || '');
+    if (ed) return `${hs} · Remove ${ed}`;
+    const tc = h.stage2?.targetCells?.[0];
+    if (Number.isInteger(tc)) return `Row ${CELL_ROW[tc] + 1}, Col ${CELL_COL[tc] + 1} · ${h.techniqueLabel || 'Hint'}`;
+  }
+  return `${hs} · ${h.techniqueLabel || 'Hint'}`;
 }
 
 export function buildOfflineShareCard(st) {
-  const vein = isVeinMode(st.mode);
-  const dateLabel = st.isIntroSeed ? 'Alpha Fault Primer' : (st.dateKey ? formatDateShort(st.dateKey) : 'Free Issue');
-  const timeLabel = st.relaxedTouched ? 'Relaxed' : formatTimerClock(st.elapsedMs);
-  const assist = [];
-  if ((st.nudgesUsed | 0) > 0) assist.push(`Nudges: ${st.nudgesUsed | 0}`);
-  if ((st.hintsUsed | 0) > 0) assist.push(`Hints: ${st.hintsUsed | 0}`);
-  if ((st.proofreadCount | 0) > 0) assist.push(`Proofread: ${st.proofreadCount | 0}`);
+  const vn = isVeinMode(st.mode), dl = st.isIntroSeed ? 'Alpha Fault Primer' : (st.dateKey ? formatDateShort(st.dateKey) : 'Free Issue');
+  const tl = (st.activeRules ? st.activeRules.relaxed : st.relaxedTouched) ? 'Relaxed' : formatTimerClock(st.elapsedMs), as = [];
+  if ((st.nudgesUsed | 0) > 0) as.push(`Nudges: ${st.nudgesUsed | 0}`);
+  if ((st.hintsUsed | 0) > 0) as.push(`Hints: ${st.hintsUsed | 0}`);
+  if ((st.proofreadCount | 0) > 0) as.push(`Proofread: ${st.proofreadCount | 0}`);
+  if (!as.length && (st.autoCheckUsed || st.lastCompletion?.autoCheckUsed)) as.push('Auto-Check');
   return [
-    `The Central Avenue Press · ${dateLabel}`,
-    `${vein ? 'Thermal Vein' : 'Classic'} (${TL[st.tier] || st.tier}) · ${timeLabel} · ${getCraftSealLabel(st)}${assist.length ? ` · ${assist.join(' · ')}` : ''}`,
+    `The Central Avenue Press · ${dl}`,
+    `${vn ? 'Thermal Vein' : 'Classic'} (${TL[st.tier] || st.tier}) · ${tl} · ${getCraftSealLabel(st)}${as.length ? ` · ${as.join(' · ')}` : ''}`,
     ...encodePressProofGrid(st.lastCompletion?.boxEvents || st.boxEvents || null, st.mode),
-    vein ? 'Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted' : 'Key: ■ Clean · ◩ Rubbed · ◪ Assisted',
+    vn ? 'Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted' : 'Key: ■ Clean · ◩ Rubbed · ◪ Assisted',
     'Central Avenue Sudoku · Hot Springs, Ark.',
   ].join('\n');
 }
@@ -281,9 +302,8 @@ export const LIVE_REGION_THROTTLE_MS = 250;
 
 export function parseCssRgb(str) {
   if (!str || typeof str !== 'string') return null;
-  const s = str.trim();
-  const m = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i.exec(s);
-  if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  const s = str.trim(), m = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i.exec(s);
+  if (m) return { r: +m[1], g: +m[2], b: +m[3] };
   const h6 = /^#([0-9a-f]{6})$/i.exec(s);
   if (h6) { const v = parseInt(h6[1], 16); return { r: (v >> 16) & 255, g: (v >> 8) & 255, b: v & 255 }; }
   const h3 = /^#([0-9a-f]{3})$/i.exec(s);
@@ -291,98 +311,71 @@ export function parseCssRgb(str) {
 }
 
 export function computeRelativeLuminance(rgb) {
-  const c = typeof rgb === 'string' ? parseCssRgb(rgb) : rgb;
-  if (!c) return 0;
-  const lin = (v) => { const s = Math.max(0, Math.min(255, Number(v) || 0)) / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
-  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  const c = typeof rgb === 'string' ? parseCssRgb(rgb) : rgb; if (!c) return 0;
+  const ln = (v) => { const s = Math.max(0, Math.min(255, +v || 0)) / 255; return s <= .04045 ? s / 12.92 : Math.pow((s + .055) / 1.055, 2.4); };
+  return .2126 * ln(c.r) + .7152 * ln(c.g) + .0722 * ln(c.b);
 }
 
 export function computeWoodcutInvert({ forcedColorsActive = false, osCanvasRgb = null, theme = 'daylight' } = {}) {
-  if (forcedColorsActive) {
-    const rgb = typeof osCanvasRgb === 'string' ? parseCssRgb(osCanvasRgb) : osCanvasRgb;
-    if (rgb) return computeRelativeLuminance(rgb) < 0.5;
-  }
+  if (forcedColorsActive) { const rgb = typeof osCanvasRgb === 'string' ? parseCssRgb(osCanvasRgb) : osCanvasRgb; if (rgb) return computeRelativeLuminance(rgb) < .5; }
   return theme === 'night_lamp';
 }
 
 export function buildForcedColorsCanvasPalette(sys) {
   if (!sys?.canvas || !sys.canvasText) return null;
-  const bd = sys.buttonBorder || sys.canvasText, hl = sys.highlight || sys.canvasText;
-  const gr = sys.grayText || bd, pl = sys.linkText || sys.canvasText, cv = sys.canvas;
+  const bd = sys.buttonBorder || sys.canvasText, hl = sys.highlight || sys.canvasText, gr = sys.grayText || bd, pl = sys.linkText || sys.canvasText, cv = sys.canvas;
   return {
-    cell_bg: cv, cell_hint_spot: cv, cell_vein: cv, cell_peer: cv, cell_vein_peer: cv,
-    cell_match: cv, cell_vein_match: cv, cell_hint_dim: cv, sheet_bg: cv, rm_refusal_fill: cv,
+    cell_bg: cv, cell_hint_spot: cv, cell_vein: cv, cell_peer: cv, cell_vein_peer: cv, cell_match: cv, cell_vein_match: cv, cell_hint_dim: cv, sheet_bg: cv, rm_refusal_fill: cv,
     given_digit: sys.canvasText, player_digit: pl, notes_3x3: sys.canvasText,
-    focus_ring: hl, conflict_first: hl, proofread_check: hl, m_alpha_vein_focus: hl,
-    smart_hint_proof: hl, house_sweep_ink: hl, rm_refusal_bar: hl,
+    focus_ring: hl, conflict_first: hl, proofread_check: hl, m_alpha_vein_focus: hl, smart_hint_proof: hl, house_sweep_ink: hl, rm_refusal_bar: hl,
     m_alpha_vein: bd, grid_box_rule: bd, grid_hairline: gr, crumb_fill: gr,
   };
 }
 
-export function resolveActionBarZoomTier(rootFontPx = 16) {
-  const px = Number(rootFontPx) || 16;
-  return px >= 22 ? 'text_only' : (px >= 19 ? 'compact_icon' : 'standard');
-}
+export function resolveActionBarZoomTier(px = 16) { const n = +px || 16; return n >= 22 ? 'text_only' : (n >= 19 ? 'compact_icon' : 'standard'); }
 
 export function resolveDeskKeyCommand(ev, ctx = {}) {
   if (!ev || ev.isComposing || ev.keyCode === 229) return null;
-  const key = String(ev.key || ''), code = String(ev.code || ''), lower = key.toLowerCase();
-  const ctrl = Boolean(ev.ctrlKey), meta = Boolean(ev.metaKey), alt = Boolean(ev.altKey), shift = Boolean(ev.shiftKey);
-  const repeat = Boolean(ev.repeat), hasMod = ctrl || meta || alt;
-  const preset = ctx.keyboardPreset || 'standard', singleKey = ctx.singleKeyShortcuts !== false, screen = ctx.screen || 'desk';
-
-  if (key === 'Escape' && !hasMod) return { type: 'escape' };
+  const k = String(ev.key || ''), cd = String(ev.code || ''), lo = k.toLowerCase();
+  const ct = !!ev.ctrlKey, mt = !!ev.metaKey, al = !!ev.altKey, sh = !!ev.shiftKey, rp = !!ev.repeat, hm = ct || mt || al;
+  const pr = ctx.keyboardPreset || 'standard', sk = ctx.singleKeyShortcuts !== false, sc = ctx.screen || 'desk';
+  if (k === 'Escape' && !hm) return { type: 'escape' };
   if (ctx.isEditable || ctx.activeDrawer) return null;
-  if (ctx.paused) return (!hasMod && !repeat && singleKey && !shift && lower === 'p') ? { type: 'resume' } : null;
-  if (screen === 'solved') return (ctx.canSkipVictory && !hasMod && !repeat && (key === 'Enter' || key === ' ')) ? { type: 'skip_victory' } : null;
-  if (screen !== 'desk') return null;
-
-  if (hasMod) {
-    if ((ctrl || meta) && !alt) {
-      if (lower === 'z' || code === 'KeyZ') return { type: shift ? 'redo' : 'undo' };
-      if ((lower === 'y' || code === 'KeyY') && !shift) return { type: 'redo' };
-      if (ctrl && !meta && !shift && key === 'Home') return { type: 'nav', home: true, toBoard: true };
-      if (ctrl && !meta && !shift && key === 'End') return { type: 'nav', end: true, toBoard: true };
+  if (ctx.paused) return (!hm && !rp && sk && !sh && lo === 'p') ? { type: 'resume' } : null;
+  if (sc === 'solved') return (ctx.canSkipVictory && !hm && !rp && (k === 'Enter' || k === ' ')) ? { type: 'skip_victory' } : null;
+  if (sc !== 'desk') return null;
+  if (hm) {
+    if ((ct || mt) && !al) {
+      if (lo === 'z' || cd === 'KeyZ') return { type: sh ? 'redo' : 'undo' };
+      if ((lo === 'y' || cd === 'KeyY') && !sh) return { type: 'redo' };
+      if (ct && !mt && !sh && (k === 'Home' || k === 'End')) return { type: 'nav', [k === 'Home' ? 'home' : 'end']: true, toBoard: true };
     }
     return null;
   }
-  if (shift && code.startsWith('Numpad')) return null;
-  if (ctx.onGridCell && (key === 'Enter' || key === ' ')) return repeat ? null : { type: 'grid_activate', key };
-
-  const nCode = /^Numpad([1-9])$/.exec(code);
-  if (nCode) return { type: 'digit', digit: Number(nCode[1]), viaShift: false };
-
-  const arrow = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[key];
-  if (arrow) return { type: 'nav', dr: arrow[0], dc: arrow[1] };
-  if (key === 'Home') return { type: 'nav', home: true, toBoard: false };
-  if (key === 'End') return { type: 'nav', end: true, toBoard: false };
-
-  const dCode = /^Digit([1-9])$/.exec(code);
-  if (dCode) return { type: 'digit', digit: Number(dCode[1]), viaShift: shift };
-  if (!code && /^[1-9]$/.test(key)) return { type: 'digit', digit: Number(key), viaShift: shift };
-
-  if (key === 'Backspace' || key === 'Delete' || code === 'Numpad0' || code === 'NumpadDecimal' || (!shift && (code === 'Digit0' || (!code && key === '0')))) {
-    return { type: 'erase' };
+  if (sh && cd.startsWith('Numpad')) return null;
+  if (ctx.onGridCell && (k === 'Enter' || k === ' ')) return rp ? null : { type: 'grid_activate', key: k };
+  const nC = /^Numpad([1-9])$/.exec(cd); if (nC) return { type: 'digit', digit: +nC[1], viaShift: false };
+  const ar = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[k];
+  if (ar) return { type: 'nav', dr: ar[0], dc: ar[1] };
+  if (k === 'Home' || k === 'End') return { type: 'nav', [k === 'Home' ? 'home' : 'end']: true, toBoard: false };
+  const dC = /^Digit([1-9])$/.exec(cd); if (dC) return { type: 'digit', digit: +dC[1], viaShift: sh };
+  if (!cd && /^[1-9]$/.test(k)) return { type: 'digit', digit: +k, viaShift: sh };
+  if (k === 'Backspace' || k === 'Delete' || cd === 'Numpad0' || cd === 'NumpadDecimal' || (!sh && (cd === 'Digit0' || (!cd && k === '0')))) return { type: 'erase' };
+  if (pr === 'arrows_numpad') {
+    if (cd === 'NumpadAdd' || cd === 'NumpadMultiply') return rp ? null : { type: 'pencil' };
+    if (cd === 'NumpadSubtract') return { type: 'undo' };
+    if (cd === 'NumpadDivide') return rp ? null : { type: 'hint' };
   }
-  if (preset === 'arrows_numpad') {
-    if (code === 'NumpadAdd' || code === 'NumpadMultiply') return repeat ? null : { type: 'pencil' };
-    if (code === 'NumpadSubtract') return { type: 'undo' };
-    if (code === 'NumpadDivide') return repeat ? null : { type: 'hint' };
+  if (!sk) return null;
+  if (k === '?') return rp ? null : { type: 'help' };
+  if (sh) return null;
+  if (pr === 'wasd') {
+    const wN = { w: [-1, 0], s: [1, 0], a: [0, -1], d: [0, 1] }[lo]; if (wN) return { type: 'nav', dr: wN[0], dc: wN[1] };
+    const wA = { q: 'pencil', e: 'erase', r: 'undo', t: 'redo', f: 'hint', g: 'proofread', x: 'lock_digit', p: 'pause', m: 'mute' }[lo];
+    return !wA || (rp && wA !== 'erase' && wA !== 'undo' && wA !== 'redo') ? null : { type: wA };
   }
-  if (!singleKey) return null;
-  if (key === '?') return repeat ? null : { type: 'help' };
-  if (shift) return null;
-
-  if (preset === 'wasd') {
-    const wNav = { w: [-1, 0], s: [1, 0], a: [0, -1], d: [0, 1] }[lower];
-    if (wNav) return { type: 'nav', dr: wNav[0], dc: wNav[1] };
-    const wAct = { q: 'pencil', e: 'erase', r: 'undo', t: 'redo', f: 'hint', g: 'proofread', x: 'lock_digit', p: 'pause', m: 'mute' }[lower];
-    if (!wAct) return null;
-    return (repeat && wAct !== 'erase' && wAct !== 'undo' && wAct !== 'redo') ? null : { type: wAct };
-  }
-  const sAct = { n: 'pencil', z: 'undo', u: 'undo', y: 'redo', h: 'hint', c: 'proofread', l: 'lock_digit', p: 'pause', m: 'mute' }[lower];
-  if (!sAct) return null;
-  return (repeat && sAct !== 'undo' && sAct !== 'redo') ? null : { type: sAct };
+  const sA = { n: 'pencil', z: 'undo', u: 'undo', y: 'redo', h: 'hint', c: 'proofread', l: 'lock_digit', p: 'pause', m: 'mute' }[lo];
+  return !sA || (rp && sA !== 'undo' && sA !== 'redo') ? null : { type: sA };
 }
 
 export function formatCellAriaLabel(cellIdx, state, visibleNotesMask = 0, hintSpotlightSet = null) {
@@ -409,48 +402,23 @@ export function createLiveAnnouncer({
   getTarget, throttleMs = LIVE_REGION_THROTTLE_MS, nowFn = () => Date.now(),
   setTimeoutFn = (fn, ms) => setTimeout(fn, ms), clearTimeoutFn = (id) => clearTimeout(id),
 } = {}) {
-  const mk = () => ({ lastEmitMs: -Infinity, pending: null, timer: null, emitCount: 0, throttledCount: 0, lastText: '' });
-  const ch = { polite: mk(), assertive: mk() };
-
-  function emitNow(key, text) {
-    const st = ch[key], el = getTarget?.(key);
-    if (el) { el.textContent = ''; el.textContent = text; }
-    st.lastEmitMs = nowFn(); st.lastText = text; st.emitCount += 1;
+  const mk = () => ({ le: -Infinity, pd: null, tm: null, ec: 0, tc: 0, lt: '' }), ch = { polite: mk(), assertive: mk() };
+  const em = (k, t) => { const s = ch[k], e = getTarget?.(k); if (e) { e.textContent = ''; e.textContent = t; } s.le = nowFn(); s.lt = t; s.ec++; };
+  function announce(pol, txt) {
+    const k = pol === 'assertive' ? 'assertive' : 'polite', m = String(txt ?? '').trim();
+    if (!m) return { emitted: false, throttled: false, channel: k };
+    const s = ch[k], el = nowFn() - s.le;
+    if (el >= throttleMs) { if (s.tm) { clearTimeoutFn(s.tm); s.tm = null; } s.pd = null; em(k, m); return { emitted: true, throttled: false, channel: k, text: m }; }
+    s.pd = m; s.tc++; const w = Math.max(1, throttleMs - el);
+    if (!s.tm) { s.tm = setTimeoutFn(() => { s.tm = null; const q = s.pd; s.pd = null; if (q) em(k, q); }, w); s.tm?.unref?.(); }
+    return { emitted: false, throttled: true, channel: k, text: m, waitMs: w };
   }
-
-  function announce(politeness, text) {
-    const key = politeness === 'assertive' ? 'assertive' : 'polite', msg = String(text ?? '').trim();
-    if (!msg) return { emitted: false, throttled: false, channel: key };
-    const st = ch[key], elapsed = nowFn() - st.lastEmitMs;
-    if (elapsed >= throttleMs) {
-      if (st.timer) { clearTimeoutFn(st.timer); st.timer = null; }
-      st.pending = null; emitNow(key, msg);
-      return { emitted: true, throttled: false, channel: key, text: msg };
-    }
-    st.pending = msg; st.throttledCount += 1;
-    const waitMs = Math.max(1, throttleMs - elapsed);
-    if (!st.timer) {
-      st.timer = setTimeoutFn(() => {
-        st.timer = null; const q = st.pending; st.pending = null;
-        if (q) emitNow(key, q);
-      }, waitMs);
-      st.timer?.unref?.();
-    }
-    return { emitted: false, throttled: true, channel: key, text: msg, waitMs };
-  }
-
-  function reset() {
-    for (const k of ['polite', 'assertive']) {
-      if (ch[k].timer) { clearTimeoutFn(ch[k].timer); ch[k].timer = null; }
-      ch[k].lastEmitMs = -Infinity; ch[k].pending = null;
-    }
-  }
-
-  const snapCh = (c) => ({ emitCount: c.emitCount, throttledCount: c.throttledCount, lastText: c.lastText, hasPending: c.pending !== null });
-  return { announce, reset, getStats: () => ({ polite: snapCh(ch.polite), assertive: snapCh(ch.assertive) }), dispose: reset };
+  function reset() { for (const k of ['polite', 'assertive']) { if (ch[k].tm) { clearTimeoutFn(ch[k].tm); ch[k].tm = null; } ch[k].le = -Infinity; ch[k].pd = null; } }
+  const sn = (c) => ({ emitCount: c.ec, throttledCount: c.tc, lastText: c.lt, hasPending: c.pd !== null });
+  return { announce, reset, getStats: () => ({ polite: sn(ch.polite), assertive: sn(ch.assertive) }), dispose: reset };
 }
 
-const getFocusableIn = (el) => (el
+const gFoc = (el) => (el
   ? Array.from(el.querySelectorAll('button:not([disabled]):not([hidden]):not([tabindex="-1"]),input:not([disabled]):not([hidden]),textarea:not([hidden]),[tabindex="0"]'))
     .filter((n) => !n.closest('[hidden]') && !n.closest('[inert]'))
   : []);
@@ -489,10 +457,15 @@ export function createBroadsheetUi(deps = {}) {
   const Q = (n, s) => n?.querySelector(s), QA = (n, s) => n?.querySelectorAll(s) || [];
 
   let cm = null, oKey = '', aEdM = 'classic', apTab = 'settings', asB = 'all', selCl = null;
-  let aBr = 'r1', dOpen = null, pOpen = null, wExP = false, cWd = false, pPt = null;
+  let aBr = 'r1', dOpen = null, pOpen = null, wExP = false, ackedBannerText = '', lAk = '', pPt = null, pAcSlot = false;
   let tTmr = null, hRaf = null, aCR = null, ow = null, we = false, r2P = false;
   let lScr = 'cover', rov = 0, lWa = '', zT = 'standard', fcPr = null;
   let lPk = null, lUk = -Infinity, dSx = null, dMu = null;
+
+  const getActRules = (st) => {
+    const r = st?.activeRules, p = st?.prefs;
+    return { autoCheck: !!(r ? r.autoCheck : p?.autoCheck), pureNewsprint: !!(r ? r.pureNewsprint : p?.pureNewsprint), relaxed: !!(r ? r.relaxed : (st?.puzzleInstanceId ? st.relaxedTouched : p?.relaxedDefault)) };
+  };
 
   const uKcp = (src = 'ui') => {
     const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -576,32 +549,37 @@ export function createBroadsheetUi(deps = {}) {
 
   const sPnl = G('panel-settings');
   if (sPnl) {
+    const aN = (id, key) => `<div id="set-${id}-active-note" class="setting-active-note" hidden><span id="set-${id}-active-text"></span><button id="set-${id}-apply-btn" type="button" class="keycap keycap-sm" data-act="applySlotRule" data-arg="${key}">Apply to This Issue</button></div>`;
+    const sc = (s, h, b) => `<section class="scotch-section" data-section="${s}"><h3 class="section-heading">${h}</h3>${b}</section>`;
     sPnl.innerHTML = [
-      '<section class="scotch-section" data-section="edition-solving"><h3 class="section-heading">Edition &amp; Solving</h3>',
-      rH('set-relaxed', 'Relaxed (Untimed)', 'Hides clock and urgency. Mid-solve marks Relaxed Edition.', 'togglePref', 'relaxedDefault'),
-      '<p id="set-relaxed-active-note" class="setting-active-note" hidden>Active issue marked Relaxed (Untimed); default for new issues is OFF.</p>',
-      rH('set-pure', 'Pure Newsprint', 'No peer highlights, digit counts, or auto-note cleanup. Hint and Check waive honor seals.', 'requestPure'),
-      slH('preview-pure-slip', 'slip-proofread', '', 'Cancel', 'cancelPure', '', 'Confirm', 'confirmPure'),
-      rH('set-conflict', 'Conflict-First Marks', 'Circles visible duplicates without checking the solution.', 'togglePref', 'conflictFirst'),
-      rH('set-autocheck', 'Auto-Check (Spoiler)', 'Compares entries to the key; forfeits Clean Ink.', 'requestAutoCheck'),
-      slH('preview-autocheck-slip', 'slip-proofread', 'Auto-Check checks entries against the solution key and forfeits Clean Ink & Pure Newsprint.', 'Keep OFF', 'hideEl', 'preview-autocheck-slip', 'Enable Auto-Check', 'confirmAutoCheck'),
-      sH('Input Style', 'inputStyle', [['smart', 'Smart'], ['digit_first', 'Digit-First'], ['cell_first', 'Cell-First']]),
-      rH('set-direct-desk', 'Open Directly to Desk', 'Skip the Front-Page Cover on future visits.', 'togglePref', 'openDirectToDesk'),
-      '</section><section class="scotch-section" data-section="comfort-accessibility"><h3 class="section-heading">Comfort &amp; Accessibility</h3>',
-      rH('set-hc', 'High-Contrast Ink', 'Boosts digit contrast to AAA and clears board grain.', 'togglePref', 'highContrast'),
-      rH('set-largeprint', 'Large Print (1.25×)', 'Enlarges copy, hints, drawers, and clippings.', 'togglePref', 'largePrint'),
-      sH('Motion', 'motionPref', [['system', 'System'], ['reduced', 'Reduced'], ['full', 'Full']]),
-      sH('Desk Handedness (Wide / Landscape)', 'deskHandedness', [['right', 'Right Rail'], ['left', 'Left Rail']]),
-      '<div class="kbd-disclosure-block"><button id="btn-kbd-disclosure" type="button" class="keycap disclosure-btn" aria-expanded="true" aria-controls="kbd-settings-body" data-act="toggleKbd"><span>Keyboard Controls</span><svg class="icon disclosure-chevron" aria-hidden="true"><use href="#ic-chevron"/></svg></button><div id="kbd-settings-body" class="kbd-settings-body">',
-      sH('Keyboard Preset', 'keyboardPreset', [['standard', 'Standard'], ['wasd', 'WASD'], ['arrows_numpad', 'Arrows + Numpad']]),
-      rH('set-singlekey', 'Single-Key Shortcuts', 'Disable single-letter keys (N, H, C, P, M) for speech safety.', 'togglePref', 'singleKeyShortcuts'),
-      '</div></div></section><section class="scotch-section" data-section="issue-device"><h3 class="section-heading">Issue &amp; Device</h3><div class="device-actions">',
-      '<button id="set-btn-restart" type="button" class="keycap full-width-btn" data-act="showEl" data-arg="set-restart-confirm">Restart Active Issue</button>',
-      slH('set-restart-confirm', 'slip-danger', 'Restarting clears placed digits and forfeits Clean Ink, Pure Newsprint, and Best Time.', 'Keep Progress', 'hideEl', 'set-restart-confirm', 'Restart Issue', 'confirmRestart', 'keycap-danger'),
-      '<button id="set-btn-clear-all" type="button" class="keycap keycap-danger-outline full-width-btn" data-act="clearStep1">Clear All Device Data</button>',
-      slH('set-clear-step1', 'slip-danger', 'Erase all saved puzzles, streaks, ledgers, and clippings on this device?', 'Cancel', 'hideEl', 'set-clear-step1', 'Continue to Final Confirm', 'clearStep2', 'keycap-danger'),
-      slH('set-clear-step2', 'slip-danger', 'Final confirmation: permanently removes local progress and cannot be undone.', 'Keep My Data', 'hideEl', 'set-clear-step2', 'Erase Everything', 'confirmClearAll', 'keycap-danger', 'set-clear-confirm'),
-      '</div></section>',
+      sc('edition-solving', 'Edition &amp; Solving', [
+        rH('set-relaxed', 'Relaxed (Untimed)', 'Hides clock and urgency. Mid-solve marks Relaxed Edition.', 'togglePref', 'relaxedDefault'), aN('relaxed', 'relaxed'),
+        rH('set-pure', 'Pure Newsprint', 'No peer highlights, digit counts, or auto-note cleanup. Hint and Check waive honor seals.', 'requestPure'), aN('pure', 'pureNewsprint'),
+        slH('preview-pure-slip', 'slip-proofread', '', 'Cancel', 'cancelPure', '', 'Confirm', 'confirmPure'),
+        rH('set-conflict', 'Conflict-First Marks', 'Circles visible duplicates without checking the solution.', 'togglePref', 'conflictFirst'),
+        rH('set-autocheck', 'Auto-Check (Spoiler)', 'Compares entries to the key; forfeits Clean Ink.', 'requestAutoCheck'), aN('autocheck', 'autoCheck'),
+        slH('preview-autocheck-slip', 'slip-proofread', 'Auto-Check checks entries against the solution key and forfeits Clean Ink & Pure Newsprint.', 'Keep OFF', 'hideEl', 'preview-autocheck-slip', 'Enable Auto-Check', 'confirmAutoCheck'),
+        sH('Input Style', 'inputStyle', [['smart', 'Smart'], ['digit_first', 'Digit-First'], ['cell_first', 'Cell-First']]),
+        rH('set-direct-desk', 'Open Directly to Desk', 'Skip the Front-Page Cover on future visits.', 'togglePref', 'openDirectToDesk'),
+      ].join('')),
+      sc('comfort-accessibility', 'Comfort &amp; Accessibility', [
+        rH('set-hc', 'High-Contrast Ink', 'Boosts digit contrast to AAA and clears board grain.', 'togglePref', 'highContrast'),
+        rH('set-largeprint', 'Large Print (1.25×)', 'Enlarges copy, hints, drawers, and clippings.', 'togglePref', 'largePrint'),
+        sH('Motion', 'motionPref', [['system', 'System'], ['reduced', 'Reduced'], ['full', 'Full']]),
+        sH('Desk Handedness (Wide / Landscape)', 'deskHandedness', [['right', 'Right Rail'], ['left', 'Left Rail']]),
+        '<div class="kbd-disclosure-block"><button id="btn-kbd-disclosure" type="button" class="keycap disclosure-btn" aria-expanded="true" aria-controls="kbd-settings-body" data-act="toggleKbd"><span>Keyboard Controls</span><svg class="icon disclosure-chevron" aria-hidden="true"><use href="#ic-chevron"/></svg></button><div id="kbd-settings-body" class="kbd-settings-body">',
+        sH('Keyboard Preset', 'keyboardPreset', [['standard', 'Standard'], ['wasd', 'WASD'], ['arrows_numpad', 'Arrows + Numpad']]),
+        rH('set-singlekey', 'Single-Key Shortcuts', 'Disable single-letter keys (N, H, C, P, M) for speech safety.', 'togglePref', 'singleKeyShortcuts'),
+        '</div></div>',
+      ].join('')),
+      sc('issue-device', 'Issue &amp; Device', [
+        '<div class="device-actions"><button id="set-btn-restart" type="button" class="keycap full-width-btn" data-act="showEl" data-arg="set-restart-confirm">Restart Active Issue</button>',
+        slH('set-restart-confirm', 'slip-danger', 'Restarting clears placed digits and forfeits Clean Ink, Pure Newsprint, and Best Time.', 'Keep Progress', 'hideEl', 'set-restart-confirm', 'Restart Issue', 'confirmRestart', 'keycap-danger'),
+        '<button id="set-btn-clear-all" type="button" class="keycap keycap-danger-outline full-width-btn" data-act="clearStep1">Clear All Device Data</button>',
+        slH('set-clear-step1', 'slip-danger', 'Erase all saved puzzles, streaks, ledgers, and clippings on this device?', 'Cancel', 'hideEl', 'set-clear-step1', 'Continue to Final Confirm', 'clearStep2', 'keycap-danger'),
+        slH('set-clear-step2', 'slip-danger', 'Final confirmation: permanently removes local progress and cannot be undone.', 'Keep My Data', 'hideEl', 'set-clear-step2', 'Erase Everything', 'confirmClearAll', 'keycap-danger', 'set-clear-confirm'),
+        '</div>',
+      ].join('')),
     ].join('');
     idC.clear();
   }
@@ -628,27 +606,28 @@ export function createBroadsheetUi(deps = {}) {
     try { el.focus({ preventScroll: true }); return doc.activeElement === el; } catch { return false; }
   }
 
-  function focusActiveCell(c) { const tg = Number.isInteger(c) && c >= 0 && c < CELL_COUNT ? c : rov; rov = tg; return tryFocus(cells[tg]); }
+  function fAC(c) { const tg = Number.isInteger(c) && c >= 0 && c < CELL_COUNT ? c : rov; rov = tg; return tryFocus(cells[tg]); }
 
   function syncFocus(sc, sn) {
     const sk = Q(doc, '.skip-link'), cvE = G('front-cover'), dkE = G('broadsheet-desk'), tb = G('desk-top-bar'), rl = G('desk-rail');
     const hd = !!sn.activeDrawer, ip = sc !== 'cover' && (sc === 'paused' || sn.deskPhase === DP.PAUSED_CURTAIN);
-    if (hd) { setInert(dkE, true); setInert(cvE, true); setInert(sk, true); setInert(tb, false); setInert(go, false); setInert(rl, false); }
+    const sI = (ls, v) => { for (const x of ls) setInert(x, v); };
+    if (hd) { sI([dkE, cvE, sk], true); sI([tb, go, rl], false); }
     else if (ip) {
-      setInert(dkE, false); setInert(cvE, true); setInert(sk, true); setInert(tb, true); setInert(go, true); setInert(rl, true);
+      setInert(dkE, false); sI([cvE, sk, tb, go, rl], true);
       if (!wExP) { const ae = doc.activeElement; if (ae && ae !== doc.body && !G('pause-curtain')?.contains(ae)) pOpen = ae; wExP = true; tryFocus(G('btn-resume')); }
     } else {
-      setInert(dkE, false); setInert(cvE, false); setInert(sk, false); setInert(tb, false); setInert(go, false); setInert(rl, false);
-      if (wExP) { wExP = false; const op = pOpen; pOpen = null; if (!tryFocus(op) && sc !== 'cover') focusActiveCell(); }
+      sI([dkE, cvE, sk, tb, go, rl], false);
+      if (wExP) { wExP = false; const op = pOpen; pOpen = null; if (!tryFocus(op) && sc !== 'cover') fAC(); }
     }
   }
 
   function clearToast() { if (tTmr) { clearTimeout(tTmr); tTmr = null; } H('ui-toast', true); }
-  function showToast(msg) {
+  function showToast(msg, dur = 2200) {
     const el = G('ui-toast'); if (!el || !msg) return;
     el.textContent = String(msg); el.hidden = false;
     if (tTmr) clearTimeout(tTmr);
-    tTmr = setTimeout(() => { el.hidden = true; tTmr = null; }, 2200); tTmr?.unref?.();
+    tTmr = setTimeout(() => { el.hidden = true; tTmr = null; }, dur); tTmr?.unref?.();
   }
 
   function probeForcedColors() {
@@ -670,12 +649,13 @@ export function createBroadsheetUi(deps = {}) {
     root.dataset.zoomTier = zT; return zT;
   }
 
-  function applyThemeAttrs(pf, { reducedMotion = false, motionPref = 'system', tugLamp = false, forcedColors = false, woodcutInvert } = {}) {
+  function applyThemeAttrs(pf, { reducedMotion = false, motionPref = 'system', tugLamp = false, forcedColors = false, woodcutInvert, activePureNewsprint } = {}) {
     const th = pf?.theme === 'night_lamp' ? 'night_lamp' : 'daylight', pal = PALETTES[th];
     const inv = woodcutInvert !== undefined ? !!woodcutInvert : th === 'night_lamp';
+    const actPN = activePureNewsprint !== undefined ? !!activePureNewsprint : !!pf?.pureNewsprint;
     Object.assign(root.dataset, {
       theme: th, highContrast: `${!!pf?.highContrast}`, largePrint: `${!!pf?.largePrint}`,
-      pureNewsprint: `${!!pf?.pureNewsprint}`, handedness: pf?.deskHandedness === 'left' ? 'left' : 'right',
+      pureNewsprint: `${actPN}`, handedness: pf?.deskHandedness === 'left' ? 'left' : 'right',
       motion: reducedMotion ? 'reduced' : 'full', motionPref: motionPref || pf?.motionPref || 'system',
       forcedColors: `${!!forcedColors}`, woodcutInvert: `${inv}`,
     });
@@ -715,7 +695,7 @@ export function createBroadsheetUi(deps = {}) {
       bp, wide: `${iW}`, tabletop: `${!!m.showTabletop}`, hintDock: m.hintDockMode || 'right_rail',
       passivePencil: `${!!m.showPassivePencil}`, narrowHeader: `${!!m.emergencyNarrowHeader}`, emergencyCompact: `${!!m.emergencyCompact}`,
       compactDesktop: `${iW && m.usableH < 620}`, midDesktop: `${iW && m.usableH >= 620 && m.usableH < 760}`,
-      compactVeranda: `${bp === BP.TABLET_PORTRAIT && m.usableH <= 620}`, compactLandCover: `${bp === BP.MOBILE_LANDSCAPE && m.viewportWidth < 720}`,
+      compactVeranda: `${bp === BP.TABLET_PORTRAIT && m.usableH <= 620}`, compactDock: `${isCompDock()}`, compactLandCover: `${bp === BP.MOBILE_LANDSCAPE && m.viewportWidth < 720}`,
       compactLandStrip: `${isCompLand(m, gs?.getState?.().prefs)}`,
       shortCover: `${bp !== BP.MOBILE_LANDSCAPE && (m.viewportHeight <= 600 || m.viewportWidth <= 355)}`,
       scrollFallback: `${bp === BP.MOBILE_PORTRAIT && m.usableH < 500}`,
@@ -749,17 +729,18 @@ export function createBroadsheetUi(deps = {}) {
     if (!el?.scrollIntoView) return;
     try { el.scrollIntoView({ block: blk, behavior: isRm() ? 'auto' : 'smooth' }); } catch { try { el.scrollIntoView(); } catch {} }
   };
-  const scrollReader = () => {
+  const scrR = () => {
     const rd = G('scrapbook-reader'); if (!rd || rd.hidden) return;
     const bd = rd.closest?.('.drawer-body');
     if (bd && typeof bd.getBoundingClientRect === 'function' && typeof rd.getBoundingClientRect === 'function') {
-      const top = Math.max(0, bd.scrollTop + (rd.getBoundingClientRect().top - bd.getBoundingClientRect().top) - 10);
+      const top = Math.max(0, bd.scrollTop + (rd.getBoundingClientRect().top - bd.getBoundingClientRect().top) - 2);
       if (typeof bd.scrollTo === 'function') bd.scrollTo({ top, behavior: isRm() ? 'auto' : 'smooth' }); else bd.scrollTop = top;
     } else scrollInto(rd, 'start');
   };
   const closeSlip = (id) => {
     if (!id) return;
     if (id === 'preview-pure-slip') pPt = null;
+    if (id === 'preview-autocheck-slip') pAcSlot = false;
     H(id, true);
     const ret = SLIP_RETURN_FOCUS[id]; if (ret) tryFocus(G(ret));
   };
@@ -773,18 +754,30 @@ export function createBroadsheetUi(deps = {}) {
   function renderCover(st) {
     const pr = resolveCoverPrimaryAction(st), bp = resolveCoverBypassActions(st), alm = getAlmanacIssueMeta(st.todayDateKey);
     const vw = cm?.viewportWidth || win?.innerWidth || 1280, iLC = cm?.breakpoint === BP.MOBILE_LANDSCAPE;
-    T('cover-vol-line', (cm?.emergencyNarrowHeader || vw < 356 || iLC) ? `Est. 1924 · ${alm.issueLabel} · ${alm.shortDate}` : alm.earLine);
-    T('cover-spring-ear', (vw < 430 || iLC) ? '143°F · 47 VENTS' : '143°F · 47 VENTS · TWO CENTS');
-    T('cover-cta-label', pr.label); T('cover-bypass-featured', bp.slot1.label); T('cover-bypass-vein-label', bp.slot2.label);
-    const vIc = Q(G('cover-bypass-vein'), 'svg');
-    if (vIc) { SA(Q(vIc, 'use'), 'href', bp.slot2.isVein ? '#ic-vein-9dot' : '#ic-paperclip'); vIc.classList.toggle('icon-vein', !!bp.slot2.isVein); }
+    const nbDate = String(alm.shortDate || '').replace(/\s+/g, '\u00A0'), nbIss = String(alm.issueLabel || '').replace(/\s+/g, '\u00A0');
+    const nbEar = String(alm.earLine || '').replace(/(\b[A-Z][a-z]{2})\s+(\d+)/, '$1\u00A0$2');
+    T('cover-vol-line', (cm?.emergencyNarrowHeader || vw < 480 || iLC) ? `Est.\u00A01924 · ${nbIss} · ${nbDate}` : nbEar);
+    T('cover-spring-ear', (vw < 430 || iLC) ? '143°F · 47\u00A0VENTS' : '143°F · 47\u00A0VENTS · TWO\u00A0CENTS');
+    T('cover-cta-label', pr.label);
+    const bRow = G('cover-bypass-row'), b1 = G('cover-bypass-featured'), b2 = G('cover-bypass-vein');
+    H('cover-bypass-featured', !bp.slot1); H('cover-bypass-vein', !bp.slot2);
+    if (bp.slot1) T('cover-bypass-featured', bp.slot1.label);
+    if (bp.slot2) {
+      T('cover-bypass-vein-label', bp.slot2.label);
+      const vIc = Q(b2, 'svg');
+      if (vIc) { SA(Q(vIc, 'use'), 'href', bp.slot2.isVein ? '#ic-vein-9dot' : '#ic-classic-grid'); vIc.classList.toggle('icon-vein', !!bp.slot2.isVein); }
+    }
+    if (bRow) { bRow.hidden = !bp.slot1 && !bp.slot2; bRow.classList.toggle('is-single', Boolean(bp.slot1) !== Boolean(bp.slot2)); }
     T('cover-hook', st.prefs.theme === 'night_lamp' ? "Bathhouse Row's lamplit study — banker's lamp lit, pure forward logic, #2 pencil ready." : "Bathhouse Row's heritage broadsheet — pure forward logic, ink dry, #2 pencil ready.");
     P(G('chip-relaxed'), st.prefs.relaxedDefault); P(G('chip-pure'), st.prefs.pureNewsprint); P(G('chip-night'), st.prefs.theme === 'night_lamp');
     const shP = totSol(st) >= 1 || !!st.prefs.pureNewsprint;
     H('chip-pure', !shP); H('cover-pure-caption', !(shP && st.prefs.pureNewsprint));
-    T('cover-clippings-label', `Press Clippings ${st.activeClipCount}/28`);
+    T('cover-clippings-label', vw < 430 ? `Clippings ${st.activeClipCount}/28` : `Press Clippings ${st.activeClipCount}/28`);
+    SA(G('cover-link-scrapbook'), 'aria-label', `Press Clippings ${st.activeClipCount} of 28`);
     syncOvSlip('cover', pKind(st, 'overwrite_slot') && G('drawer-editions')?.hidden !== false ? st.pendingConfirmation : null);
-    const wm = st.saveStatus?.bannerMessage || null, sw = !!(wm && !cWd);
+    const wm = st.saveStatus?.tabConflict?.message || st.saveStatus?.bannerMessage || null;
+    if (!wm) ackedBannerText = '';
+    const sw = !!(wm && wm !== ackedBannerText);
     H('cover-wire-banner', !sw); H('cover-engraving-slot', sw);
     if (sw) { T('cover-wire-text', wm); if (wm !== lWa) { lWa = wm; announce('assertive', wm); } }
   }
@@ -804,8 +797,9 @@ export function createBroadsheetUi(deps = {}) {
     }
     T('ghost-almanac-copy', `Spring Flow: 143°F · 47 Vents. ${edT} printed on cotton rag along Central Avenue, Hot Springs, Ark.`);
 
+    const ar = getActRules(st);
     const mB = iV ? 'VEIN ▾' : 'CLASSIC ▾', dl = formatDatelineShort(st.dateKey, st.tier, iN);
-    const fld = st.grid.reduce((n, v) => n + (v > 0 ? 1 : 0), 0), tm = st.relaxedTouched ? 'Relaxed' : formatTimerClock(st.elapsedMs);
+    const fld = st.grid.reduce((n, v) => n + (v > 0 ? 1 : 0), 0), tm = (ar.relaxed || st.relaxedTouched) ? 'Relaxed' : formatTimerClock(st.elapsedMs);
     const fA = `Switch edition: ${iV ? 'Thermal Vein' : 'Classic'} ${formatDatelineShort(st.dateKey, st.tier, false)}`;
     SA(G('land-vein-wrap'), 'aria-label', `Thermal Vein ${st.veinProgress} of 9`);
     for (const id of ['btn-edition', 'btn-land-edition']) { const b = G(id); if (b) { b.dataset.mode = iV ? 'vein' : 'classic'; SA(b, 'aria-label', fA); } }
@@ -814,20 +808,23 @@ export function createBroadsheetUi(deps = {}) {
       const ic = G(`${p}-mode-icon`); if (ic) { SA(Q(ic, 'use'), 'href', iV ? '#ic-vein-9dot' : '#ic-classic-grid'); ic.classList.toggle('icon-vein', iV); }
     }
     T('hdr-edition-l1', mB); T('hdr-edition-l2', st.isIntroSeed ? 'Alpha Primer' : dl);
-    H('hdr-pure-badge', !st.prefs.pureNewsprint || iN); H('landscape-strip', !iL);
+    H('hdr-pure-badge', !ar.pureNewsprint || iN); H('landscape-strip', !iL);
     T('land-ed-l1', iCL ? `${TC[st.tier] || 'Easy'} ▾` : mB); T('land-ed-l2', st.isIntroSeed ? 'Primer' : dl); H('land-ed-l2', iCL); H('land-vein-count', false);
 
     const iTS = cm?.hintDockMode === 'two_state', iHB = sn.deskPhase === DP.HINT_INSPECT_B && st.consultDock?.kind === 'HINT_A';
     const iHBS = iHB && iTS, iWS = !iS && !iHB && !!ow && !we && st.consultDock?.kind === 'IDLE' && iTS, shSw = !iS && (iHBS || iWS);
-    const bHT = st.consultDock.hint?.stage1?.nudgeText || st.consultDock.hint?.summary || 'Smart Hint active';
     const spl = (r, fb = '') => { const m = /^(.*?)\s*·\s*([^·]+)$/.exec(String(r || '')); return m ? [m[1].trim(), m[2].trim()] : [String(r || ''), fb]; };
-    const [swC, swCt] = iHBS ? (bHT.toLowerCase().includes('reopen') ? spl(bHT) : [bHT, 'Reopen ▸'])
+    const [swC, swCt] = iHBS ? [formatCompactHintSwapText(st.consultDock), 'Reopen ▸']
       : (ow?.cta ? [ow.shortText || ow.text || '', ow.cta] : spl(ow?.shortText || ow?.text || ''));
     H('active-header-bar', shSC || shSw); H('header-swap-ribbon', !shSw); H('solved-ribbon', !shSC);
     H('landscape-active-bar', !iL || shSC || shSw); H('landscape-swap-ribbon', !iL || !shSw); H('landscape-solved-ribbon', !iL || !shSC);
     for (const id of ['header-swap-ribbon', 'landscape-swap-ribbon']) { const el = G(id); if (el) el.dataset.swapKind = iHBS ? 'hint' : 'whisper'; }
     if (shSw) { T('header-swap-text', swC); T('land-swap-text', swC); T('header-swap-cta', swCt); T('land-swap-cta', swCt); H('header-swap-cta', !swCt); H('land-swap-cta', !swCt); }
-    T('solved-ribbon-time', tm); T('land-solved-time', tm); T('solved-ribbon-seal', iN ? getNarrowSealLabel(st) : getSealSummaryLabel(st));
+    if (shSC && !uim?.getState?.().victoryActive) {
+      for (const rid of ['solved-ribbon', 'landscape-solved-ribbon']) { const rE = G(rid); if (rE) rE.dataset.ribbonSettled = 'true'; }
+      for (const sid of ['solved-ribbon-stamp', 'land-solved-stamp']) { const sE = G(sid); if (sE) { sE.style.opacity = ''; sE.dataset.stampVisible = 'true'; } }
+    }
+    T('solved-ribbon-time', tm); T('land-solved-time', tm); T('solved-ribbon-seal', iN ? narrowSeal(st) : getSealSummaryLabel(st));
   }
 
   const hintSpot = (st) => {
@@ -888,20 +885,22 @@ export function createBroadsheetUi(deps = {}) {
       return;
     }
     if (dk.kind === 'HINT_A' && dk.hint) {
-      const h = dk.hint;
+      const h = dk.hint, ar = getActRules(st);
       if (h.kind === 'stage0' || (dk.stage ?? 1) === 0) {
         const pL = (cp && h.applyWaivesSeals) ? 'Auto-Prune' : (h.applyLabel || 'Repair Notes');
         const bs = h.stage0Kind === 'stale_notes'
           ? [[pL, 'btn-primary-sm', () => act.applyHint?.({ stage0Repair: true })], ...(h.cells?.length ? [['Focus Stale Cell', '', () => act.focusStaleCell?.(h.cells[0])]] : []), ['Dismiss', '', () => act.dismissConsult?.()]]
           : (h.isContradiction ? [['Jump to Clash', 'btn-primary-sm', () => act.jumpToFirstClash?.()], ['Proofread Board', '', () => act.proofread?.()]]
             : (h.stage0Kind === 'no_logical_step' ? [['Proofread Board', 'btn-primary-sm', () => act.proofread?.()], ...(st.undoDepth > 0 ? [['Undo Last Move', '', () => act.dispatchControl?.('undo')]] : []), ['Continue', '', () => act.dismissConsult?.()]] : [['Continue', '', () => act.dismissConsult?.()]]));
-        const sN = h.stage0Kind === 'stale_notes' && st.prefs?.pureNewsprint
-          ? (cp ? 'Auto-prune waives seals; clear manually to keep.' : 'Automated note pruning assists this issue and forfeits Clean Ink & Pure Newsprint seals. Clear stale marks manually or via Undo to keep both seals intact.')
+        const sN = h.stage0Kind === 'stale_notes' && ar.pureNewsprint
+          ? (h.cleanInkSafe === false
+            ? (cp ? 'Clean Ink & Pure waived.' : 'Square reveal recorded — Clean Ink & Pure Newsprint seals waived for this edition.')
+            : (cp ? 'Auto-prune waives seals; clear manually to keep.' : 'Automated note pruning assists this issue and forfeits Clean Ink & Pure Newsprint seals.'))
           : (cp ? 'Clean Ink stays intact if fixed manually.' : 'Diagnostic only — Clean Ink stays intact if resolved manually or via Undo.');
         return mnt('HINT_A', 'COPY-EDITOR DIAGNOSTIC', h.summary || '', cp ? sN : (h.detail ? `${h.detail} ${sN}` : sN), bs, h.isContradiction ? 'Conflict' : 'Diagnostic');
       }
-      const s2 = (dk.stage ?? 1) >= 2, pn = st.prefs?.pureNewsprint ? ' and Pure Newsprint' : '';
-      const sub = cp ? (st.prefs?.pureNewsprint ? 'Clean Ink & Pure waived.' : 'Clean Ink waived.')
+      const s2 = (dk.stage ?? 1) >= 2, pn = ar.pureNewsprint ? ' and Pure Newsprint' : '';
+      const sub = cp ? (ar.pureNewsprint ? 'Clean Ink & Pure waived.' : 'Clean Ink waived.')
         : (s2 ? `Applying this step inscribes the deduction on your sheet. Clean Ink${pn} seal waived for this edition.` : `Nudge recorded — Clean Ink${pn} seal waived for this edition.`);
       const sec = iTS ? ['Let Me Try', '', () => act.collapseHintToPad?.()] : ['Dismiss', '', () => act.dismissConsult?.()];
       return mnt('HINT_A', `SMART HINT · ${h.techniqueLabel || 'DEDUCTION'}`, s2 ? (h.stage2?.explainText || h.stage1?.nudgeText || '') : (h.stage1?.nudgeText || ''), sub, [s2 ? [h.stage3?.applyLabel || 'Apply Step', 'btn-primary-sm', () => act.applyHint?.({ fromUi: true })] : ['Explain Why', 'btn-primary-sm', () => act.advanceHint?.()], sec], h.techniqueLabel || 'Hint');
@@ -919,14 +918,14 @@ export function createBroadsheetUi(deps = {}) {
   }
 
   function renderTray(st, sn, sc) {
-    const iS = sc === 'solved' || !!st.solved, iP = sc === 'paused' || sn.deskPhase === DP.PAUSED_CURTAIN, bp = cm?.breakpoint;
+    const iS = sc === 'solved' || !!st.solved, iP = sc === 'paused' || sn.deskPhase === DP.PAUSED_CURTAIN, bp = cm?.breakpoint, ar = getActRules(st);
     const shKT = iS && !uim?.getState?.().victoryPose?.beat1Active, pen = !!sn.pencilMode;
     root.dataset.pencilMode = `${pen}`; if (dc) dc.dataset.pencilMode = `${pen}`;
     const aSt = !iS && (bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL || ((cm?.spareH ?? 0) >= 24 && bp !== BP.MOBILE_LANDSCAPE));
     const noK = isTouchOrNoSingleKey(st, cm, win), lV = noK ? 'Tap' : 'Click', rC = noK ? '(tap digit again to release)' : '(Esc to release)';
     const wsp = !aSt ? '' : (sn.digitFirstLocked > 0
       ? (pen ? `Notes · Digit ${sn.digitFirstLocked} Locked · ${lV} squares to toggle note ${rC}` : `Digit ${sn.digitFirstLocked} Locked · ${lV} squares to inscribe ${rC}`)
-      : (pen ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (st.prefs.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
+      : (pen ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (ar.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
     H('whisper-strip', !wsp); if (wsp) T('whisper-strip-text', wsp);
 
     const dkK = st.consultDock?.kind || 'IDLE', shG = !iS && !!G('consult-dock')?.hidden && bp === BP.DESKTOP_WIDE;
@@ -939,9 +938,9 @@ export function createBroadsheetUi(deps = {}) {
         const rs = [
           ['Edition', st.isIntroSeed ? 'Alpha Primer' : (EDITION_TITLES[st.tier] || TL[st.tier] || 'Morning Edition')],
           ['Seal', st.restarted ? 'Restarted' : (st.pureNewsprintEligible ? 'Pure Newsprint' : (st.cleanInkEligible ? 'Clean Ink' : 'Assisted'))],
-          ['Checks', st.prefs.pureNewsprint ? 'Pure Manual' : (st.prefs.conflictFirst ? 'Conflict-First' : 'Quiet')],
+          ['Checks', ar.pureNewsprint ? 'Pure Manual' : (ar.autoCheck ? 'Auto-Check' : (st.prefs.conflictFirst ? 'Conflict-First' : 'Quiet'))],
         ];
-        if (st.relaxedTouched) rs.push(['Pacing', 'Relaxed']);
+        if (ar.relaxed || st.relaxedTouched) rs.push(['Pacing', 'Relaxed']);
         if (isVeinMode(st.mode)) rs.push(['Alpha Fault', `${st.veinProgress}/9`]);
         sdl.textContent = ''; for (const [k, v] of rs) sdl.append(E('dt', '', k), E('dd', 'tabular', v));
       }
@@ -962,7 +961,7 @@ export function createBroadsheetUi(deps = {}) {
         b.classList.toggle('keycap--retired', !!inf.retired); b.classList.toggle('keycap--over', inf.overCount > 0);
         b.classList.toggle('keycap--conflict', !!inf.conflictUnderline); b.classList.toggle('is-depressed', !!(dep && dep.controlId === 'digit' && dep.digit === d));
         b.dataset.retired = `${!!inf.retired}`; b.dataset.locked = `${lk}`;
-        b.dataset.activeMatch = `${!lk && !iS && !iP && !st.prefs.pureNewsprint && sD === d}`; P(b, lk);
+        b.dataset.activeMatch = `${!lk && !iS && !iP && !ar.pureNewsprint && sD === d}`; P(b, lk);
         const rm = Q(b, '.digit-rem'); if (rm) rm.textContent = !inf.showCount ? '' : (inf.overCountBadge || (inf.retired ? '✓' : `${inf.remaining}`));
         const ch = Q(b, '.digit-charge'); if (ch) ch.style.transform = `scaleX(${((lp.active && lp.digit === d && lp.activeBar) ? lp.charge : 0).toFixed(3)})`;
         SA(b, 'aria-label', `Digit ${d}${lk ? ', locked' : ''}${inf.retired ? ', all 9 placed' : (inf.overCount > 0 ? `, ${inf.overCount} over` : (inf.showCount ? `, ${inf.remaining} remaining` : ''))}`);
@@ -984,7 +983,7 @@ export function createBroadsheetUi(deps = {}) {
       if (shC) {
         const dl = G('keepsake-ledger-dl');
         if (dl) {
-          const tV = st.relaxedTouched ? 'Relaxed' : formatTimerClock(st.elapsedMs), sV = lKs?.currentStreak > 0 ? `${lKs.currentStreak}-Day Streak` : `${lKs?.totalSolves || 1} Solved`;
+          const tV = (ar.relaxed || st.relaxedTouched) ? 'Relaxed' : formatTimerClock(st.elapsedMs), sV = lKs?.currentStreak > 0 ? `${lKs.currentStreak}-Day Streak` : `${lKs?.totalSolves || 1} Solved`;
           const rs = iW ? [['Time', tV], ['Seal', getSealSummaryLabel(st)], ['Edition', `${iV ? 'Vein' : 'Classic'} · ${TL[st.tier] || 'Easy'}`], ...(iV ? [['Alpha Fault', '9/9 Complete']] : []), ['Record', sV]]
             : [['Time', tV], ['Seal', getSealSummaryLabel(st)], ['Record', sV], ...(iV ? [['Vein', '9/9']] : [])];
           dl.textContent = ''; for (const [k, v] of rs) dl.append(E('dt', '', k), E('dd', 'tabular', v));
@@ -995,11 +994,11 @@ export function createBroadsheetUi(deps = {}) {
         sls.textContent = '';
         if (iL) sls.append(E('span', 'seal-pill', getSealSummaryLabel(st)));
         if (iV && !shC) sls.append(E('span', 'seal-pill is-vein', 'Alpha Fault 9/9'));
-        if (st.activeClipCount >= PRESS_CLIPPINGS.length) sls.append(E('span', 'seal-pill', 'Complete Press Morgue · 28/28'));
+        if (st.activeClipCount >= PRESS_CLIPPINGS.length) sls.append(E('span', 'seal-pill', COMPLETE_ARCHIVE_LABEL));
         if (lKs?.currentStreak > 0 && !shC) sls.append(E('span', 'seal-pill', `${lKs.currentStreak}-Day Streak`));
         sls.hidden = !sls.childNodes.length;
       }
-      const cl = getNewlyUnlockedClippingId(st), cR = cl !== null ? getClippingById(cl) : null, iPR = isPracticeReplayState(st), tE = G('keepsake-clip-thumb');
+      const cl = newClip(st), cR = cl !== null ? getClippingById(cl) : null, iPR = isPR(st), tE = G('keepsake-clip-thumb');
       if (tE) {
         const src = ((iW || (cm?.spareH || 0) >= 220) && aOk && !!cR && !iPR) ? art?.getAssetSrc?.(BK[cR.beat] || 'clip-geology') : null;
         if (!src) tE.hidden = true;
@@ -1008,7 +1007,7 @@ export function createBroadsheetUi(deps = {}) {
       }
       if (iPR) { T('keepsake-clip-kicker', 'PRACTICE REPLAY · RECORD PRESERVED'); T('keepsake-clip-title', 'Practice Replay · Official Record Preserved — View Edition Ledger'); }
       else if (cR) { T('keepsake-clip-kicker', `NEW PRESS CLIPPING #${String(cl).padStart(2, '0')} · ${cR.eraStamp}`); T('keepsake-clip-title', cR.headline); }
-      else if (st.activeClipCount >= PRESS_CLIPPINGS.length) { T('keepsake-clip-kicker', 'COMPLETE PRESS MORGUE · 28/28'); T('keepsake-clip-title', 'Complete Press Morgue · 28/28 — Master Archivist'); }
+      else if (st.activeClipCount >= PRESS_CLIPPINGS.length) { T('keepsake-clip-kicker', COMPLETE_ARCHIVE_LABEL.toUpperCase()); T('keepsake-clip-title', `${COMPLETE_ARCHIVE_LABEL} — Master Archivist`); }
       else { T('keepsake-clip-kicker', `PRESS CLIPPINGS · ${st.activeClipCount}/${PRESS_CLIPPINGS.length} COLLECTED`); T('keepsake-clip-title', 'Open Press Clippings & Edition Ledger'); }
       const nA = resolveKeepsakeNextAction(st); T('keepsake-next-label', nA.label);
       const nI = Q(G('keepsake-next-btn'), 'svg'); if (nI) { SA(Q(nI, 'use'), 'href', nA.isVein ? '#ic-vein-9dot' : '#ic-classic-grid'); nI.classList.toggle('icon-vein', nA.isVein); }
@@ -1079,7 +1078,7 @@ export function createBroadsheetUi(deps = {}) {
       art?.mountBeatWoodcut?.(rd, cR.beat, { label: '', cropPos: cR.cropPos, cropScale: cR.cropScale, floatSide: cR.floatSide });
       rd.append(hd, E('h4', 'clip-reader-title', cR.headline), E('p', 'clip-reader-body', cR.body), E('p', 'clip-reader-source', `Source: ${cR.sourceLabel}`));
     } else {
-      const rw = E('div', 'slip-actions'), bk = E('button', 'keycap keycap-sm', 'Return to Desk');
+      const rw = E('div', 'slip-actions'), bk = E('button', 'keycap keycap-sm', lScr === 'cover' ? 'Return to Front Page' : 'Return to Desk');
       bk.type = 'button'; bk.dataset.act = 'closeDrawer'; rw.append(bk);
       rd.append(hd, E('p', 'clip-morgue-stub', formatLockedMorgueStub(cR, bM)), rw);
     }
@@ -1087,9 +1086,13 @@ export function createBroadsheetUi(deps = {}) {
 
   function renderPressroom(st, sc) {
     if (G('drawer-pressroom')?.hidden) return;
-    const p = st.prefs;
+    const p = st.prefs, ar = getActRules(st), actU = Boolean(st.puzzleInstanceId && !st.solved);
     for (const [id, v] of [['qs-sfx-toggle', p.sfxEnabled], ['qs-music-toggle', p.musicEnabled], ['qs-lamp-toggle', p.theme === 'night_lamp'], ['set-relaxed', p.relaxedDefault], ['set-pure', p.pureNewsprint], ['set-conflict', p.conflictFirst], ['set-autocheck', p.autoCheck], ['set-direct-desk', p.openDirectToDesk], ['set-hc', p.highContrast], ['set-largeprint', p.largePrint], ['set-singlekey', p.singleKeyShortcuts]]) SW(G(id), v);
-    H('set-relaxed-active-note', !(st.relaxedTouched && !p.relaxedDefault && !st.solved && st.puzzleInstanceId));
+    for (const [id, dif, txt, canA] of [
+      ['relaxed', actU && ar.relaxed !== !!p.relaxedDefault, ar.relaxed ? 'Active issue is Relaxed; default is Timed.' : 'Active issue is Timed; default is Relaxed.', !ar.relaxed || (!st.firstMoveArmed && !(st.moveCount | 0))],
+      ['pure', actU && ar.pureNewsprint !== !!p.pureNewsprint, ar.pureNewsprint ? 'Active issue is Pure Newsprint; default is Standard.' : 'Active issue is Standard; default is Pure Newsprint.', true],
+      ['autocheck', actU && ar.autoCheck !== !!p.autoCheck, ar.autoCheck ? 'Auto-Check is ON here; default is OFF.' : 'Auto-Check is OFF here; default is ON.', true],
+    ]) { H(`set-${id}-active-note`, !dif); if (dif) { T(`set-${id}-active-text`, txt); H(`set-${id}-apply-btn`, !canA); } }
     const hI = !!st.puzzleInstanceId, rB = G('set-btn-restart');
     if (rB) { rB.disabled = !hI; rB.hidden = !hI; }
     if (!hI) H('set-restart-confirm', true);
@@ -1128,7 +1131,7 @@ export function createBroadsheetUi(deps = {}) {
         const bS = getCompletedBeatSeals(st.unlockedClippings), aC = st.activeClipCount >= PRESS_CLIPPINGS.length;
         sE.textContent = ''; sE.hidden = !bS.length && !aC;
         for (const s of bS) sE.append(E('span', 'beat-seal-chip', s.sealName));
-        if (aC) sE.append(E('span', 'beat-seal-chip is-complete', 'Complete Press Morgue · 28/28'));
+        if (aC) sE.append(E('span', 'beat-seal-chip is-complete', COMPLETE_ARCHIVE_LABEL));
       }
       const gE = G('scrapbook-grid');
       if (gE) {
@@ -1151,7 +1154,10 @@ export function createBroadsheetUi(deps = {}) {
             for (const o of QA(gE, '.clip-card.is-selected')) o.classList.remove('is-selected');
             c.classList.add('is-selected');
             if (ok && !rS.has(id)) { rS.add(id); Q(c, '.clip-unread-tag')?.remove(); act.markClippingRead?.(id); }
-            renderReader(gs.getState()); scrollReader();
+            renderReader(gs.getState());
+            const rdE = G('scrapbook-reader'), bdE = rdE?.closest?.('.drawer-body');
+            const rdR = rdE?.getBoundingClientRect?.(), bdR = bdE?.getBoundingClientRect?.();
+            if (id >= 5 || !rdR || !bdR || rdR.top < bdR.top || rdR.bottom > bdR.bottom) scrR();
             const nm = `#${String(id).padStart(2, '0')}`;
             announce('polite', ok ? `Clipping ${nm}: ${cR.headline}` : `Clipping ${nm} locked. ${formatLockedMorgueStub(cR, bM)}`);
           });
@@ -1188,26 +1194,40 @@ export function createBroadsheetUi(deps = {}) {
     else if (name === 'settings' || name === 'pressroom') apTab = 'settings';
     H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE);
     uim?.trackMicroTransition?.(`drawer_open_${name}`, 160); render();
-    tryFocus(getFocusableIn(G(iE ? 'drawer-editions' : 'drawer-pressroom'))[0]);
+    tryFocus(gFoc(G(iE ? 'drawer-editions' : 'drawer-pressroom'))[0]);
     if (name === 'ledgers') scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start');
-    else if (name === 'scrapbook' && selCl) scrollReader();
+    else if (name === 'scrapbook') { const bd = Q(G('drawer-pressroom'), '.drawer-body'); if (bd) bd.scrollTop = 0; }
   }
 
   function closeDrawerUi() {
-    clearToast(); pPt = null; cmtSl('sfx', 'qs-sfx-slider', 'sfxVolume'); cmtSl('music', 'qs-music-slider', 'musicVolume');
+    clearToast(); pPt = null; pAcSlot = false; cmtSl('sfx', 'qs-sfx-slider', 'sfxVolume'); cmtSl('music', 'qs-music-slider', 'musicVolume');
     for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) H(id, true);
     const sn = fsm.getSnapshot(); syncFocus(lScr, sn);
     const op = dOpen; dOpen = null;
-    if (!tryFocus(op)) { if (sn.deskPhase === DP.PAUSED_CURTAIN && lScr !== 'cover') tryFocus(G('btn-resume')); else if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else focusActiveCell(); }
+    if (!tryFocus(op)) { if (sn.deskPhase === DP.PAUSED_CURTAIN && lScr !== 'cover') tryFocus(G('btn-resume')); else if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); }
   }
 
   function render(expSc) {
     const st = gs.getState(), sn = fsm.getSnapshot(), sc = expSc || lScr || st.screen || 'cover';
     if (sc !== lScr) clearToast();
-    lScr = sc; const ic = sc === 'cover';
+    lScr = sc; const ic = sc === 'cover', ar = getActRules(st);
     H('front-cover', !ic); H('broadsheet-desk', ic);
-    applyThemeAttrs(st.prefs, { reducedMotion: sn.reducedMotion, motionPref: sn.motionPref, forcedColors: root.dataset.forcedColors === 'true', woodcutInvert: root.dataset.forcedColors === 'true' ? (root.dataset.woodcutInvert === 'true') : (st.prefs.theme === 'night_lamp') });
+    applyThemeAttrs(st.prefs, {
+      reducedMotion: sn.reducedMotion, motionPref: sn.motionPref,
+      forcedColors: root.dataset.forcedColors === 'true',
+      woodcutInvert: root.dataset.forcedColors === 'true' ? (root.dataset.woodcutInvert === 'true') : (st.prefs.theme === 'night_lamp'),
+      activePureNewsprint: (!ic && st.puzzleInstanceId) ? ar.pureNewsprint : st.prefs.pureNewsprint,
+    });
     if (ic) renderCover(st); else { renderHeaders(st, sn, sc); renderGridA11y(st, sn); renderDock(st, sn, sc); renderTray(st, sn, sc); }
+    const ss = st.saveStatus || {}, tc = ss.tabConflict || null, qe = !!ss.quotaExceeded;
+    const aKey = tc ? `tab:${tc.diskRevision || tc.detectedAt || 1}` : (qe ? `quota:${ss.bannerMessage || '1'}` : '');
+    const aMsg = tc ? 'Another tab updated this edition — open Pressroom to Load Latest or Keep Local.' : (qe ? (ss.bannerMessage || 'Storage full — progress cannot save. Open Pressroom.') : '');
+    for (const id of ['btn-menu', 'btn-land-menu', 'btn-solved-menu', 'btn-land-solved-menu']) {
+      const btn = G(id); if (!btn) continue;
+      if (tc || qe) { btn.dataset.alert = 'true'; SA(btn, 'aria-label', tc ? 'Open Pressroom menu (Edition updated in another tab)' : 'Open Pressroom menu (Storage full warning)'); }
+      else { btn.removeAttribute('data-alert'); SA(btn, 'aria-label', 'Open Pressroom menu'); }
+    }
+    if (!ic) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200); } else if (!aKey) lAk = ''; }
     if (!sn.activeDrawer) { if (!G('drawer-backdrop')?.hidden) closeDrawerUi(); }
     else { const iE = sn.activeDrawer === 'editions'; H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE); if (iE) renderEditions(st); else renderPressroom(st, sc); }
     syncArt(sc, st, sn); syncFocus(sc, sn);
@@ -1219,29 +1239,40 @@ export function createBroadsheetUi(deps = {}) {
   const clns = [];
   const on = (t, ev, fn) => { if (t?.addEventListener) { t.addEventListener(ev, fn); clns.push(() => t.removeEventListener(ev, fn)); } };
   const gKs = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
-  on(Q(doc, '.skip-link'), 'click', (ev) => { ev.preventDefault(); if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else focusActiveCell(); });
+  on(Q(doc, '.skip-link'), 'click', (e) => { e.preventDefault(); if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); });
 
   const selTab = (t) => { apTab = t || 'settings'; if (apTab === 'scrapbook') au?.enterScrapbookReprise?.(); else if (act.enterPauseMuffle) act.enterPauseMuffle(); else au?.enterPauseMuffle?.(); render(); };
   on(Q(G('consult-dock'), '.consult-prose-scroll'), 'scroll', syncOvCue);
 
-  on(G('app-shell'), 'click', (ev) => {
-    const sg = ev.target.closest?.('.seg-btn[data-pref]'); if (sg) { uKcp('seg_pref'); act.setPrefs?.({ [sg.dataset.pref]: sg.dataset.val }); return; }
-    const fl = ev.target.closest?.('.chip-filter[data-beat]'); if (fl) { uKcp('scrapbook_filter'); asB = fl.dataset.beat || 'all'; render(); return; }
-    const br = ev.target.closest?.('.bridge-btn[data-bridge]'); if (br) { uKcp('field_note_bridge'); aBr = br.dataset.bridge || 'r1'; renderFN(); return; }
-    const tg = ev.target.closest?.('[data-act]'); if (!tg || tg.disabled) return;
+  on(G('app-shell'), 'click', (e) => {
+    const sg = e.target.closest?.('.seg-btn[data-pref]'); if (sg) { uKcp('seg_pref'); act.setPrefs?.({ [sg.dataset.pref]: sg.dataset.val }); return; }
+    const fl = e.target.closest?.('.chip-filter[data-beat]'); if (fl) { uKcp('scrapbook_filter'); asB = fl.dataset.beat || 'all'; render(); return; }
+    const br = e.target.closest?.('.bridge-btn[data-bridge]'); if (br) { uKcp('field_note_bridge'); aBr = br.dataset.bridge || 'r1'; renderFN(); return; }
+    const tg = e.target.closest?.('[data-act]'); if (!tg || tg.disabled) return;
     const a = tg.dataset.act, ag = tg.dataset.arg;
     if (a !== 'toggleTheme') uKcp(a);
+    const askPure = (nv, slotOnly) => {
+      const st = gs.getState();
+      if (st.firstMoveArmed && !st.solved) { pPt = { value: nv, slotOnly }; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); H('preview-pure-slip', false); tryFocus(gFoc(G('preview-pure-slip'))[0]); }
+      else if (slotOnly) act.setActiveSlotRule?.('pureNewsprint', nv); else act.setPrefs?.({ pureNewsprint: nv });
+    };
     const mp = {
-      ackCoverWire: () => { cWd = true; render(); },
+      ackCoverWire: () => { const st = gs.getState(); ackedBannerText = st.saveStatus?.tabConflict?.message || st.saveStatus?.bannerMessage || ''; render(); },
+      applySlotRule: () => {
+        const p = gs.getState().prefs;
+        if (ag === 'relaxed') act.setActiveSlotRule?.('relaxed', !!p.relaxedDefault);
+        else if (ag === 'pureNewsprint') askPure(!!p.pureNewsprint, true);
+        else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setActiveSlotRule?.('autoCheck', false); }
+      },
       startPrimary: () => act.startPrimaryFromCover?.(), startFeatured: () => act.startFeaturedFromCover?.(tg), startVein: () => act.startVeinFromCover?.(tg),
       togglePref: () => act.togglePref?.(ag), toggleTheme: () => act.toggleTheme?.({ tugLamp: true }),
       openDrawer: () => act.openDrawer?.(ag, tg), closeDrawer: () => act.closeDrawer?.(),
       openBridges: () => { act.openDrawer?.('colophon', tg); scrollInto(G('field-note-diagram')?.closest?.('section') || G('field-note-diagram'), 'start'); tryFocus(Q(doc, '#panel-colophon .bridge-btn[aria-pressed="true"]') || Q(doc, '#panel-colophon .bridge-btn')); },
       pause: () => act.pause?.(), resume: () => act.resume?.(), goToCover: () => { act.closeDrawer?.(); act.goToCover?.(); },
       reopenHint: () => act.reopenHintFromSwap?.(), dismissSwap: () => { we = false; act.dismissConsult?.(); },
-      showEl: () => { H(ag, false); if (ag in SLIP_RETURN_FOCUS) tryFocus(getFocusableIn(G(ag))[0]); }, hideEl: () => closeSlip(ag),
+      showEl: () => { H(ag, false); if (ag in SLIP_RETURN_FOCUS) tryFocus(gFoc(G(ag))[0]); }, hideEl: () => closeSlip(ag),
       confirmRestart: () => { H('pause-restart-confirm', true); H('set-restart-confirm', true); act.closeDrawer?.(); act.restart?.(); },
-      keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = getNewlyUnlockedClippingId(st); if (cl !== null && !isPracticeReplayState(st)) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
+      keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = newClip(st); if (cl !== null && !isPR(st)) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
       jumpLedgers: () => { scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start'); announce('polite', 'Jumped to Separated Edition Ledgers'); },
       keepsakeNext: () => gKs(() => act.startNextFromKeepsake?.()), keepsakeNew: () => gKs(() => act.openDrawer?.('editions', tg)),
       keepsakeShare: () => gKs(() => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } }),
@@ -1254,27 +1285,22 @@ export function createBroadsheetUi(deps = {}) {
       setEdMode: () => { aEdM = ag === 'vein' ? 'vein' : 'classic'; render(); },
       cancelPending: () => act.cancelPendingEdition?.(), confirmPending: () => act.confirmPendingEdition?.(), openIntroAlpha: () => act.openIntroAlpha?.(),
       setTab: () => selTab(ag),
-      requestPure: () => {
-        const st = gs.getState(), nv = !st.prefs.pureNewsprint;
-        if (st.firstMoveArmed && !st.solved) { pPt = nv; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); H('preview-pure-slip', false); tryFocus(getFocusableIn(G('preview-pure-slip'))[0]); }
-        else act.setPrefs?.({ pureNewsprint: nv });
-      },
-      cancelPure: () => closeSlip('preview-pure-slip'),
-      confirmPure: () => { const t = pPt; closeSlip('preview-pure-slip'); if (t !== null) act.setPrefs?.({ pureNewsprint: t }); },
-      requestAutoCheck: () => { if (!gs.getState().prefs.autoCheck) { H('preview-autocheck-slip', false); tryFocus(getFocusableIn(G('preview-autocheck-slip'))[0]); } else act.setPrefs?.({ autoCheck: false }); },
-      confirmAutoCheck: () => { closeSlip('preview-autocheck-slip'); act.setPrefs?.({ pureNewsprint: false, autoCheck: true }); },
+      requestPure: () => askPure(!gs.getState().prefs.pureNewsprint, false), cancelPure: () => closeSlip('preview-pure-slip'),
+      confirmPure: () => { const t = pPt; closeSlip('preview-pure-slip'); if (t !== null) (t.slotOnly ? act.setActiveSlotRule?.('pureNewsprint', t.value) : act.setPrefs?.({ pureNewsprint: t.value })); },
+      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setPrefs?.({ autoCheck: false }); },
+      confirmAutoCheck: () => { const so = pAcSlot; closeSlip('preview-autocheck-slip'); if (so) act.setActiveSlotRule?.('autoCheck', true); else act.setPrefs?.({ pureNewsprint: false, autoCheck: true }); },
       toggleKbd: () => { const op = tg.getAttribute('aria-expanded') === 'true'; SA(tg, 'aria-expanded', `${!op}`); H('kbd-settings-body', op); },
-      clearStep1: () => { H('set-clear-step1', false); H('set-clear-step2', true); tryFocus(getFocusableIn(G('set-clear-step1'))[0]); },
-      clearStep2: () => { H('set-clear-step1', true); H('set-clear-step2', false); tryFocus(getFocusableIn(G('set-clear-step2'))[0]); },
+      clearStep1: () => { H('set-clear-step1', false); H('set-clear-step2', true); tryFocus(gFoc(G('set-clear-step1'))[0]); },
+      clearStep2: () => { H('set-clear-step1', true); H('set-clear-step2', false); tryFocus(gFoc(G('set-clear-step2'))[0]); },
       confirmClearAll: () => { selCl = null; asB = 'all'; H('set-clear-step2', true); act.clearAllData?.(); },
     };
     mp[a]?.();
   });
 
-  const bindTabs = (el, pick) => on(el, 'keydown', (ev) => {
+  const bindTabs = (el, pick) => on(el, 'keydown', (e) => {
     const ts = Array.from(QA(el, '[role="tab"]')), i = ts.indexOf(doc.activeElement); if (i < 0 || !ts.length) return;
-    const ni = ev.key === 'ArrowRight' ? (i + 1) % ts.length : (ev.key === 'ArrowLeft' ? (i - 1 + ts.length) % ts.length : (ev.key === 'Home' ? 0 : (ev.key === 'End' ? ts.length - 1 : -1)));
-    if (ni >= 0) { ev.preventDefault(); pick(ts[ni]); tryFocus(ts[ni]); }
+    const ni = e.key === 'ArrowRight' ? (i + 1) % ts.length : (e.key === 'ArrowLeft' ? (i - 1 + ts.length) % ts.length : (e.key === 'Home' ? 0 : (e.key === 'End' ? ts.length - 1 : -1)));
+    if (ni >= 0) { e.preventDefault(); pick(ts[ni]); tryFocus(ts[ni]); }
   });
   bindTabs(G('pressroom-tabs') || Q(doc, '.pressroom-tabs'), (t) => { uKcp('pressroom_tab'); selTab(t.dataset.arg || 'settings'); });
   bindTabs(G('scrapbook-filters'), (t) => { asB = t.dataset.beat || 'all'; render(); });
@@ -1282,126 +1308,124 @@ export function createBroadsheetUi(deps = {}) {
   for (const [k, sId, vId, pK] of [['sfx', 'qs-sfx-slider', 'qs-sfx-val', 'sfxVolume'], ['music', 'qs-music-slider', 'qs-music-val', 'musicVolume']]) {
     const sl = G(sId);
     on(sl, 'input', () => {
-      const v = Number(sl.value) / 100; T(vId, `${Math.round(v * 100)}%`);
+      const v = +sl.value / 100; T(vId, `${Math.round(v * 100)}%`);
       if (k === 'sfx') dSx = v; else dMu = v;
       if (act.previewAudioVolume) act.previewAudioVolume(k, v); else if (k === 'sfx') au?.setSfxVolume?.(v); else au?.setMusicVolume?.(v);
     });
     for (const en of ['change', 'pointerup', 'blur']) on(sl, en, () => cmtSl(k, sId, pK));
   }
 
-  const bPos = (ev) => { const r = go.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
-  on(go, 'pointerdown', (ev) => {
-    if (ev.button > 0) return;
+  const bPos = (e) => { const r = go.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  on(go, 'pointerdown', (e) => {
+    if (e.button > 0) return;
     if (we) { we = false; act.dismissConsult?.(); }
     if (fsm.getSnapshot().deskPhase === DP.VICTORY_RIBBON_SETTLE) { act.skipVictory?.(); return; }
-    const cB = ev.target.closest?.('.grid-cell');
-    const r = fsm.boardPointerDown({ pointerId: ev.pointerId, ...bPos(ev), cell: cB ? Number(cB.dataset.cell) : undefined, pointerType: ev.pointerType || 'touch', metrics: cm });
-    if (r?.ok) { try { go.setPointerCapture(ev.pointerId); } catch {} act.onBoardInteraction?.(r); }
+    const cB = e.target.closest?.('.grid-cell');
+    const r = fsm.boardPointerDown({ pointerId: e.pointerId, ...bPos(e), cell: cB ? +cB.dataset.cell : undefined, pointerType: e.pointerType || 'touch', metrics: cm });
+    if (r?.ok) { try { go.setPointerCapture(e.pointerId); } catch {} act.onBoardInteraction?.(r); }
   });
-  on(go, 'pointermove', (ev) => { const r = fsm.boardPointerMove({ pointerId: ev.pointerId, ...bPos(ev), metrics: cm }); if (r?.gliding) act.onBoardInteraction?.(r); });
-  on(go, 'pointerup', (ev) => { const r = fsm.boardPointerUp({ pointerId: ev.pointerId, ...bPos(ev), metrics: cm }); if (r?.ok || r?.reason === 'peer_blocked') act.onBoardInteraction?.(r); });
-  on(go, 'pointercancel', (ev) => fsm.boardPointerCancel({ pointerId: ev.pointerId }));
+  on(go, 'pointermove', (e) => { const r = fsm.boardPointerMove({ pointerId: e.pointerId, ...bPos(e), metrics: cm }); if (r?.gliding) act.onBoardInteraction?.(r); });
+  on(go, 'pointerup', (e) => { const r = fsm.boardPointerUp({ pointerId: e.pointerId, ...bPos(e), metrics: cm }); if (r?.ok || r?.reason === 'peer_blocked') act.onBoardInteraction?.(r); });
+  on(go, 'pointercancel', (e) => fsm.boardPointerCancel({ pointerId: e.pointerId }));
 
-  function actCellKbd(c) {
+  function actKbd(c) {
     const sn = fsm.getSnapshot(), st = gs.getState();
     fsm.selectCell(c, { source: 'user', toggleDeselect: false });
     if (sn.digitFirstLocked > 0) act.onBoardInteraction?.(fsm.executeDigitOnCell(c, sn.digitFirstLocked));
     else { announce('polite', formatCellAriaLabel(c, st, (st.grid[c] | 0) > 0 ? 0 : gs.getVisibleNotes(c), hintSpot(st))); act.onBoardInteraction?.({ selectedCell: c }); }
     tryFocus(cells[c]);
   }
-  on(go, 'click', (ev) => { if (ev.detail === 0 && !fsm.shouldIgnoreSyntheticClick()) { const cB = ev.target.closest?.('.grid-cell'); if (cB) actCellKbd(Number(cB.dataset.cell)); } });
+  on(go, 'click', (e) => { if (e.detail === 0 && !fsm.shouldIgnoreSyntheticClick()) { const cB = e.target.closest?.('.grid-cell'); if (cB) actKbd(+cB.dataset.cell); } });
 
-  on(dc, 'pointerdown', (ev) => {
-    if (ev.button > 0) return;
-    const b = ev.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;
-    const cid = b.dataset.ctrl, d = cid === 'digit' ? Number(b.dataset.digit) : 0;
-    const r = fsm.controlsPointerDown({ pointerId: ev.pointerId, controlId: cid, digit: d, x: ev.clientX, y: ev.clientY, pointerType: ev.pointerType || 'touch' });
-    if (r?.ok) { aCR = b.getBoundingClientRect(); try { b.setPointerCapture(ev.pointerId); } catch {} if (cid === 'digit') startHC(); render(); }
+  on(dc, 'pointerdown', (e) => {
+    if (e.button > 0) return;
+    const b = e.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;
+    const cid = b.dataset.ctrl, d = cid === 'digit' ? +b.dataset.digit : 0;
+    const r = fsm.controlsPointerDown({ pointerId: e.pointerId, controlId: cid, digit: d, x: e.clientX, y: e.clientY, pointerType: e.pointerType || 'touch' });
+    if (r?.ok) { aCR = b.getBoundingClientRect(); try { b.setPointerCapture(e.pointerId); } catch {} if (cid === 'digit') startHC(); render(); }
   });
-  on(dc, 'pointermove', (ev) => {
-    const ins = !!(aCR && ev.clientX >= aCR.left - 8 && ev.clientX <= aCR.right + 8 && ev.clientY >= aCR.top - 8 && ev.clientY <= aCR.bottom + 8);
-    if (fsm.controlsPointerMove({ pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, insideButton: ins })?.cancelledBySlop) { aCR = null; stopHC(); render(); }
+  on(dc, 'pointermove', (e) => {
+    const ins = !!(aCR && e.clientX >= aCR.left - 8 && e.clientX <= aCR.right + 8 && e.clientY >= aCR.top - 8 && e.clientY <= aCR.bottom + 8);
+    if (fsm.controlsPointerMove({ pointerId: e.pointerId, x: e.clientX, y: e.clientY, insideButton: ins })?.cancelledBySlop) { aCR = null; stopHC(); render(); }
   });
-  on(dc, 'pointerup', (ev) => {
+  on(dc, 'pointerup', (e) => {
     aCR = null; stopHC();
-    const r = fsm.controlsPointerUp({ pointerId: ev.pointerId });
+    const r = fsm.controlsPointerUp({ pointerId: e.pointerId });
     if ((!r?.ok && r?.reason !== 'peer_blocked') || r.cancelledBySlop) { render(); return; }
     if (r.action === 'control_tap') act.dispatchControl?.(r.controlId); else act.onBoardInteraction?.(r);
   });
-  on(dc, 'pointercancel', (ev) => { aCR = null; stopHC(); fsm.controlsPointerCancel({ pointerId: ev.pointerId }); render(); });
+  on(dc, 'pointercancel', (e) => { aCR = null; stopHC(); fsm.controlsPointerCancel({ pointerId: e.pointerId }); render(); });
   on(win, 'blur', () => { aCR = null; stopHC(); });
-  on(dc, 'click', (ev) => {
-    if (ev.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
-    const b = ev.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;
-    if (b.dataset.ctrl === 'digit') act.onBoardInteraction?.(fsm.tapDigitPad(Number(b.dataset.digit))); else act.dispatchControl?.(b.dataset.ctrl);
+  on(dc, 'click', (e) => {
+    if (e.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
+    const b = e.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;
+    if (b.dataset.ctrl === 'digit') act.onBoardInteraction?.(fsm.tapDigitPad(+b.dataset.digit)); else act.dispatchControl?.(b.dataset.ctrl);
   });
 
   const isEdT = (el) => !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || el.closest?.('[contenteditable="true"]')));
   const mMap = { Shift: 'shift', Control: 'ctrl', Meta: 'meta', Alt: 'alt' };
-  on(doc, 'keydown', (ev) => {
-    if (mMap[ev.key]) fsm.setModifier(mMap[ev.key], true);
+  on(doc, 'keydown', (e) => {
+    if (mMap[e.key]) fsm.setModifier(mMap[e.key], true);
     const sn = fsm.getSnapshot(), st = gs.getState();
     const md = sn.activeDrawer === 'editions' ? G('drawer-editions') : (sn.activeDrawer ? G('drawer-pressroom') : (!G('pause-curtain')?.hidden ? G('pause-curtain') : null));
-    if (md && ev.key === 'Tab') {
-      const its = getFocusableIn(md);
+    if (md && e.key === 'Tab') {
+      const its = gFoc(md);
       if (its.length) {
-        if (ev.shiftKey && doc.activeElement === its[0]) { ev.preventDefault(); its[its.length - 1].focus(); return; }
-        if (!ev.shiftKey && doc.activeElement === its[its.length - 1]) { ev.preventDefault(); its[0].focus(); return; }
+        if (e.shiftKey && doc.activeElement === its[0]) { e.preventDefault(); its[its.length - 1].focus(); return; }
+        if (!e.shiftKey && doc.activeElement === its[its.length - 1]) { e.preventDefault(); its[0].focus(); return; }
       }
     }
-    const cB = ev.target?.closest?.('.grid-cell') || null;
-    const cmd = resolveDeskKeyCommand(ev, {
+    const cB = e.target?.closest?.('.grid-cell') || null;
+    const cmD = resolveDeskKeyCommand(e, {
       keyboardPreset: st.prefs.keyboardPreset || 'standard', singleKeyShortcuts: st.prefs.singleKeyShortcuts !== false,
       screen: lScr, activeDrawer: sn.activeDrawer, paused: sn.deskPhase === DP.PAUSED_CURTAIN,
-      canSkipVictory: sn.deskPhase === DP.VICTORY_RIBBON_SETTLE, isEditable: isEdT(ev.target), onGridCell: !!cB,
+      canSkipVictory: sn.deskPhase === DP.VICTORY_RIBBON_SETTLE, isEditable: isEdT(e.target), onGridCell: !!cB,
     });
-    if (!cmd) return;
-    ev.preventDefault();
-    if (cmd.type === 'escape') {
-      if (!G('pause-restart-confirm')?.hidden) { closeSlip('pause-restart-confirm'); return; }
-      if (sn.activeDrawer === 'editions' && !G('editions-confirm-slip')?.hidden) { act.cancelPendingEdition?.(); return; }
-      if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (!G(sid)?.hidden) { closeSlip(sid); return; } }
-      if (sn.activeDrawer) { act.closeDrawer?.(); return; }
-      if (!G('cover-confirm-slip')?.hidden || !G('keepsake-confirm-slip')?.hidden) { act.cancelPendingEdition?.(); return; }
-      if (sn.deskPhase === DP.PAUSED_CURTAIN && sn.explicitPaused) { act.resume?.(); return; }
-      if (!G('keepsake-share-slip')?.hidden) { closeSlip('keepsake-share-slip'); return; }
-      if (ow && st.consultDock?.kind === 'IDLE') { we = false; act.dismissConsult?.(); focusActiveCell(); return; }
-      if (pKind(st, 'hint_pure_newsprint')) { (act.cancelHint || act.dismissConsult)?.(); focusActiveCell(); return; }
-      if (pKind(st, 'proofread_pure_newsprint')) { act.cancelProofread?.(); focusActiveCell(); return; }
-      if (pKind(st, 'rewind_clean')) { act.cancelRewind?.(); focusActiveCell(); return; }
+    if (!cmD) return;
+    e.preventDefault();
+    const tp = cmD.type;
+    if (tp === 'escape') {
+      if (!G('pause-restart-confirm')?.hidden) return closeSlip('pause-restart-confirm');
+      if (sn.activeDrawer === 'editions' && !G('editions-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
+      if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (!G(sid)?.hidden) return closeSlip(sid); }
+      if (sn.activeDrawer) return void act.closeDrawer?.();
+      if (!G('cover-confirm-slip')?.hidden || !G('keepsake-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
+      if (sn.deskPhase === DP.PAUSED_CURTAIN && sn.explicitPaused) return void act.resume?.();
+      if (!G('keepsake-share-slip')?.hidden) return closeSlip('keepsake-share-slip');
+      if (ow && st.consultDock?.kind === 'IDLE') { we = false; act.dismissConsult?.(); return void fAC(); }
+      if (pKind(st, 'hint_pure_newsprint')) { (act.cancelHint || act.dismissConsult)?.(); return void fAC(); }
+      if (pKind(st, 'proofread_pure_newsprint')) { act.cancelProofread?.(); return void fAC(); }
+      if (pKind(st, 'rewind_clean')) { act.cancelRewind?.(); return void fAC(); }
       const dK = st.consultDock?.kind;
-      if (dK === 'PROOFREAD_ERRORS' || dK === 'PROOFREAD_CLEAN' || dK === 'BOARD_FULL_CONFLICT') { act.dismissConsult?.(); focusActiveCell(); return; }
+      if (dK === 'PROOFREAD_ERRORS' || dK === 'PROOFREAD_CLEAN' || dK === 'BOARD_FULL_CONFLICT') { act.dismissConsult?.(); return void fAC(); }
       const esc = fsm.handleEscape(); if (esc?.ok) act.onEscapeHandled?.(esc); return;
     }
-    if (cmd.type === 'resume') return void act.resume?.();
-    if (cmd.type === 'skip_victory') return void act.skipVictory?.();
-    if (cmd.type === 'grid_activate') return void actCellKbd(Number(cB.dataset.cell));
-    if (cmd.type === 'nav') {
+    if (tp === 'resume') return void act.resume?.();
+    if (tp === 'skip_victory') return void act.skipVictory?.();
+    if (tp === 'grid_activate') return void actKbd(+cB.dataset.cell);
+    if (tp === 'nav') {
       const cur = sn.selectedCell >= 0 ? sn.selectedCell : rov, r0 = CELL_ROW[cur], c0 = CELL_COL[cur];
       let r = r0, c = c0;
-      if (cmd.home) { c = 0; if (cmd.toBoard) r = 0; } else if (cmd.end) { c = BOARD_SIZE - 1; if (cmd.toBoard) r = BOARD_SIZE - 1; }
+      if (cmD.home) { c = 0; if (cmD.toBoard) r = 0; } else if (cmD.end) { c = BOARD_SIZE - 1; if (cmD.toBoard) r = BOARD_SIZE - 1; }
       else {
-        r = Math.max(0, Math.min(BOARD_SIZE - 1, r0 + cmd.dr)); c = Math.max(0, Math.min(BOARD_SIZE - 1, c0 + cmd.dc));
+        r = Math.max(0, Math.min(BOARD_SIZE - 1, r0 + cmD.dr)); c = Math.max(0, Math.min(BOARD_SIZE - 1, c0 + cmD.dc));
         if (r === r0 && c === c0) { au?.playCue?.('sfx_cell_select', { cell: cur, col: c, edgeDetent: true }); cells[cur]?.focus({ preventScroll: true }); return; }
       }
       const nx = r * BOARD_SIZE + c; fsm.selectCell(nx, { source: 'user', toggleDeselect: false }); cells[nx]?.focus({ preventScroll: true }); act.onBoardInteraction?.({ selectedCell: nx }); return;
     }
-    if (cmd.type === 'digit') {
-      const r = (cmd.viaShift && sn.selectedCell >= 0) ? fsm.executeDigitOnCell(sn.selectedCell, cmd.digit, { viaShift: true }) : fsm.tapDigitPad(cmd.digit, { viaShift: cmd.viaShift });
-      return void act.onBoardInteraction?.(r);
-    }
-    if (['erase', 'undo', 'redo', 'pencil', 'hint', 'proofread'].includes(cmd.type)) return void act.dispatchControl?.(cmd.type);
-    if (cmd.type === 'lock_digit') { fsm.toggleDigitLock(); act.onBoardInteraction?.({}); return; }
-    if (cmd.type === 'pause') return void act.pause?.();
-    if (cmd.type === 'mute') return void act.toggleMute?.();
-    if (cmd.type === 'help') return void act.openDrawer?.('colophon', doc.activeElement);
+    if (tp === 'digit') return void act.onBoardInteraction?.((cmD.viaShift && sn.selectedCell >= 0) ? fsm.executeDigitOnCell(sn.selectedCell, cmD.digit, { viaShift: true }) : fsm.tapDigitPad(cmD.digit, { viaShift: cmD.viaShift }));
+    if (['erase', 'undo', 'redo', 'pencil', 'hint', 'proofread'].includes(tp)) return void act.dispatchControl?.(tp);
+    if (tp === 'lock_digit') { fsm.toggleDigitLock(); act.onBoardInteraction?.({}); return; }
+    if (tp === 'pause') return void act.pause?.();
+    if (tp === 'mute') return void act.toggleMute?.();
+    if (tp === 'help') return void act.openDrawer?.('colophon', doc.activeElement);
   });
-  on(doc, 'keyup', (ev) => { if (mMap[ev.key]) fsm.setModifier(mMap[ev.key], false); });
+  on(doc, 'keyup', (e) => { if (mMap[e.key]) fsm.setModifier(mMap[e.key], false); });
 
   return {
     render, syncLayout, applyThemeAttrs, probeForcedColors, syncZoomTier, getZoomTier: () => zT,
     announce, resetAnnouncer: () => lAnn.reset(), getAnnouncerStats: () => lAnn.getStats(),
-    showToast, clearToast, openDrawerUi, closeDrawerUi, syncVictoryCeremony, focusActiveCell,
+    showToast, clearToast, openDrawerUi, closeDrawerUi, syncVictoryCeremony, focusActiveCell: fAC,
     setOnboardingWhisper(w) { ow = w ? { ...w } : null; we = false; render(); },
     getOnboardingWhisper: () => (ow ? { ...ow } : null),
     expandOnboardingWhisper(op = true) { we = !!op && !!ow; render(); },

@@ -87,6 +87,12 @@ export function computeBoardLayoutMetrics(input = {}) {
   const safeRight = Math.max(0, Math.floor(Number(input.safeRight ?? 0) || 0));
   const safeBottom = Math.max(0, Math.floor(Number(input.safeBottom ?? 0) || 0));
   const safeLeft = Math.max(0, Math.floor(Number(input.safeLeft ?? 0) || 0));
+  const rawZoomTier = input.zoomTier;
+  const zoomTier = rawZoomTier === 'text_only'
+    ? 'text_only'
+    : (rawZoomTier === 'compact' || rawZoomTier === 'compact_icon' || rawZoomTier === 'standard'
+      ? rawZoomTier
+      : 'full');
 
   const usableW = Math.max(240, viewportWidth - safeLeft - safeRight);
   const usableH = Math.max(240, viewportHeight - safeTop - safeBottom);
@@ -154,19 +160,19 @@ export function computeBoardLayoutMetrics(input = {}) {
     let verticalGaps = 16;
     if (viewportHeight >= 800) {
       // >=800px: 48px header + 174px art=1 controls (two 50px ergonomic digit rows, W6-S1-04) + 18px exact folio/body/rail gaps = 240px.
-      controlsHeightPx = 174;
+      controlsHeightPx = zoomTier === 'text_only' ? 290 : 174;
       verticalGaps = 14 + Math.max(0, 4 - safeBottom);
     } else if (viewportHeight >= 740) {
       // 740-799px: 48px header (0px mini-masthead per CD-WF5-04) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px.
-      controlsHeightPx = 166;
+      controlsHeightPx = zoomTier === 'text_only' ? 270 : 166;
       verticalGaps = 16 + 2 + Math.max(0, 6 - safeBottom);
     } else if (viewportHeight >= 680) {
       // 680-739px: 48px header + 184px art=1 controls + 10px bottom pad + 18px gaps = 260px.
-      controlsHeightPx = 184;
+      controlsHeightPx = zoomTier === 'text_only' ? 284 : 184;
       verticalGaps = 18 + Math.max(0, 10 - safeBottom);
     } else {
       // <680px compact mobile: 48px header + 142px Action+5+5 Pad + 16px gaps = 206px.
-      controlsHeightPx = 142;
+      controlsHeightPx = zoomTier === 'text_only' ? 248 : 142;
       verticalGaps = 16;
     }
     availBoardW = usableW - sideMargin * 2;
@@ -246,7 +252,9 @@ export function computeBoardLayoutMetrics(input = {}) {
     const minInlineSpare = breakpoint === BREAKPOINTS.MOBILE_PORTRAIT
       ? MOBILE_INLINE_HINT_MIN_SPARE_H
       : INLINE_HINT_MIN_SPARE_H;
-    hintDockMode = spareH >= minInlineSpare ? 'inline' : 'two_state';
+    hintDockMode = (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT && zoomTier === 'text_only')
+      ? 'two_state'
+      : (spareH >= minInlineSpare ? 'inline' : 'two_state');
   } else {
     spareH = Math.max(0, Math.floor(availBoardH - boardPx));
   }
@@ -373,6 +381,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     canvasPixelHeight,
     spareH,
     hintDockMode,
+    zoomTier,
     externalKeyMinW,
     externalKeyMinH,
     showTabletop,

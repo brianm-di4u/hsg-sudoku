@@ -171,7 +171,17 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "day",
-      "role": "3D Digit Keycap (Daylight)"
+      "role": "3D Digit Keycap (Daylight)",
+      "contrastAudit": {
+        "shape": "circle",
+        "radiusFrac": 0.25,
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "digit", "hex": "#1A1511" },
+          { "name": "rem", "hex": "#3D342A" },
+          { "name": "over", "hex": "#7E160B" }
+        ]
+      }
     },
     {
       "name": "typewriter-key-ebony",
@@ -183,7 +193,17 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "night",
-      "role": "3D Digit Keycap (Night Lamp)"
+      "role": "3D Digit Keycap (Night Lamp)",
+      "contrastAudit": {
+        "shape": "circle",
+        "radiusFrac": 0.25,
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "digit", "hex": "#F7EEDB" },
+          { "name": "rem", "hex": "#DDD0B8" },
+          { "name": "over", "hex": "#FFB09E" }
+        ]
+      }
     },
     {
       "name": "typewriter-key-active",
@@ -195,7 +215,16 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "both",
-      "role": "3D Digit Keycap (Active/Locked)"
+      "role": "3D Digit Keycap (Active/Locked)",
+      "contrastAudit": {
+        "shape": "circle",
+        "radiusFrac": 0.25,
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "digit", "hex": "#FBF6EA" },
+          { "name": "rem", "hex": "#F5EAD4" }
+        ]
+      }
     },
     {
       "name": "tray-frame-brass",
@@ -279,7 +308,15 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "day",
-      "role": "3D Action Key 9-Slice (Daylight)"
+      "role": "3D Action Key 9-Slice (Daylight)",
+      "contrastAudit": {
+        "shape": "slice",
+        "slice": [30, 34, 30, 34],
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "label", "hex": "#1A1511" }
+        ]
+      }
     },
     {
       "name": "action-key-ebony",
@@ -291,7 +328,15 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "night",
-      "role": "3D Action Key 9-Slice (Night Lamp)"
+      "role": "3D Action Key 9-Slice (Night Lamp)",
+      "contrastAudit": {
+        "shape": "slice",
+        "slice": [30, 34, 30, 34],
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "label", "hex": "#F5EBD6" }
+        ]
+      }
     },
     {
       "name": "action-key-gold",
@@ -303,7 +348,15 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "both",
-      "role": "3D Primary Action Key (Gold)"
+      "role": "3D Primary Action Key (Gold)",
+      "contrastAudit": {
+        "shape": "slice",
+        "slice": [30, 34, 30, 34],
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "label", "hex": "#1A140E" }
+        ]
+      }
     },
     {
       "name": "action-key-navy",
@@ -315,7 +368,18 @@
       "quality": 0.86,
       "source": "blender-cycles",
       "theme": "both",
-      "role": "3D Pressed Action Key (Navy)"
+      "role": "3D Pressed Action Key (Navy)",
+      "contrastAudit": {
+        "shape": "slice",
+        "slice": [30, 34, 30, 34],
+        "minP5": 4.5,
+        "foregrounds": [
+          { "name": "dayLabel", "hex": "#FBF6EA" },
+          { "name": "dayKbd", "hex": "#F5ECD8" },
+          { "name": "nightLabel", "hex": "#F5EAD4" },
+          { "name": "nightKbd", "hex": "#F5E5B8" }
+        ]
+      }
     }
   ]
 }

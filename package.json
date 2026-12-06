@@ -5,7 +5,7 @@
   "description": "Central Avenue Sudoku: an original Hot Springs, Arkansas heritage broadsheet Sudoku puzzle game",
   "license": "MIT",
   "scripts": {
-    "setup": "cd shared/test-harness && npm install && npx playwright install chromium",
+    "setup": "cd shared/test-harness && npm install && npx playwright install chromium firefox webkit",
     "build": "node shared/tools/inline.mjs . && node tools/check-pipeline.mjs",
     "pack:art": "node shared/test-harness/art-pack.mjs . --from-assets",
     "build:fonts": "node tools/build-font.mjs",

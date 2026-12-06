@@ -52,10 +52,12 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.equal(res.telemetry.vendor.fontBundled, true, 'OD-W1-01: Owner-approved Grenze Gotisch 700 must be bundled in vendor/');
   assert.equal(res.telemetry.vendor.mastheadFontStyle, 'hybrid', 'OD-W1-01: manifest.mastheadFontStyle must be hybrid');
 
-  // Gate 1: opaquePaperInteriorPx === 0 on transparent woodcuts + <=3584 KB WebPs (OD-W5-01) + 0 vendor/*.woff2
+  // Gate 1: opaquePaperInteriorPx === 0 on transparent woodcuts + <=3584 KB WebPs (OD-W5-01) + 7/7 Cycles keycaps p5>=4.5:1
   assert.equal(res.telemetry.assets.manifestAssetCount, 25);
   assert.equal(res.telemetry.assets.woodcutCount, 2);
   assert.equal(res.telemetry.assets.woodcutOpaquePaperMax, 0);
+  assert.equal(res.telemetry.assets.keycapAuditCount, 7);
+  assert.ok(res.telemetry.assets.keycapWorstP5 >= 4.5, `Expected all 7 Cycles keycaps p5 >= 4.5:1 (got ${res.telemetry.assets.keycapWorstP5})`);
   assert.ok(res.telemetry.assets.webpTotalBytes > 0 && res.telemetry.assets.webpTotalBytes <= BUDGETS.webpTotalHardBytes);
 
   // Gate 2: 33-62px radial clearance math (0.0px overlap)
@@ -78,7 +80,7 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.ok(res.telemetry.indexHtml.gzipBytes <= BUDGETS.indexHtmlGzipHardBytes);
 
   const cliOut = execFileSync(process.execPath, [path.join(ROOT, 'tools/check-pipeline.mjs')], { encoding: 'utf8' });
-  assert.match(cliOut, /woodcuts=2 opaquePaper=0/);
+  assert.match(cliOut, /woodcuts=2 opaquePaper=0 keycaps=7 p5>=/);
   assert.match(cliOut, /cvd=544\/544/);
   assert.match(cliOut, /radial\[33\.\.62\]=0px-overlap/);
   assert.match(cliOut, /<=650\/750 KB, <=210 KB gz/);
@@ -179,9 +181,10 @@ test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject
     const validCss = [
       '.keycap[aria-checked="true"]{color:#F5EAD4}',
       '.inert-ledger{border:0;border-top:1px solid var(--rh)}',
-      '.pica-slider-wrap[data-muted="true"]{.pica-val{opacity:1}}',
-      '[data-bp="mobile_landscape"]{.broadsheet-desk{background:var(--tbl)}}',
-      '[data-bp="mobile_portrait"]{#consult-dock{.consult-body{font-size:calc(12px*var(--fs))}}}',
+      '.pica-slider-wrap[data-muted="true"] .pica-val{opacity:1}',
+      '[data-bp="mobile_landscape"] .broadsheet-desk{background:var(--tbl)}',
+      '[data-bp="mobile_portrait"] #consult-dock .consult-body{font-size:calc(12px*var(--fs))}',
+      '.mask-sample{-webkit-mask-image:linear-gradient(#000,#000);mask-image:linear-gradient(#000,#000)}',
       '@media (forced-colors:active){.keycap[aria-checked="true"]{border:3px solid Highlight}}',
     ].join('\n') + '\n';
     const validCv = 'function drawMAlphaRimOnCtx(ctx, strokeColor) { ctx.strokeStyle = strokeColor; }\n';
@@ -191,11 +194,21 @@ test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject
     const base = runPipelineChecks(dir);
     assert.equal(base.ok, true, `Baseline CSS/Canvas fixture failed: ${base.failures.join('; ')}`);
 
+    // 0a. W6-S6-02 / W6-P-N03: Raw CSS Nesting ('&' or nested style block) MUST FAIL
+    fs.writeFileSync(cssPath, `${validCss}[data-tabletop="true"]{.cover-sheet{padding:20px}}\n`);
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S6-02') && f.includes('CSS Nesting')));
+    fs.writeFileSync(cssPath, `${validCss}[data-art="1"]{&[data-wide="true"] .desk-controls{border:0}}\n`);
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S6-02') && f.includes('CSS Nesting')));
+
+    // 0b. W6-S6-02 / W6-P-N03: Unprefixed mask-image without -webkit-mask-image MUST FAIL
+    fs.writeFileSync(cssPath, validCss.replace('-webkit-mask-image:linear-gradient(#000,#000);', ''));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S6-02') && f.includes('-webkit-mask-image')));
+
     // 1. .inert-ledger wearing --br border MUST FAIL
     fs.writeFileSync(cssPath, validCss.replace('border:0;border-top:1px solid var(--rh)', 'border:2px solid var(--br)'));
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('.inert-ledger')));
 
-    // 2. Nested opacity < 0.9 inside .pica-slider-wrap[data-muted="true"] MUST FAIL
+    // 2. Opacity < 0.9 inside .pica-slider-wrap[data-muted="true"] MUST FAIL
     fs.writeFileSync(cssPath, validCss.replace('.pica-val{opacity:1}', '.pica-val{opacity:.42}'));
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('CD-WF6-25')));
 
@@ -205,11 +218,11 @@ test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject
     fs.writeFileSync(cssPath, validCss.replace('background:var(--tbl)', 'background:#261810'));
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('#261810')));
 
-    // 4. mobile_portrait mounting .desktop-masthead-band MUST FAIL
-    fs.writeFileSync(cssPath, validCss.replace('[data-bp="mobile_portrait"]{', '[data-bp="mobile_portrait"]{.desktop-masthead-band{display:flex}'));
+    // 4. W6-S6-06: Flat mobile_portrait mounting .desktop-masthead-band MUST FAIL
+    fs.writeFileSync(cssPath, `${validCss}[data-bp="mobile_portrait"] .desktop-masthead-band{display:flex}\n`);
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('CD-WF5-04')));
 
-    // 5. Bare px font-size without var(--fs) inside mobile_portrait #consult-dock MUST FAIL
+    // 5. W6-S6-06: Flat bare px font-size without var(--fs) inside mobile_portrait #consult-dock MUST FAIL
     fs.writeFileSync(cssPath, validCss.replace('calc(12px*var(--fs))', '12px'));
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-P-N04')));
 
@@ -217,6 +230,53 @@ test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject
     fs.writeFileSync(cssPath, validCss);
     fs.writeFileSync(cvPath, 'function drawMAlphaRimOnCtx(ctx) { ctx.strokeStyle = "#8A6D3B"; }\n');
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S4-04') && f.includes('#8A6D3B')));
+
+    // 6b. W6-S1-01 / W6-P-N03: Un-glossed "Press Morgue" in src/ui/ or src/index.html MUST FAIL; glossed "(Archive)" passes
+    fs.writeFileSync(cvPath, validCv);
+    fs.mkdirSync(path.join(dir, 'src/ui'), { recursive: true });
+    const uiPath = path.join(dir, 'src/ui/broadsheet-ui.js');
+    fs.writeFileSync(uiPath, 'export const label = "Complete Press Morgue · 28/28";\n');
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S1-01') && f.includes('Press Morgue')));
+    fs.writeFileSync(uiPath, 'export const label = "Complete Press Morgue (Archive) · 28/28";\n');
+    assert.equal(runPipelineChecks(dir).ok, true, 'Glossed "Complete Press Morgue (Archive)" must pass');
+    fs.rmSync(path.join(dir, 'src/ui'), { recursive: true, force: true });
+
+    // 6c. W6-S4-03 / W6-P-N03: Missing or failing (<4.5:1) keycapContrastAudit on Cycles keycap MUST FAIL
+    const artSpecP = path.join(dir, 'art-src/art.json');
+    const manP = path.join(dir, 'assets/manifest.json');
+    const origSpec = fs.readFileSync(artSpecP, 'utf8');
+    const origMan = fs.readFileSync(manP, 'utf8');
+    const specWithKey = JSON.parse(origSpec);
+    specWithKey.items.push({
+      name: 'action-key-ebony',
+      src: 'blender/renders/action-key-ebony.png',
+      contrastAudit: { shape: 'slice', slice: [30, 34, 30, 34], minP5: 4.5, foregrounds: [{ name: 'label', hex: '#F5EBD6' }] },
+    });
+    fs.writeFileSync(artSpecP, `${JSON.stringify(specWithKey, null, 2)}\n`);
+    fs.writeFileSync(path.join(dir, 'assets/action-key-ebony.webp'), Buffer.alloc(1024, 0x52));
+    const manWithKey = JSON.parse(origMan);
+    manWithKey['action-key-ebony'] = { file: 'action-key-ebony.webp', w: 224, h: 140, bytes: 1024 };
+    fs.writeFileSync(manP, `${JSON.stringify(manWithKey, null, 2)}\n`);
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S4-03') && f.includes('missing valid keycapContrastAudit')));
+    manWithKey['action-key-ebony'].keycapContrastAudit = { shape: 'slice', sampleCount: 12000, minP5: 3.08, worstCase: 'label:protanopia' };
+    fs.writeFileSync(manP, `${JSON.stringify(manWithKey, null, 2)}\n`);
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S4-03') && f.includes('3.08:1')));
+    manWithKey['action-key-ebony'].keycapContrastAudit = { shape: 'slice', sampleCount: 12000, minP5: 9.75, worstCase: 'label:protanopia' };
+    fs.writeFileSync(manP, `${JSON.stringify(manWithKey, null, 2)}\n`);
+    assert.equal(runPipelineChecks(dir).ok, true, 'Passing keycapContrastAudit p5=9.75:1 must pass');
+    fs.unlinkSync(path.join(dir, 'assets/action-key-ebony.webp'));
+    fs.writeFileSync(artSpecP, origSpec);
+    fs.writeFileSync(manP, origMan);
+
+    // 6d. W6-S6-06: CRLF in art-src/*.json, .github/workflows/*.yml, and root *.md MUST FAIL
+    fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.github/workflows/test.yml'), 'name: test\r\n');
+    fs.writeFileSync(path.join(dir, 'README.md'), '# Test\r\n');
+    const rCrlfMeta = runPipelineChecks(dir);
+    assert.equal(rCrlfMeta.ok, false, 'CRLF in workflow & root README must fail');
+    assert.ok(rCrlfMeta.failures.some((f) => f.includes('CRLF') && f.includes('.github/workflows/test.yml') && f.includes('README.md')));
+    fs.rmSync(path.join(dir, '.github'), { recursive: true, force: true });
+    fs.unlinkSync(path.join(dir, 'README.md'));
 
     // 7. W6-S6-01: Out-of-sync art-src/fonts/bundle.json -> vendor/masthead-font.css & vendor/OFL.txt MUST FAIL
     fs.writeFileSync(cvPath, validCv);
@@ -240,18 +300,25 @@ test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject
     assert.ok(rFontDrift.failures.some((f) => f.includes('W6-S6-01') && f.includes('vendor/masthead-font.css is out of sync')));
     assert.ok(rFontDrift.failures.some((f) => f.includes('W6-S6-01') && f.includes('vendor/OFL.txt is out of sync')));
 
-    // Clean up font drift fixture and test W6-S1-01 / CD-WF3-05 PROMPTS.md masthead constraints
+    // Clean up font drift fixture and test W6-S1-01 / CD-WF3-05 / W6-S6-06 PROMPTS.md masthead constraints
     fs.rmSync(path.join(dir, 'art-src/fonts'), { recursive: true, force: true });
     fs.rmSync(path.join(dir, 'vendor'), { recursive: true, force: true });
     fs.writeFileSync(
       path.join(dir, 'art-src/PROMPTS.md'),
-      '# Prompts\n### `masthead-engraving`\nBathhouse Row engraving with generic skyline.\n### `veranda-table`\nPlanks.\n',
+      '# Prompts\n### 6. `masthead-engraving`\nBathhouse Row engraving with generic skyline.\n### 8. `veranda-table`\nPlanks.\n',
     );
     const rPrompts = runPipelineChecks(dir);
     assert.equal(rPrompts.ok, false, 'Missing CD-WF3-05 negative constraints in PROMPTS.md must fail');
     assert.ok(rPrompts.failures.some((f) => f.includes('CD-WF3-05') && f.includes('Mountain Tower')));
     assert.ok(rPrompts.failures.some((f) => f.includes('CD-WF3-05') && f.includes('Medical Arts')));
     assert.ok(rPrompts.failures.some((f) => f.includes('CD-WF3-05') && f.includes('Quapaw')));
+
+    // Also verify unnumbered heading slices accurately (without falling back to later sections)
+    fs.writeFileSync(
+      path.join(dir, 'art-src/PROMPTS.md'),
+      '# Prompts\n### `masthead-engraving`\nNo 1983 Mountain Tower, flat-crowned Art Deco Medical Arts, zero double-stacked dome Quapaw.\n### `veranda-table`\nPlanks.\n',
+    );
+    assert.equal(runPipelineChecks(dir).ok, true, 'Unnumbered ### `masthead-engraving` with CD-WF3-05 constraints must pass');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

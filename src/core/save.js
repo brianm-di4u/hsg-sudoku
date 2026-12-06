@@ -221,10 +221,18 @@ export function decodeCleanSnapshot(compact) {
   return { grid, manualNotes, hintEliminatedMask, smudges, moveCount: norm.m };
 }
 
-function sanitizeSlot(raw) {
+function sanitizeSlot(raw, prefs = null) {
   if (!raw || typeof raw !== 'object' || typeof raw.puzzleInstanceId !== 'string' || !raw.puzzleInstanceId) return null;
   const lim = BUDGETS.undoStackLimit;
   const rc = raw.newlyUnlockedClippingId !== undefined ? raw.newlyUnlockedClippingId : (raw.newlyUnlockedClipping ?? null);
+  const mc = posInt(raw.moveCount), autoCheckUsed = Boolean(raw.autoCheckUsed);
+  const rr = raw.rules && typeof raw.rules === 'object' ? raw.rules : null;
+  const pn = rr ? Boolean(rr.pureNewsprint) : Boolean(raw.pureNewsprintEligible && !autoCheckUsed && (mc > 0 ? true : prefs?.pureNewsprint));
+  const rules = {
+    autoCheck: !pn && (rr ? Boolean(rr.autoCheck) : Boolean(autoCheckUsed || (!raw.pureNewsprintEligible && mc === 0 && prefs?.autoCheck))),
+    pureNewsprint: pn,
+    relaxed: rr ? Boolean(rr.relaxed) : Boolean(raw.relaxedTouched || (mc === 0 && prefs?.relaxedDefault)),
+  };
   return {
     puzzleInstanceId: raw.puzzleInstanceId,
     seedIdx: Number.isInteger(raw.seedIdx) ? raw.seedIdx : 0,
@@ -246,6 +254,8 @@ function sanitizeSlot(raw) {
     pureNewsprintEligible: Boolean(raw.pureNewsprintEligible),
     relaxedTouched: Boolean(raw.relaxedTouched),
     restarted: Boolean(raw.restarted),
+    rules,
+    autoCheckUsed,
     hintsUsed: posInt(raw.hintsUsed),
     nudgesUsed: posInt(raw.nudgesUsed),
     proofreadCount: posInt(raw.proofreadCount),
@@ -253,7 +263,7 @@ function sanitizeSlot(raw) {
     solved: Boolean(raw.solved),
     practiceReplay: Boolean(raw.practiceReplay),
     newlyUnlockedClippingId: (typeof rc === 'number' && Number.isFinite(rc)) ? (rc | 0) : (typeof rc === 'string' && rc ? rc : null),
-    moveCount: posInt(raw.moveCount),
+    moveCount: mc,
     updatedAt: finNum(raw.updatedAt),
   };
 }
@@ -314,7 +324,7 @@ function sanitizeAttemptFlags(raw) {
 
 function sanitizeClippings(raw) {
   const uInt = (a) => (Array.isArray(a) ? Array.from(new Set(a.map((v) => Number(v) | 0).filter((n) => n >= 1 && n <= 28))).sort((x, y) => x - y) : []);
-  const uStr = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => typeof v === 'string' && v))) : []);
+  const uStr = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => typeof v === 'string' && v))).slice(0, 28) : []);
   return { unlocked: uInt(raw?.unlocked), read: uInt(raw?.read), claimedInstanceIds: uStr(raw?.claimedInstanceIds) };
 }
 
@@ -336,8 +346,9 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
   base.tabId = typeof raw.tabId === 'string' && raw.tabId ? raw.tabId : tabId;
   base.updatedAt = Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : nowMs;
   base.activeSlotIndex = [0, 1, 2].includes(raw.activeSlotIndex) ? raw.activeSlotIndex : 0;
+  base.prefs = sanitizePrefs(raw.prefs);
   if (Array.isArray(raw.slots)) {
-    base.slots = [0, 1, 2].map((i) => sanitizeSlot(raw.slots[i]));
+    base.slots = [0, 1, 2].map((i) => sanitizeSlot(raw.slots[i], base.prefs));
   }
   base.attemptFlags = sanitizeAttemptFlags(raw.attemptFlags);
   base.ledgers = {
@@ -358,7 +369,6 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
       base.freeIssueCounters[k] = Math.max(0, Number(v) | 0);
     }
   }
-  base.prefs = sanitizePrefs(raw.prefs);
   return base;
 }
 
@@ -445,6 +455,8 @@ function unionLedger(localL, diskL, isVein, referenceDateKey = null) {
   return out;
 }
 
+const cloneSlot = (s) => (s ? { ...s, rules: s.rules ? { ...s.rules } : undefined } : null);
+
 // Monotonic union-merge of two v1 save documents (WF-6 Section 2.7 two-tab concurrency).
 // Preserves local active board work (slots) while merging all monotonic ledgers, locks, clippings, and attemptFlags.
 export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
@@ -454,7 +466,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
     ...local,
     revision: Math.max(local.revision, disk.revision),
     updatedAt: Math.max(local.updatedAt, disk.updatedAt),
-    slots: local.slots.map((s) => (s ? { ...s } : null)),
+    slots: local.slots.map(cloneSlot),
     ledgers: {
       classic: unionLedger(local.ledgers.classic, disk.ledgers.classic, false, referenceDateKey),
       vein: unionLedger(local.ledgers.vein, disk.ledgers.vein, true, referenceDateKey),
@@ -465,7 +477,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
       claimedInstanceIds: Array.from(new Set([
         ...disk.clippings.claimedInstanceIds,
         ...local.clippings.claimedInstanceIds,
-      ])),
+      ])).slice(0, 28),
     },
     attemptFlags: {},
     freeShuffleBags: { ...disk.freeShuffleBags, ...local.freeShuffleBags },
@@ -505,8 +517,8 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
     if (i === local.activeSlotIndex) continue;
     const ls = local.slots[i];
     const ds = disk.slots[i];
-    if (!ls && ds) merged.slots[i] = { ...ds };
-    else if (ls && ds && (ds.updatedAt || 0) > (ls.updatedAt || 0)) merged.slots[i] = { ...ds };
+    if (!ls && ds) merged.slots[i] = cloneSlot(ds);
+    else if (ls && ds && (ds.updatedAt || 0) > (ls.updatedAt || 0)) merged.slots[i] = cloneSlot(ds);
   }
 
   return merged;
@@ -530,29 +542,30 @@ function slotsDiffer(aSlots, bSlots) {
   return false;
 }
 
-function pruneOldEntries(doc, nowMs) {
-  const activeIds = new Set();
+export function pruneOldEntries(doc, nowMs = Date.now()) {
+  const activeIds = new Set(), activeLocks = new Set();
   for (let i = 0; i < 3; i++) {
-    if (doc.slots[i] && doc.slots[i].puzzleInstanceId) activeIds.add(doc.slots[i].puzzleInstanceId);
+    const sl = doc.slots?.[i];
+    if (!sl) continue;
+    if (sl.puzzleInstanceId) activeIds.add(sl.puzzleInstanceId);
+    if (sl.dateKey && sl.tier) activeLocks.add(`${sl.mode}|${sl.dateKey}|${sl.tier}`);
   }
   const flagCutoff = nowMs - ATTEMPT_FLAGS_PRUNE_DAYS * MS_PER_DAY;
   for (const [id, fl] of Object.entries(doc.attemptFlags || {})) {
-    if (activeIds.has(id)) continue;
-    if ((fl.updatedAt || 0) > 0 && fl.updatedAt < flagCutoff) {
-      delete doc.attemptFlags[id];
+    if (!activeIds.has(id) && (fl.updatedAt || 0) > 0 && fl.updatedAt < flagCutoff) delete doc.attemptFlags[id];
+  }
+  const logCutoffDay = Math.floor(nowMs / MS_PER_DAY) - DAILY_LOG_PRUNE_DAYS;
+  for (const mk of ['classic', 'vein']) {
+    const l = doc.ledgers?.[mk];
+    if (!l) continue;
+    for (const dk of Object.keys(l.dailyCompleted || {})) if (isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) delete l.dailyCompleted[dk];
+    for (const lk of Object.keys(l.dailyFirstFinishLock || {})) {
+      const [dk, t] = lk.split('|');
+      if (!activeLocks.has(`${mk}|${dk}|${t}`) && isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) delete l.dailyFirstFinishLock[lk];
     }
   }
-
-  const todayUtcDay = Math.floor(nowMs / MS_PER_DAY);
-  const logCutoffDay = todayUtcDay - DAILY_LOG_PRUNE_DAYS;
-  for (const modeKey of ['classic', 'vein']) {
-    const ledger = doc.ledgers && doc.ledgers[modeKey];
-    if (!ledger || !ledger.dailyCompleted) continue;
-    for (const dk of Object.keys(ledger.dailyCompleted)) {
-      if (isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) {
-        delete ledger.dailyCompleted[dk];
-      }
-    }
+  if (Array.isArray(doc.clippings?.claimedInstanceIds)) {
+    doc.clippings.claimedInstanceIds = Array.from(new Set(doc.clippings.claimedInstanceIds.filter((v) => typeof v === 'string' && v))).slice(0, 28);
   }
 }
 
@@ -745,7 +758,7 @@ export function createSaveManager(options = {}) {
     if (!conflict) return currentDoc;
     if (choice === 'load_latest') {
       const merged = unionMergeSaves(conflict.diskDoc, currentDoc, referenceDateKey);
-      merged.slots = conflict.diskDoc.slots.map((s) => (s ? { ...s } : null));
+      merged.slots = conflict.diskDoc.slots.map(cloneSlot);
       merged.activeSlotIndex = conflict.diskDoc.activeSlotIndex;
       status.lastSyncedRevision = Math.max(status.lastSyncedRevision, conflict.diskDoc.revision);
       saveNow(merged, { referenceDateKey });

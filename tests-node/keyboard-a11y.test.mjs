@@ -6,12 +6,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { M_ALPHA_CENTER_CELL, M_ALPHA_CELLS_SORTED } from '../src/core/houses.js';
 import {
+  ALPHA_BRIDGES,
+  COMPLETE_ARCHIVE_LABEL,
   LIVE_REGION_THROTTLE_MS,
   buildForcedColorsCanvasPalette,
   computeRelativeLuminance,
   computeWoodcutInvert,
   createLiveAnnouncer,
   formatCellAriaLabel,
+  formatCompactHintSwapText,
   formatDeskGuideCopy,
   getKbdHintsForPrefs,
   getNotesKeyLabel,
@@ -325,7 +328,7 @@ test('W5-S5-03: resolveActionBarZoomTier (16px icons >=19px rem, hidden >=22px r
 // W8-B07 / W8-B08: Cover CTA Deduplication, Touch-Safe Whispers & Tablist A11y
 // ============================================================================
 
-test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mon/Thu, Post-Solve-1, Returning & Thu Vein guard', () => {
+test('W6-S2-01 / W6-S2-02: Cover primary + bypass actions never duplicate, emit zero "All Editions", and lead fresh Day-2+ mornings with Classic', () => {
   const mkState = (over = {}) => ({
     todayDateKey: '2026-12-03', // Thursday -> featured Hard
     slots: [null, null, null],
@@ -336,7 +339,16 @@ test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mo
     },
     ...over,
   });
-  const sig = (a) => (a.kind === 'intro' ? 'intro' : (a.kind === 'editions' ? 'editions' : `${a.kind}:${a.mode}:${a.tier}`));
+  const sig = (a) => (!a ? null : (a.kind === 'intro' ? 'intro' : (a.kind === 'editions' ? 'editions' : `${a.kind}:${a.mode}:${a.tier}`)));
+  const assertNoEditionsOrDupes = (label, p, b) => {
+    const items = [p, b.slot1, b.slot2].filter(Boolean);
+    for (const it of [b.slot1, b.slot2].filter(Boolean)) {
+      assert.notEqual(it.kind, 'editions', `${label}: bypass must never emit duplicate "All Editions"`);
+      assert.equal(/All Editions/i.test(it.label), false, `${label}: bypass label must never duplicate "All Editions"`);
+    }
+    const sigs = items.map(sig);
+    assert.equal(new Set(sigs).size, sigs.length, `${label}: zero duplicate Cover CTAs (${sigs.join(', ')})`);
+  };
 
   // 1. Visit-1 Monday (2026-11-30 -> featured Easy): Primary Easy Classic, Slot1 Medium Classic, Slot2 Alpha Fault Primer
   const mon1 = mkState({ todayDateKey: '2026-11-30' });
@@ -344,7 +356,7 @@ test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mo
   assert.equal(sig(monP), 'daily:classic:easy');
   assert.equal(sig(monB.slot1), 'daily:classic:medium');
   assert.equal(sig(monB.slot2), 'intro');
-  assert.equal(new Set([sig(monP), sig(monB.slot1), sig(monB.slot2)]).size, 3);
+  assertNoEditionsOrDupes('Visit-1 Monday', monP, monB);
 
   // 2. Visit-1 Thursday (featured Hard): Slot1 qualified as Today's Featured: Hard, Slot2 Alpha Fault Primer
   const thu1 = mkState();
@@ -352,17 +364,32 @@ test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mo
   assert.equal(sig(thuP), 'daily:classic:easy');
   assert.equal(thuB.slot1.label, "Today's Featured: Hard");
   assert.equal(sig(thuB.slot2), 'intro');
-  assert.equal(new Set([sig(thuP), sig(thuB.slot1), sig(thuB.slot2)]).size, 3);
+  assertNoEditionsOrDupes('Visit-1 Thu', thuP, thuB);
 
-  // 3. After Solve #1 (veinSolves === 0): Primary Alpha Fault Primer, Slot1 Today's Medium Classic, Slot2 All Editions
+  // 3. Same-day Post-Solve #1 (veinSolves === 0, today Classic completed >= 1): Primary Alpha Fault Primer, Slot1 Today's Medium Classic, Slot2 Featured Hard (zero All Editions)
   const post1 = mkState({ ledgers: { classic: { totalSolves: 1, dailyCompleted: { '2026-12-03': ['easy'] }, bestTimesMs: { easy: 60000 } }, vein: { totalSolves: 0, veinSolves: 0, dailyCompleted: {}, bestTimesMs: {} } } });
   const p1P = resolveCoverPrimaryAction(post1), p1B = resolveCoverBypassActions(post1);
   assert.equal(sig(p1P), 'intro');
   assert.equal(sig(p1B.slot1), 'daily:classic:medium');
-  assert.equal(sig(p1B.slot2), 'editions');
-  assert.equal(new Set([sig(p1P), sig(p1B.slot1), sig(p1B.slot2)]).size, 3);
+  assert.equal(sig(p1B.slot2), 'daily:classic:hard');
+  assertNoEditionsOrDupes('Post-Solve-1 same day', p1P, p1B);
 
-  // 4. Returning Easy-only player on Thu (veinSolves > 0, no Medium+ solves): Thu Vein steps through Medium (never Hard/Expert!)
+  // 4. W6-S2-02: Day-2+ Fresh Morning (totalSolves >= 1, veinSolves === 0, today Classic completed === 0):
+  //    Primary leads with Today's [Tier] Classic, while Alpha Fault Primer sits in bypass slot2!
+  const day2Fresh = mkState({
+    todayDateKey: '2026-12-04', // Friday -> featured Hard
+    ledgers: {
+      classic: { totalSolves: 2, dailyCompleted: { '2026-12-03': ['easy'] }, bestTimesMs: { easy: 60000 } },
+      vein: { totalSolves: 0, veinSolves: 0, dailyCompleted: {}, bestTimesMs: {} },
+    },
+  });
+  const d2P = resolveCoverPrimaryAction(day2Fresh), d2B = resolveCoverBypassActions(day2Fresh);
+  assert.equal(sig(d2P), 'daily:classic:medium', 'Day-2+ fresh morning leads Primary CTA with Today\'s Classic (stepped to Medium)');
+  assert.match(d2P.label, /^Today's Medium Classic$/);
+  assert.equal(sig(d2B.slot2), 'intro', 'Day-2+ fresh morning offers Alpha Fault Primer in bypass slot2');
+  assertNoEditionsOrDupes('Day-2+ Fresh Morning', d2P, d2B);
+
+  // 5. Returning Easy-only player on Thu (veinSolves > 0, no Medium+ solves): Thu Vein steps through Medium, zero All Editions
   const retEasy = mkState({
     ledgers: {
       classic: { totalSolves: 1, dailyCompleted: { '2026-12-03': ['easy'] }, bestTimesMs: { easy: 60000 } },
@@ -372,12 +399,12 @@ test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mo
   assert.equal(pickDailyTierForPlayer(retEasy, 'vein').tier, 'medium');
   const rP = resolveCoverPrimaryAction(retEasy), rB = resolveCoverBypassActions(retEasy);
   assert.equal(sig(rP), 'daily:classic:medium');
-  assert.equal(sig(rB.slot1), 'editions');
+  assert.equal(sig(rB.slot1), 'daily:classic:hard');
   assert.equal(sig(rB.slot2), 'daily:vein:medium');
   assert.equal(rB.slot2.label, 'Thermal Vein (Medium)');
-  assert.equal(new Set([sig(rP), sig(rB.slot1), sig(rB.slot2)]).size, 3);
+  assertNoEditionsOrDupes('Returning Easy Thu', rP, rB);
 
-  // 5. Returning player after Classic Medium solved -> Primary Vein Medium, Slot1 Classic Easy, Slot2 All Editions
+  // 6. Returning player after Classic Medium solved -> Primary Classic Hard, distinct Classic slot1, Vein Hard slot2
   const retVein = mkState({
     ledgers: {
       classic: { totalSolves: 2, dailyCompleted: { '2026-12-03': ['easy', 'medium'] }, bestTimesMs: { easy: 60000, medium: 90000 } },
@@ -387,7 +414,21 @@ test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mo
   const rvP = resolveCoverPrimaryAction(retVein), rvB = resolveCoverBypassActions(retVein);
   assert.equal(sig(rvP), 'daily:classic:hard'); // now hasMediumPlusSolve is true -> featured Hard Classic
   assert.equal(sig(rvB.slot2), 'daily:vein:hard');
-  assert.equal(new Set([sig(rvP), sig(rvB.slot1), sig(rvB.slot2)]).size, 3);
+  assertNoEditionsOrDupes('Returning Experienced Thu', rvP, rvB);
+
+  // 7. Unfinished draft covers collapse unused slot to null cleanly with zero 'All Editions'
+  const draftClassic = mkState({
+    slots: [{ mode: 'classic', tier: 'hard', dateKey: '2026-12-03', label: "Today's Classic Daily · Hard", placedCount: 3, notesCount: 0, filledCount: 33, solved: false }, null, null],
+    ledgers: {
+      classic: { totalSolves: 2, dailyCompleted: {}, bestTimesMs: { medium: 90000 } },
+      vein: { totalSolves: 1, veinSolves: 1, dailyCompleted: {}, bestTimesMs: { easy: 70000 } },
+    },
+  });
+  const dcP = resolveCoverPrimaryAction(draftClassic), dcB = resolveCoverBypassActions(draftClassic);
+  assert.equal(dcP.kind, 'continue_slot');
+  assert.equal(dcB.slot1, null, 'Continuing Classic draft collapses unused bypass slot1 to null');
+  assert.equal(sig(dcB.slot2), 'daily:vein:hard');
+  assertNoEditionsOrDupes('Unfinished Classic Draft', dcP, dcB);
 });
 
 test('W6-S1-04 / W6-S2-03 / W6-S5-06: Modality-safe touch whispers, zero dangling Tap suffixes, Ledger jump & Pressroom roving tablist', () => {
@@ -530,4 +571,64 @@ test('W6-P-N04, W6-S2-02/03/07/08 & W6-S1-06: Inline slip focus return, Consult 
   assert.match(html, /Master Archivist · Complete Press Morgue \(Archive\) · 28\/28/);
   assert.match(uiSrc, /tonight's proof sheets settle dry/);
   assert.match(uiSrc, /the Alpha Fault primer sheet leaves the pressroom dry\./);
+});
+
+test('W10-TrackC (W6-S1-01/04, W6-S2-03/04/05, W6-S3-02, W6-S6-01): Plain-English BCAP & Hint swap ribbon, unified (Archive) gloss, Cover almanac, Scrapbook framing, activeRules & Desk alerts', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'src/ui/broadsheet-ui.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
+
+  // 1. W6-S1-04 (CD-WF6-45): Plain-English BCAP captions (zero R#C# shorthand), while formatCellAriaLabel() stays verbatim
+  assert.equal(Object.keys(ALPHA_BRIDGES).length, 4);
+  for (const [id, br] of Object.entries(ALPHA_BRIDGES)) {
+    assert.equal(/\bR\dC\d\b/i.test(br.caption), false, `W6-S1-04: ALPHA_BRIDGES.${id} caption must not contain algebraic R#C#: ${br.caption}`);
+    assert.ok(/(?:Row|Column) \d/.test(br.caption), `W6-S1-04: ALPHA_BRIDGES.${id} uses plain spoken coordinates`);
+  }
+  assert.match(ALPHA_BRIDGES.r1.caption, /Row 2, Columns 2 & 6/);
+  assert.match(ALPHA_BRIDGES.r7.caption, /Row 8, Columns 4 & 8/);
+  assert.match(ALPHA_BRIDGES.c1.caption, /Column 2, Rows 2 & 7/);
+  assert.match(ALPHA_BRIDGES.c7.caption, /Column 8, Rows 3 & 8/);
+
+  // 2. W6-S1-01 (CD-WF6-45): Unified COMPLETE_ARCHIVE_LABEL with '(Archive)' gloss & zero un-glossed 'Press Morgue'
+  assert.equal(COMPLETE_ARCHIVE_LABEL, 'Complete Press Morgue (Archive) · 28/28');
+  assert.equal(/press\s+morgue(?!\s*\(archive\))/i.test(uiSrc), false, 'W6-S1-01: zero un-glossed "Press Morgue" in src/ui/broadsheet-ui.js');
+  assert.equal(/press\s+morgue(?!\s*\(archive\))/i.test(html), false, 'W6-S1-01: zero un-glossed "Press Morgue" in src/index.html');
+
+  // 3. W6-S2-03 (CD-WF6-17/45): Concise plain-English location-first compact Hint State-B swap ribbons (zero R#C#)
+  const s1Swap = formatCompactHintSwapText({
+    kind: 'HINT_A', stage: 1,
+    hint: { techniqueLabel: 'Hidden Single', stage1: { houseLabels: ['Row 4'], nudgeText: 'Look for a Hidden Single in Row 4.' } },
+  });
+  assert.equal(s1Swap, 'Row 4 · Hidden Single');
+  const s2Place = formatCompactHintSwapText({
+    kind: 'HINT_A', stage: 2,
+    hint: { techniqueLabel: 'Hidden Single', placements: [{ cell: 28, digit: 9 }], stage1: { houseLabels: ['Row 4'] }, stage2: { targetCells: [28] } },
+  });
+  assert.equal(s2Place, 'Row 4, Col 2 = 9');
+  const s2Elim = formatCompactHintSwapText({
+    kind: 'HINT_A', stage: 2,
+    hint: { techniqueLabel: 'Locked Candidates', stage1: { houseLabels: ['Row 4'] }, stage2: { targetCells: [30], eliminatedDigits: [7] } },
+  });
+  assert.equal(s2Elim, 'Row 4 · Remove 7');
+  for (const s of [s1Swap, s2Place, s2Elim]) {
+    assert.equal(/\bR\dC\d\b/i.test(s), false, `Compact Hint swap must contain zero R#C# tokens: ${s}`);
+  }
+
+  // 4. W6-S2-04: Scrapbook open resets scrollTop=0, lower cards scroll with -2px offset, Cover stub says 'Return to Front Page'
+  assert.match(uiSrc, /else if \(name === 'scrapbook'\) \{ const bd = Q\(G\('drawer-pressroom'\), '\.drawer-body'\); if \(bd\) bd\.scrollTop = 0; \}/);
+  assert.match(uiSrc, /bd\.getBoundingClientRect\(\)\.top\) - 2\)/);
+  assert.match(uiSrc, /lScr === 'cover' \? 'Return to Front Page' : 'Return to Desk'/);
+
+  // 5. W6-S2-05: 390px Cover almanac threshold <480 + non-breaking spaces & <430px 'Clippings k/28' with full aria-label
+  assert.match(uiSrc, /vw < 480 \|\| iLC\)/);
+  assert.match(uiSrc, /143°F · 47\\u00A0VENTS/);
+  assert.match(uiSrc, /vw < 430 \? `Clippings \$\{st\.activeClipCount\}\/28` : `Press Clippings \$\{st\.activeClipCount\}\/28`/);
+  assert.match(uiSrc, /SA\(G\('cover-link-scrapbook'\), 'aria-label', `Press Clippings \$\{st\.activeClipCount\} of 28`\)/);
+
+  // 6. W6-S3-02 & W6-S6-01: Bidirectional active-slot notes + ackedBannerText + desk-visible data-alert
+  assert.match(uiSrc, /set-relaxed-active-note|aN\('relaxed', 'relaxed'\)/);
+  assert.match(uiSrc, /aN\('pure', 'pureNewsprint'\)/);
+  assert.match(uiSrc, /aN\('autocheck', 'autoCheck'\)/);
+  assert.match(uiSrc, /ackedBannerText/);
+  assert.equal(/\bcWd\b/.test(uiSrc), false, 'W6-S6-01: sticky boolean cWd removed in favor of ackedBannerText');
+  assert.match(uiSrc, /btn\.dataset\.alert = 'true'/);
 });

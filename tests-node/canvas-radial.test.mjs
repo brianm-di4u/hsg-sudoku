@@ -49,7 +49,7 @@ import {
   evalGivenRefusalPose,
   evalVictoryStampPose,
 } from '../src/render/broadsheet-canvas.js';
-import { getEffectiveDurationMs } from '../src/render/glyph-rigs.js';
+import { NOTE_DURATIONS_MS, getEffectiveDurationMs } from '../src/render/glyph-rigs.js';
 import { DESK_PHASES, createMotionFsm } from '../src/render/motion-fsm.js';
 import {
   DESK_PROP_BINDINGS,
@@ -1038,7 +1038,7 @@ test('W6-S4-01: zero-blink completion commit order on exact finish frame (standa
   engine.enqueueNote(7, 4, false, 900, { noStartLoop: true });
   settledCanvas._ctx.ops.length = 0;
   engine.boardCanvas._ctx.ops.length = 0;
-  engine.renderAt(995);
+  engine.renderAt(900 + NOTE_DURATIONS_MS[4]);
   const blitNote = engine.boardCanvas._ctx.ops.find((o) => o.op === 'drawImage' && o.srcRef === settledCanvas);
   const noteRepaintOps = settledCanvas._ctx.ops.filter((o) => o.op === 'fillRect' && o.x === mDesk.colX[7] && o.y === mDesk.rowY[0]);
   assert.ok(noteRepaintOps.length > 0 && noteRepaintOps.every((o) => o.seq < blitNote.seq), 'completed note must repaint settledCanvas BEFORE blit');
@@ -1861,6 +1861,44 @@ test('W6-S5-02 (CD-WF6-38) & W6-S6-06: Stage-2 outward-flush Focus ring with 0.0
   engine.boardCanvas._ctx.ops.length = 0;
   engine.renderAt(0);
   assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'fill' && o.fillStyle === '#0000ff'), true, 'W6-S6-06: Swapping forcedColorsPalette invalidates memoized resolveColors cache');
+
+  engine.dispose();
+});
+
+test('W6-S5-04 (CD-WF6-42): Canvas enqueueNote syncs per-digit durationMs to NOTE_DURATIONS_MS (80 ms for 1, 110 ms for 4/5/8, 95 ms others, 65 ms removing)', () => {
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', reducedMotion: false, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+  const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(m62);
+  engine.setBoardState(makeBoardState({ selectedCell: -1 }));
+
+  assert.equal(NOTE_DURATIONS_MS[1], 80);
+  assert.equal(NOTE_DURATIONS_MS[4], 110);
+  assert.equal(NOTE_DURATIONS_MS[5], 110);
+  assert.equal(NOTE_DURATIONS_MS[8], 110);
+
+  // 1. Adding notes across all 9 digits: active at start + dur - 1 ms, settled at start + dur ms
+  let tBase = 1000;
+  for (let d = 1; d <= 9; d++) {
+    const expectedDur = NOTE_DURATIONS_MS[d];
+    engine.enqueueNote(2, d, false, tBase, { noStartLoop: true });
+    engine.renderAt(tBase + expectedDur - 1);
+    assert.equal(engine.isIdle(), false, `digit ${d} note must remain active at ${expectedDur - 1} ms`);
+    engine.renderAt(tBase + expectedDur);
+    assert.equal(engine.isIdle(), true, `digit ${d} note must settle at exact ${expectedDur} ms`);
+    tBase += 200;
+  }
+
+  // 2. Removing notes (including 80 ms digit 1 and 110 ms digit 8) settles at exact 65 ms
+  for (const d of [1, 4, 5, 8]) {
+    engine.enqueueNote(2, d, true, tBase, { noStartLoop: true });
+    engine.renderAt(tBase + 64);
+    assert.equal(engine.isIdle(), false, `removing digit ${d} note stays active at 64 ms`);
+    engine.renderAt(tBase + 65);
+    assert.equal(engine.isIdle(), true, `removing digit ${d} note settles at exact 65 ms`);
+    tBase += 200;
+  }
 
   engine.dispose();
 });

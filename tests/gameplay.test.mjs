@@ -612,8 +612,10 @@ export const tests = [
       await t.page.click('[data-clip-id="1"]');
       const stub0 = await t.page.textContent('#scrapbook-reader');
       t.expect(stub0.includes('Complete any fresh edition to clip this story.'), 'Locked #01 displays exact morgue stub');
+      const coverReturnText = (await t.page.textContent('#scrapbook-reader [data-act="closeDrawer"]')).trim();
+      t.equal(coverReturnText, 'Return to Front Page', 'W6-S2-04: Locked Cover morgue stub labels Return to Front Page');
       await t.page.click('#scrapbook-reader [data-act="closeDrawer"]');
-      t.equal((await t.state()).activeDrawer, null, '[Return to Desk] inside morgue stub closes Scrapbook cleanly');
+      t.equal((await t.state()).activeDrawer, null, '[Return to Front Page] inside Cover morgue stub closes Scrapbook cleanly');
 
       // 2. Seed 28/28 unlocked clippings into save:v1 -> reload -> verify Beat-4 [LOCAL LEGEND], 4 Beat seals, 28/28 keepsake seal, Colophon Master Archivist stamp & 0 scissor audio
       await t.page.evaluate(() => {
@@ -652,8 +654,8 @@ export const tests = [
         clipTitle: document.getElementById('keepsake-clip-title')?.textContent?.trim() || '',
         shearPlayed: window.__game.audioTrace().slice(prevLen).some((e) => e.cueId === 'sfx_clipping_shear' && !e.suppressed),
       }), traceBefore28);
-      t.expect(solved28.sealsText.includes('Complete Press Morgue · 28/28'), '28/28 Keepsake Tray displays Complete Press Morgue seal');
-      t.expect(solved28.clipTitle.includes('Complete Press Morgue · 28/28'), '28/28 Keepsake card promotes Master Archivist');
+      t.expect(solved28.sealsText.includes('Complete Press Morgue (Archive) · 28/28'), '28/28 Keepsake Tray displays glossed Complete Press Morgue (Archive) seal');
+      t.expect(solved28.clipTitle.includes('Complete Press Morgue (Archive) · 28/28'), '28/28 Keepsake card promotes Master Archivist with (Archive) gloss');
       t.equal(solved28.shearPlayed, false, '28/28 solve fires 0 scissor shear audio');
 
       // Test clipboard-unavailable <textarea readonly> fallback
@@ -695,7 +697,7 @@ export const tests = [
       t.expect(
         fullMorgue.seals.includes('Thermal Survey') && fullMorgue.seals.includes('Central Ave Beat')
         && fullMorgue.seals.includes('Civic Desk') && fullMorgue.seals.includes('Folklore File')
-        && fullMorgue.seals.includes('Complete Press Morgue · 28/28'),
+        && fullMorgue.seals.includes('Complete Press Morgue (Archive) · 28/28'),
         `All 4 Beat Press Seals + 28/28 seal rendered (${fullMorgue.seals.join(', ')})`,
       );
       t.equal(fullMorgue.legText, '[LOCAL LEGEND]', 'Beat-4 Clipping #26 renders visible [LOCAL LEGEND] stamp');

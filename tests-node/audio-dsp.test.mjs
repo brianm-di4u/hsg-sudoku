@@ -1060,10 +1060,10 @@ test('W6-S5-05: Vein Mineral Bell is strictly gated on Vein mode in live S3 & S4
       }
       const s3Nodes = ctx.nodes.slice(beforeS3);
 
-      // 2. Live S4_EDITION_RESOLVED victory tag
+      // 2. Live S4_EDITION_RESOLVED victory tag (strictly at VICTORY_STAMP_IMPACT, not VICTORY_ANTICIPATE)
       const beforeS4 = ctx.nodes.length;
       ctx.currentTime += 3.0;
-      engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
+      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
       const s4Nodes = ctx.nodes.slice(beforeS4);
 
       return {
@@ -1300,7 +1300,7 @@ test('W6-S5-01 (CD-WF6-36): 100% single-key diatonic pitch-class lock across all
       () => engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'vein', progress: 0.85, emptyCells: 12, conflicts: 0 }), // S3
       () => engine.enterAudioAudition(), // S5b
       () => engine.enterScrapbookReprise(), // S5c
-      () => engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
+      () => engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
     ];
     const startIdx = ctx.nodes.length;
     for (const drive of stateDrivers) {
@@ -1431,4 +1431,155 @@ test('W6-P-N02 (CD-WF6-36, CD-WF4-12): Zero 120 Hz sine oscillator in lamp_hum &
   assert.equal(lampRes.clippedSamples, 0);
   const oscSources = renderedSources.filter((s) => s.kind === 'oscillator');
   assert.equal(oscSources.length, 0, 'Offline lamp_hum render MUST spawn zero sine/tonal oscillators');
+});
+
+// ============================================================================
+// Wave-10 Track B Regression: W6-S5-02 (CD-WF6-42) Music-ON Victory Breath
+//                             & Single-Owner Maj9 Resolution (t = 0..600 ms)
+// ============================================================================
+
+test('W6-S5-02 (CD-WF6-42): Music-ON VICTORY_ANTICIPATE hushes 0..160 ms (dead-calm 175..220 ms breath, 0 S4 tag) & t>=275 ms fires single-owner Maj9 with 0 self-ducking', async (t) => {
+  const routesToBus = (node, targetBus, visited = new Set()) => {
+    if (!node || typeof node !== 'object' || visited.has(node)) return false;
+    if (node === targetBus) return true;
+    visited.add(node);
+    return (node.connections || []).some((c) => routesToBus(c, targetBus, visited));
+  };
+
+  for (const theme of ['daylight', 'night_lamp']) {
+    for (const order of ['cue_first', 'context_first']) {
+      const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+      const timers = [];
+      let clockMs = 10000;
+      const engine = createWebAudioEngine({
+        AudioContext: FakeAudioContext,
+        theme,
+        mode: 'classic',
+        musicEnabled: true,
+        musicVolume: 0.4,
+        sfxEnabled: true,
+        sfxVolume: 0.75,
+        nowMs: () => clockMs,
+        setTimeout: (fn, ms) => { const id = { fn, ms, cleared: false }; timers.push(id); return id; },
+        clearTimeout: (id) => { if (id) id.cleared = true; },
+      });
+      t.after(() => engine.dispose());
+      engine.unlock();
+      const ctx = instances[0];
+      const g = engine.getGraph();
+      ctx.currentTime = 10.0;
+
+      // Active S3 endgame with music & ambience running
+      engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'classic', progress: 0.90, emptyCells: 8, conflicts: 0 });
+      assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S3_DOMINO_FLOW);
+      assert.equal(engine.getState().ambienceActive, true);
+      assert.ok(timers.some((tm) => !tm.cleared), 'S3 lookahead scheduler active before victory');
+
+      // t = 0 ms: 81st digit placed -> VICTORY_ANTICIPATE (0..220 ms)
+      const nodesBeforeAnt = ctx.nodes.length;
+      const gainOpsBeforeAnt = g.musicStateGain.gain.ops.length;
+      engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+
+      assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S3_DOMINO_FLOW, `${theme}/${order}: VICTORY_ANTICIPATE must NOT jump to S4`);
+      assert.equal(engine.getState().victoryAnticipating, true);
+      assert.equal(engine.getState().victoryTagPlayed, false, `${theme}/${order}: ZERO S4 victory tag during VICTORY_ANTICIPATE`);
+      assert.equal(engine.getState().ambienceActive, false, `${theme}/${order}: ambience hushed for victory breath`);
+      assert.equal(timers.every((tm) => tm.cleared), true, `${theme}/${order}: lookahead scheduler halted during 0..220 ms`);
+      assert.equal(engine.audioTrace().some((e) => e.cueId === 'music_victory_tag'), false);
+
+      // Verify smooth hush ramp across 0..160 ms so 175..220 ms breath is dead-calm (gain <= 0.001 by t=160 ms)
+      const antGainOps = g.musicStateGain.gain.ops.slice(gainOpsBeforeAnt);
+      const hushRamp = antGainOps.find((o) => o.op === 'linRamp');
+      assert.ok(hushRamp, `${theme}/${order}: musicStateGain must schedule smooth hush ramp`);
+      assert.ok(hushRamp.v <= 0.001, `${theme}/${order}: hush target ${hushRamp.v} must reach near-silence`);
+      assert.ok(Math.abs((hushRamp.t - 10.0) - 0.16) < 1e-6, `${theme}/${order}: hush completes at t=160 ms before 175..220 ms breath`);
+
+      // Advance through locked 175..220 ms breath: repeated VICTORY_ANTICIPATE updates schedule 0 extra notes/ramps
+      ctx.currentTime = 10.19;
+      engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+      assert.equal(ctx.nodes.length, nodesBeforeAnt, `${theme}/${order}: ZERO nodes scheduled during 0..220 ms breath`);
+      assert.equal(engine.getState().victoryTagPlayed, false);
+
+      // t = 275 ms: platen contact! Fire VICTORY_STAMP_IMPACT + sfx_stamp_victory in both possible call orders
+      ctx.currentTime = 10.275;
+      clockMs = 10275;
+      const nodesBeforeImpact = ctx.nodes.length;
+      const duckOpsBeforeImpact = g.musicDuckGain.gain.ops.length;
+      if (order === 'cue_first') {
+        engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4, timeMs: clockMs });
+        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+      } else {
+        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+        engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4, timeMs: clockMs });
+      }
+
+      assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S4_EDITION_RESOLVED);
+      assert.equal(engine.getState().victoryAnticipating, false);
+      assert.equal(engine.getState().victoryTagPlayed, true);
+      assert.equal(g.musicStateGain.gain.value, 1.0, `${theme}/${order}: musicStateGain restored to unity for S4`);
+
+      // Verify ZERO -8 dB self-ducking on musicDuckGain!
+      const duckOpsAfter = g.musicDuckGain.gain.ops.slice(duckOpsBeforeImpact);
+      assert.equal(duckOpsAfter.length, 0, `${theme}/${order}: sfx_stamp_victory MUST NOT self-duck S4 Victory Tag on musicDuckGain`);
+
+      // Inspect nodes created at t = 275..600 ms:
+      // 1) Cast-Iron platen thump oscillators on stampBus (68 / 136 / 220 Hz)
+      // 2) Single-owner 5-note Maj9 piano arpeggio STRICTLY on musicBus (ZERO duplicate piano notes on sfxBus!)
+      const impactNodes = ctx.nodes.slice(nodesBeforeImpact);
+      const impactOscs = impactNodes.filter((n) => n.kind === 'oscillator');
+      const stampBusOscs = impactOscs.filter((o) => routesToBus(o, g.stampBus));
+      const sfxBusOscs = impactOscs.filter((o) => routesToBus(o, g.sfxBus));
+      const musicBusTriOscs = impactOscs.filter((o) => o.type === 'triangle' && routesToBus(o, g.musicBus) && o.startedAt >= 10.275 && o.startedAt <= 10.60);
+
+      assert.equal(stampBusOscs.length, 3, `${theme}/${order}: Cast-Iron platen 3-osc thump preserved on stampBus`);
+      assert.equal(sfxBusOscs.length, 0, `${theme}/${order}: ZERO duplicate Maj9 piano oscillators on sfxBus when Music is ON`);
+      // vPiano spawns 2 detuned triangle oscillators per Maj9 note (5 notes * 2 = 10) + 1 triangle in vBass root = 11
+      assert.equal(musicBusTriOscs.length, 11, `${theme}/${order}: single-owner 5-note Maj9 piano (10 tri) + bass root (1 tri) on musicBus across t=275..600 ms`);
+
+      // All 5 Maj9 piano starts fall cleanly at t = 305..585 ms (strictly after t = 295 ms 20 ms gain restore!)
+      const pianoStarts = [...new Set(musicBusTriOscs.filter((o) => o.frequency.value > 200).map((o) => +(o.startedAt - 10.0).toFixed(3)))].sort((a, b) => a - b);
+      assert.equal(pianoStarts.length, 5, `${theme}/${order}: exactly 5 distinct Maj9 piano onset times`);
+      assert.ok(pianoStarts[0] >= 0.30 && pianoStarts[4] <= 0.60, `${theme}/${order}: Maj9 arpeggio spans 305..585 ms (${pianoStarts})`);
+
+      // Subsequent VICTORY_RIBBON_SETTLE & SOLVED_SUMMARY transitions stay idempotent (still 1 music_victory_tag)
+      ctx.currentTime = 10.40;
+      engine.updateGameContext({ phase: 'VICTORY_RIBBON_SETTLE', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+      ctx.currentTime = 11.60;
+      engine.updateGameContext({ phase: 'SOLVED_SUMMARY', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+      assert.equal(engine.audioTrace().filter((e) => e.cueId === 'music_victory_tag').length, 1, `${theme}/${order}: single victory tag trace across entire ceremony`);
+    }
+  }
+
+  // Music-OFF (SFX-only): sfx_stamp_victory STILL plays its own 5-note Maj9 piano arpeggio on sfxBus!
+  {
+    const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+    const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, musicEnabled: false, sfxEnabled: true, sfxVolume: 0.75 });
+    t.after(() => engine.dispose());
+    engine.unlock();
+    const ctx = instances[0];
+    const g = engine.getGraph();
+    engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', progress: 1, emptyCells: 0, conflicts: 0 });
+    const before = ctx.nodes.length;
+    engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4 });
+    const sfxOscs = ctx.nodes.slice(before).filter((n) => n.kind === 'oscillator' && routesToBus(n, g.sfxBus));
+    assert.ok(sfxOscs.length >= 10, `Music-OFF sfx_stamp_victory retains full Maj9 piano arpeggio on sfxBus (got ${sfxOscs.length} oscs)`);
+  }
+
+  // SFX-OFF + Music-ON: playCue('sfx_stamp_victory') STILL cleanly transitions VICTORY_ANTICIPATE -> S4_EDITION_RESOLVED!
+  {
+    const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+    const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, musicEnabled: true, musicVolume: 0.4, sfxEnabled: false });
+    t.after(() => engine.dispose());
+    engine.unlock();
+    const ctx = instances[0];
+    ctx.currentTime = 5.0;
+    engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', progress: 1, emptyCells: 0, conflicts: 0 });
+    assert.equal(engine.getState().victoryTagPlayed, false);
+    ctx.currentTime = 5.275;
+    const res = engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4 });
+    assert.equal(res.suppressed, true);
+    assert.equal(res.reason, 'sfx_muted');
+    assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S4_EDITION_RESOLVED);
+    assert.equal(engine.getState().victoryTagPlayed, true);
+  }
 });

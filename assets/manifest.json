@@ -95,21 +95,93 @@
     "w": 224,
     "h": 224,
     "bytes": 12620,
-    "sha256": "fb7f7d086c4d3c7f"
+    "sha256": "fb7f7d086c4d3c7f",
+    "keycapContrastAudit": {
+      "shape": "circle",
+      "sampleCount": 9856,
+      "minP5": 5.16,
+      "worstCase": "over(#7E160B):deuteranopia",
+      "pairs": {
+        "digit": {
+          "hex": "#1A1511",
+          "p5": 10.01,
+          "mean": 10.1,
+          "min": 9.91
+        },
+        "rem": {
+          "hex": "#3D342A",
+          "p5": 6.72,
+          "mean": 6.77,
+          "min": 6.64
+        },
+        "over": {
+          "hex": "#7E160B",
+          "p5": 5.16,
+          "mean": 5.2,
+          "min": 5.1
+        }
+      }
+    }
   },
   "typewriter-key-ebony": {
     "file": "typewriter-key-ebony.webp",
     "w": 224,
     "h": 224,
     "bytes": 12680,
-    "sha256": "576853d57b0ac45b"
+    "sha256": "576853d57b0ac45b",
+    "keycapContrastAudit": {
+      "shape": "circle",
+      "sampleCount": 9856,
+      "minP5": 5.03,
+      "worstCase": "over(#FFB09E):protanopia",
+      "pairs": {
+        "digit": {
+          "hex": "#F7EEDB",
+          "p5": 8.23,
+          "mean": 8.34,
+          "min": 8.23
+        },
+        "rem": {
+          "hex": "#DDD0B8",
+          "p5": 6.26,
+          "mean": 6.35,
+          "min": 6.26
+        },
+        "over": {
+          "hex": "#FFB09E",
+          "p5": 5.03,
+          "mean": 5.1,
+          "min": 5.03
+        }
+      }
+    }
   },
   "typewriter-key-active": {
     "file": "typewriter-key-active.webp",
     "w": 224,
     "h": 224,
-    "bytes": 12796,
-    "sha256": "070a57d8db38c880"
+    "bytes": 12552,
+    "sha256": "db704572f03bd078",
+    "keycapContrastAudit": {
+      "shape": "circle",
+      "sampleCount": 9856,
+      "minP5": 8.37,
+      "worstCase": "rem(#F5EAD4):protanopia",
+      "pairs": {
+        "digit": {
+          "hex": "#FBF6EA",
+          "p5": 9.34,
+          "mean": 9.56,
+          "min": 9.34
+        },
+        "rem": {
+          "hex": "#F5EAD4",
+          "p5": 8.37,
+          "mean": 8.57,
+          "min": 8.37
+        }
+      }
+    }
   },
   "tray-frame-brass": {
     "file": "tray-frame-brass.webp",
@@ -162,28 +234,102 @@
     "w": 224,
     "h": 140,
     "bytes": 4814,
-    "sha256": "57cf55911b232b03"
+    "sha256": "57cf55911b232b03",
+    "keycapContrastAudit": {
+      "shape": "slice",
+      "sampleCount": 12480,
+      "minP5": 9.41,
+      "worstCase": "label(#1A1511):protanopia",
+      "pairs": {
+        "label": {
+          "hex": "#1A1511",
+          "p5": 9.41,
+          "mean": 9.92,
+          "min": 7.61
+        }
+      }
+    }
   },
   "action-key-ebony": {
     "file": "action-key-ebony.webp",
     "w": 224,
     "h": 140,
-    "bytes": 4954,
-    "sha256": "50665c3b1bb634a5"
+    "bytes": 4616,
+    "sha256": "a01b49b053404624",
+    "keycapContrastAudit": {
+      "shape": "slice",
+      "sampleCount": 12480,
+      "minP5": 9.75,
+      "worstCase": "label(#F5EBD6):protanopia",
+      "pairs": {
+        "label": {
+          "hex": "#F5EBD6",
+          "p5": 9.75,
+          "mean": 11.94,
+          "min": 8.12
+        }
+      }
+    }
   },
   "action-key-gold": {
     "file": "action-key-gold.webp",
     "w": 224,
     "h": 140,
     "bytes": 5086,
-    "sha256": "d9b567d85e73574b"
+    "sha256": "d9b567d85e73574b",
+    "keycapContrastAudit": {
+      "shape": "slice",
+      "sampleCount": 12480,
+      "minP5": 6.2,
+      "worstCase": "label(#1A140E):protanopia",
+      "pairs": {
+        "label": {
+          "hex": "#1A140E",
+          "p5": 6.2,
+          "mean": 7.43,
+          "min": 5.2
+        }
+      }
+    }
   },
   "action-key-navy": {
     "file": "action-key-navy.webp",
     "w": 224,
     "h": 140,
-    "bytes": 5080,
-    "sha256": "8c0bd7cb367a15fb"
+    "bytes": 4692,
+    "sha256": "05bd94e058cce174",
+    "keycapContrastAudit": {
+      "shape": "slice",
+      "sampleCount": 12480,
+      "minP5": 7.77,
+      "worstCase": "nightKbd(#F5E5B8):protanopia",
+      "pairs": {
+        "dayLabel": {
+          "hex": "#FBF6EA",
+          "p5": 9.19,
+          "mean": 11.24,
+          "min": 7.57
+        },
+        "dayKbd": {
+          "hex": "#F5ECD8",
+          "p5": 8.38,
+          "mean": 10.26,
+          "min": 6.9
+        },
+        "nightLabel": {
+          "hex": "#F5EAD4",
+          "p5": 8.23,
+          "mean": 10.08,
+          "min": 6.78
+        },
+        "nightKbd": {
+          "hex": "#F5E5B8",
+          "p5": 7.77,
+          "mean": 9.5,
+          "min": 6.4
+        }
+      }
+    }
   },
   "masthead-engraving-night": {
     "file": "masthead-engraving-night.webp",

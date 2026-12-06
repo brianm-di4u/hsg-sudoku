@@ -41,6 +41,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
-          path: screenshots/ci
+          path: |
+            screenshots/ci
+            screenshots/cross-browser-firefox
+            screenshots/cross-browser-webkit
           retention-days: 7
           if-no-files-found: ignore

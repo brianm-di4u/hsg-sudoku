@@ -856,6 +856,8 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
   let manifestAssetCount = 0;
   let woodcutCount = 0;
   let woodcutOpaquePaperMax = 0;
+  let keycapAuditCount = 0;
+  let keycapWorstP5 = Infinity;
   let parsedManifest = null;
 
   if (!fs.existsSync(manifestPath)) {
@@ -952,6 +954,20 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
             }
           }
         }
+        // W6-S4-03 / W6-P-N03: Sampled Cycles keycap WebP linear-RGB Machado 2009 interior contrast guard
+        if (specItem && specItem.contrastAudit) {
+          const ka = entry.keycapContrastAudit;
+          const minReq = typeof specItem.contrastAudit.minP5 === 'number' ? specItem.contrastAudit.minP5 : 4.5;
+          if (!ka || typeof ka.minP5 !== 'number' || typeof ka.sampleCount !== 'number' || ka.sampleCount < 500) {
+            failures.push(`W6-S4-03 / W6-P-N03 violation: keycap ${entry.file} missing valid keycapContrastAudit metadata (run npm run pack:art)`);
+          } else {
+            keycapAuditCount++;
+            if (ka.minP5 < keycapWorstP5) keycapWorstP5 = ka.minP5;
+            if (ka.minP5 < minReq) {
+              failures.push(`W6-S4-03 / W6-P-N03 violation: keycap ${entry.file} interior Machado p5=${ka.minP5}:1 < ${minReq.toFixed(2)}:1 (${ka.worstCase || 'unknown'})`);
+            }
+          }
+        }
       }
 
       for (const webpName of diskWebps) {
@@ -984,9 +1000,11 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
               failures.push(`W6-S1-09: painted plate "${item.name}" in art-src/art.json is missing from art-src/PROMPTS.md`);
             }
           }
-          // W6-S1-01 / CD-WF3-05 / CD-WF6-40: PROMPTS.md masthead-engraving negative constraints
-          const mastheadPromptIdx = promptsText.indexOf('### 6. `masthead-engraving`');
-          const mastheadSection = mastheadPromptIdx >= 0 ? promptsText.slice(mastheadPromptIdx, mastheadPromptIdx + 1800) : promptsText;
+          // W6-S1-01 / CD-WF3-05 / CD-WF6-40 / W6-S6-06: PROMPTS.md masthead-engraving negative constraints
+          const mastheadPromptMatch = /###\s+(?:\d+\.\s*)?`masthead-engraving`/.exec(promptsText);
+          const mastheadSection = mastheadPromptMatch
+            ? promptsText.slice(mastheadPromptMatch.index, mastheadPromptMatch.index + 1800)
+            : promptsText;
           if (!/(?:no|zero)\s+1983\s+Mountain\s+Tower/i.test(mastheadSection)) {
             failures.push('CD-WF3-05 violation: art-src/PROMPTS.md masthead-engraving prompt must explicitly ban the 1983 Mountain Tower');
           }
@@ -1129,7 +1147,14 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     }
   }
 
-  telemetry.assets = { manifestAssetCount, webpTotalBytes, woodcutCount, woodcutOpaquePaperMax };
+  telemetry.assets = {
+    manifestAssetCount,
+    webpTotalBytes,
+    woodcutCount,
+    woodcutOpaquePaperMax,
+    keycapAuditCount,
+    keycapWorstP5: keycapAuditCount > 0 && Number.isFinite(keycapWorstP5) ? Number(keycapWorstP5.toFixed(2)) : null,
+  };
   telemetry.vendor = { fontBundled, fontCssBytes, mastheadFontStyle: parsedManifest?.mastheadFontStyle || null };
 
   // --- (4) 544-Pair Linear-RGB Machado 2009 CVD Contrast + HC Hairlines + Night RM Refusal ---
@@ -1444,6 +1469,53 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
   const broadsheetCssPath = path.join(srcDir, 'styles', 'broadsheet.css');
   if (fs.existsSync(broadsheetCssPath)) {
     const cssSrc = fs.readFileSync(broadsheetCssPath, 'utf8');
+    const cssNoComments = cssSrc.replace(/\/\*[\s\S]*?\*\//g, '');
+
+    // 0. W6-S6-02 / W6-P-N03 (CD-WF6-44): Zero raw CSS Nesting ('&' or nested style blocks) & paired -webkit-mask-image
+    {
+      let nestingErrors = 0;
+      let ampErrors = 0;
+      const stack = [];
+      let segStart = 0;
+      let inStr = null;
+      for (let i = 0; i < cssNoComments.length; i++) {
+        const ch = cssNoComments[i];
+        if (inStr) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === inStr) inStr = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") { inStr = ch; continue; }
+        if (ch === '{') {
+          const prelude = cssNoComments.slice(segStart, i).trim();
+          const isAtRule = /^@(?:media|supports|container|layer|keyframes|-webkit-keyframes|document|starting-style|scope)\b/i.test(prelude);
+          const parent = stack.length > 0 ? stack[stack.length - 1] : null;
+          if (parent && !parent.isAtRule) {
+            nestingErrors++;
+          }
+          if (!isAtRule && /(?:^|[\s,+>~(])&/.test(prelude)) {
+            ampErrors++;
+          }
+          stack.push({ isAtRule, openIdx: i });
+          segStart = i + 1;
+        } else if (ch === '}') {
+          const top = stack.pop();
+          if (top && !top.isAtRule) {
+            const declBody = cssNoComments.slice(top.openIdx + 1, i);
+            if (/(?:^|[;\s])mask-image\s*:/i.test(declBody) && !/-webkit-mask-image\s*:/i.test(declBody)) {
+              failures.push('W6-S6-02 / W6-P-N03 violation: unprefixed mask-image declaration in src/styles/broadsheet.css must be paired with -webkit-mask-image');
+            }
+          }
+          segStart = i + 1;
+        } else if (ch === ';') {
+          if (stack.length === 0 || stack[stack.length - 1].isAtRule) segStart = i + 1;
+        }
+      }
+      if (nestingErrors > 0 || ampErrors > 0) {
+        failures.push(`W6-S6-02 / W6-P-N03 violation: raw CSS Nesting banned in src/styles/broadsheet.css (nestedBlocks=${nestingErrors}, ampersandSelectors=${ampErrors})`);
+      }
+    }
+
     // 1. No < 24px Grenze Gotisch (--font-masthead) declarations
     const mastheadBlocks = [...cssSrc.matchAll(/\{[^{}]*font-family\s*:\s*var\(--font-masthead\)[^{}]*\}/g)];
     for (const mb of mastheadBlocks) {
@@ -1460,7 +1532,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       }
     }
     // 3. No whole-element opacity+brightness dimming on retired Cycles digit keycaps
-    for (const ret of extractBalancedBlocks(cssSrc, /\[data-art="1"\][^{]*\.keycap-digit\.keycap--retired\s*\{/g)) {
+    for (const ret of extractBalancedBlocks(cssSrc, /\[data-art="1"\][^{]*\.keycap-digit\.keycap--retired[^{]*\{/g)) {
       if (/opacity\s*:\s*0?\.[0-8]/i.test(ret.body) && /brightness\(/i.test(ret.body)) {
         failures.push('W6-S4-01 / CD-WF6-22 violation: retired art-mode digit keycaps must not stack whole-element opacity + brightness() dimming');
       }
@@ -1492,11 +1564,20 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         failures.push('CD-WF6-33 / W6-S4-02 violation: mobile_landscape CSS must not hardcode dark walnut #261810 surround (use var(--tbl))');
       }
     }
-    // 6. CD-WF6-31 / CD-WF5-04: No active-mobile .desktop-masthead-band on mobile_portrait, and no bare-px Large Print override in mobile #consult-dock
+    // 6. CD-WF6-31 / CD-WF5-04 / W6-S6-06: Match BOTH flat & nested [data-bp="mobile_portrait"] rules
     for (const mp of extractBalancedBlocks(cssSrc, /\[data-bp="mobile_portrait"\][^{]*\{/g)) {
-      for (const band of extractBalancedBlocks(mp.body, /\.desktop-masthead-band\s*\{/g)) {
+      if (/\.desktop-masthead-band\b/.test(mp.header) && /display\s*:\s*(?:flex|block|grid)/i.test(mp.body)) {
+        failures.push('CD-WF6-31 / CD-WF5-04 violation: .desktop-masthead-band must not be displayed on mobile_portrait');
+      }
+      for (const band of extractBalancedBlocks(mp.body, /\.desktop-masthead-band[^{]*\{/g)) {
         if (/display\s*:\s*(?:flex|block|grid)/i.test(band.body)) {
           failures.push('CD-WF6-31 / CD-WF5-04 violation: .desktop-masthead-band must not be displayed on mobile_portrait');
+        }
+      }
+      if (/#consult-dock\b/.test(mp.header)) {
+        const bareFont = mp.body.match(/font-size\s*:\s*(\d+(?:\.\d+)?)px(?![^;]*var\(--fs\))/i);
+        if (bareFont) {
+          failures.push(`CD-WF6-31 / W6-P-N04 violation: mobile_portrait #consult-dock hardcodes bare font-size:${bareFont[1]}px without var(--fs)`);
         }
       }
       for (const cd of extractBalancedBlocks(mp.body, /#consult-dock[^{]*\{/g)) {
@@ -1518,24 +1599,37 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
       }
     }
   }
-  const uiJsPath = path.join(srcDir, 'ui', 'broadsheet-ui.js');
-  if (fs.existsSync(uiJsPath)) {
-    const uiSrc = fs.readFileSync(uiJsPath, 'utf8');
-    if (/['"]Press Morgue['"]/.test(uiSrc)) {
-      failures.push('W6-S1-03 / CD-WF1-02 violation: active desk UI must not display "Press Morgue" counter');
+  // 8. W6-S1-01 / W6-P-N03: Ban un-glossed "Press Morgue" across src/ui/**/*.js and src/index.html
+  const morgueScanFiles = [
+    ...walkFiles(path.join(srcDir, 'ui'), (f) => /\.(js|mjs)$/i.test(f)),
+    ...(fs.existsSync(srcHtmlPath) ? [srcHtmlPath] : []),
+  ];
+  for (const mf of morgueScanFiles) {
+    const rawM = fs.readFileSync(mf, 'utf8');
+    const cleanM = mf.endsWith('.html') ? rawM.replace(/<!--[\s\S]*?-->/g, '') : blankCommentsAndStrings(rawM, true);
+    if (/press\s+morgue(?!\s*\(archive\))/i.test(cleanM)) {
+      failures.push(`W6-S1-01 / W6-P-N03 violation: un-glossed "Press Morgue" detected in ${toPosix(path.relative(rootDir, mf))} (must include "(Archive)" gloss or use "Press Archive")`);
     }
   }
 
-  // --- (6b) Strict LF Line Endings Across Repo Source/Tool/Test/Built Text Files ---
+  // --- (6b) Strict LF Line Endings Across Repo Source/Tool/Test/Workflow/Doc/Built Text Files ---
+  const rootMdFiles = fs.existsSync(rootDir)
+    ? fs.readdirSync(rootDir, { withFileTypes: true })
+      .filter((e) => e.isFile() && /\.md$/i.test(e.name))
+      .map((e) => path.join(rootDir, e.name))
+    : [];
   const lfCandidates = [
     path.join(rootDir, 'package.json'),
     path.join(rootDir, 'assets', 'manifest.json'),
     path.join(rootDir, 'index.html'),
+    ...rootMdFiles,
     ...walkFiles(srcDir, (f) => /\.(js|mjs|css|html|json)$/i.test(f)),
     ...walkFiles(path.join(rootDir, 'tools'), (f) => /\.(js|mjs|json)$/i.test(f)),
     ...walkFiles(path.join(rootDir, 'tests'), (f) => /\.(js|mjs|json)$/i.test(f)),
     ...walkFiles(path.join(rootDir, 'tests-node'), (f) => /\.(js|mjs|json)$/i.test(f)),
     ...walkFiles(vendorDir, (f) => /\.(css|txt|json)$/i.test(f)),
+    ...walkFiles(path.join(rootDir, 'art-src'), (f) => /\.(json|md)$/i.test(f)),
+    ...walkFiles(path.join(rootDir, '.github', 'workflows'), (f) => /\.ya?ml$/i.test(f)),
   ];
   const crlfFiles = [];
   for (const f of lfCandidates) {
@@ -1586,7 +1680,7 @@ if (isMain) {
     `OK check-pipeline (${elapsedMs} ms): ` +
     `dag=${moduleCount} mods (acyclic L0..L7) | ` +
     `index.html=${rawKb} KB raw / ${gzKb} KB gz | proj=${projRawKb} KB raw / ${projGzKb} KB gz (<=${softLim}/${hardLim} KB, <=${gzLim} KB gz) [${subParts}] | ` +
-    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=${(BUDGETS.webpTotalHardBytes / 1024).toFixed(0)} KB, woodcuts=${assets.woodcutCount} opaquePaper=${assets.woodcutOpaquePaperMax}) | ` +
+    `assets=${assets.manifestAssetCount} (${(assets.webpTotalBytes / 1024).toFixed(1)} KB <=${(BUDGETS.webpTotalHardBytes / 1024).toFixed(0)} KB, woodcuts=${assets.woodcutCount} opaquePaper=${assets.woodcutOpaquePaperMax}${assets.keycapAuditCount ? ` keycaps=${assets.keycapAuditCount} p5>=${assets.keycapWorstP5}:1` : ''}) | ` +
     `cvd=${cvd.totalPairs}/544 (Day>=${cvd.dayMinGrain}:1 Night>=${cvd.nightMinGrain}:1 HC-hair=${cvd.hcDayHairMin}/${cvd.hcNightHairMin}:1 RM-Night=${cvd.nightRmDeltaCr}x/${cvd.nightRmTextMin}:1) | ` +
     `radial[33..62]=0px-overlap (wall>=+${radialWorst.caretWallClear}px chamf>=+${radialWorst.caretChamferClear}px oval>=+${radialWorst.conflictVeinClear}px hint>=+${radialWorst.hintSideNoteClear}px)`,
   );

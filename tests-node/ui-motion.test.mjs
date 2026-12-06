@@ -298,10 +298,10 @@ test('W8-B01/B05/B06/B08: Single-driver pull-chain tug, applyTheme barrier order
   assert.equal(/\.consult-actions\{[^}]*flex-wrap:nowrap/i.test(css), false, 'W6-S5-01: zero flex-wrap:nowrap on .consult-actions');
   assert.match(css, /\[data-theme="night_lamp"\][\s\S]*--akpi:url\(assets\/action-key-navy\.webp\)/, 'W6-S1-02: Night Lamp active Hint uses navy keycap');
   assert.match(css, /--akdb:#C5B99E;--akdd:#7C6F5A;--akdc:#2E271E/, 'W6-S5-03: Daylight disabled tray keys recessed matte');
-  assert.match(css, /&:not\(\[data-zoom-tier="text_only"\]\) \.kbd-hint\{display:inline/, 'W6-S6-04: 200% zoom hides .kbd-hint');
-  assert.match(css, /\.keepsake-certificate\.is-compact\{[\s\S]*\.keepsake-ledger-dl dd\{text-align:left\}[\s\S]*border-right:1px solid var\(--rh\)/, 'W6-S1-03: compact Keepsake Gestalt alignment & hairline divider');
+  assert.match(css, /\[data-wide="true"\]:not\(\[data-zoom-tier="text_only"\]\) \.kbd-hint\{display:inline/, 'W6-S6-04: 200% zoom hides .kbd-hint');
+  assert.match(css, /\.keepsake-certificate\.is-compact \.keepsake-ledger-dl dd\{text-align:left\}[\s\S]*border-right:1px solid var\(--rh\)/, 'W6-S1-03: compact Keepsake Gestalt alignment & hairline divider');
   assert.match(css, /#keepsake-tray\{order:2;margin-block:auto\}/, 'W6-S1-03: tall-mobile Keepsake vertically centered');
-  assert.match(css, /\.desk-prop-img\{filter:brightness\(\.64\)/, 'W6-S4-06: Night Lamp outer desk prop falloff');
+  assert.match(css, /\[data-theme="night_lamp"\] \.desk-prop-img\{filter:brightness\(\.64\)/, 'W6-S4-06: Night Lamp outer desk prop falloff');
   const mobilePortIdx = css.indexOf('@media (max-width:767px) and (min-height:740px)');
   const mobileLandIdx = css.indexOf('[data-bp="mobile_landscape"]', mobilePortIdx);
   const mobilePortSlice = css.slice(mobilePortIdx, mobileLandIdx);
@@ -345,7 +345,7 @@ test('W9-TrackC: Wave-9 CSS, HTML & main.js guardrails (CD-WF6-37/38/40, props, 
   assert.match(hcmSlice, /\.pause-seal-img,\.keepsake-seal-img\{display:none!important\}/, 'W6-S4-02: HCM hides pause & keepsake raster seals');
   assert.match(hcmSlice, /\.icon-vein,\.icon-vein-pip,\.vein-pip-wrap,\.edition-keycap\[data-mode="vein"\] \.edition-line1\{color:CanvasText\}/);
   assert.match(hcmSlice, /button \.icon-vein,button\.edition-keycap\[data-mode="vein"\] \.edition-line1\{color:ButtonText\}/);
-  assert.match(hcmSlice, /\.btn-primary\{background:Highlight;color:HighlightText;border:3px solid Highlight\}/);
+  assert.match(hcmSlice, /\.btn-primary\{forced-color-adjust:none;background:Highlight;color:HighlightText;border:3px solid Highlight\}/);
   assert.match(hcmSlice, /button:is\(\[aria-pressed="true"\],\[aria-selected="true"\],\[aria-checked="true"\],\.btn-primary\) \.icon-vein\{color:HighlightText\}/);
 
   // W6-S4-01 (CD-WF6-38): .desk-props-stage unclipped & cedar pencil / brass loupe mirrored unclipped
@@ -357,25 +357,25 @@ test('W9-TrackC: Wave-9 CSS, HTML & main.js guardrails (CD-WF6-37/38/40, props, 
   assert.match(css, /\.prop-cedar-pencil-img\{left:auto;right:-156px;bottom:186px;transform:rotate\(94deg\)\}/);
   assert.match(css, /\.prop-brass-loupe-img\{left:auto;right:112px;bottom:2px;transform:rotate\(7deg\)\}/);
 
-  // W6-S4-03: Pause Curtain wax seal on boardPx >= 420, activeMatch gated on !paused, inert rail subordinated
-  assert.match(css, /html:not\(\[data-forced-colors="true"\]\) #desk-rail\[inert\]\{filter:saturate\(\.55\) brightness\(\.86\)\}/);
-  assert.match(hcmSlice, /#desk-rail\[inert\]\{filter:none\}/);
+  // W6-S4-03 / W6-S4-06: Pause Curtain wax seal on boardPx >= 420, activeMatch gated on !paused & activeRules, unified inert dimming
+  assert.match(css, /html:not\(\[data-forced-colors="true"\]\) :is\(#desk-rail,#desk-top-bar\)\[inert\]\{opacity:\.48;filter:saturate\(\.45\);cursor:default\}/);
+  assert.match(hcmSlice, /:is\(#desk-rail,#desk-top-bar\)\[inert\]\{opacity:1;filter:none\}/);
   assert.match(uiJs, /\(cm\?\.boardPx \|\| 0\) >= 420\)\) ids\.push\('pause-seal-img'\)/);
-  assert.match(uiJs, /b\.dataset\.activeMatch = `\$\{!lk && !iS && !iP && !st\.prefs\.pureNewsprint && sD === d\}`/);
+  assert.match(uiJs, /b\.dataset\.activeMatch = `\$\{!lk && !iS && !iP && !ar\.pureNewsprint && sD === d\}`/);
 
   // W6-S4-05: Single-source --sheet-max-w width sync
   assert.match(uiJs, /\['--sheet-max-w', `\$\{m\.sheetMaxWidthPx\}px`\]/);
   assert.match(css, /\.desk-folio\{width:min\(var\(--sheet-max-w,1100px\),calc\(100vw - 32px\)\);padding:0 22px 10px\}/);
 
   // W6-S1-02: Night Lamp twilight cover hero removes brightness(.36) crush when data-hero-night="true"
-  assert.match(css, /&:not\(\[data-hero-night="true"\]\) \.cover-hero-img\{filter:brightness\(\.36\) saturate\(\.74\) contrast\(1\.12\)\}/);
-  assert.match(css, /&\[data-hero-night="true"\] \.cover-hero-img\{filter:none\}/);
+  assert.match(css, /\[data-theme="night_lamp"\]:not\(\[data-hero-night="true"\]\) \.cover-hero-img\{filter:brightness\(\.36\) saturate\(\.74\) contrast\(1\.12\)\}/);
+  assert.match(css, /\[data-theme="night_lamp"\]\[data-hero-night="true"\] \.cover-hero-img\{filter:none\}/);
 
-  // W6-S1-04 (CD-WF6-06/40): Tall portrait >=800px ergonomic 52px/48px keycaps & -270px dock clamp, 0 active-mobile 143°F slug
+  // W6-S1-04 / W6-S5-01 (CD-WF6-06/40/43): Tall portrait >=800px ergonomic 52px/48px keycaps guarded against text_only & -270px dock clamp
   const tall800Idx = css.indexOf('@media (max-width:767px) and (min-height:800px)');
   const tall800 = css.slice(tall800Idx, css.indexOf('[data-bp="mobile_landscape"]', tall800Idx));
-  assert.match(tall800, /#desk-controls \.keycap-digit\{width:52px;height:52px\}/);
-  assert.match(tall800, /#desk-controls \.keycap-action\{height:48px\}/);
+  assert.match(tall800, /html:not\(\[data-zoom-tier="text_only"\]\)\[data-bp="mobile_portrait"\] #desk-controls \.keycap-digit\{width:52px;height:52px\}/);
+  assert.match(tall800, /html:not\(\[data-zoom-tier="text_only"\]\)\[data-bp="mobile_portrait"\] #desk-controls \.keycap-action\{height:48px\}/);
   assert.match(tall800, /#consult-dock\{max-height:calc\(100vh - var\(--board-px\) - var\(--safe-top\) - var\(--safe-bottom\) - 270px\);max-height:calc\(100dvh - var\(--board-px\) - var\(--safe-top\) - var\(--safe-bottom\) - 270px\)\}/);
 
   // W6-S4-04: Flex swap ribbon preserves non-shrinking CTA span
@@ -384,10 +384,10 @@ test('W9-TrackC: Wave-9 CSS, HTML & main.js guardrails (CD-WF6-37/38/40, props, 
   assert.match(html, /id="header-swap-text" class="swap-ribbon-copy ellipsis"><\/span><span id="header-swap-cta" class="swap-ribbon-cta">/);
   assert.match(html, /id="land-swap-text" class="swap-ribbon-copy ellipsis"><\/span><span id="land-swap-cta" class="swap-ribbon-cta">/);
 
-  // W6-S2-04 & W6-S6-06: Scrapbook scroll-margin-top, dead [data-left-handed="true"] deleted, single-pass aPP
-  assert.match(css, /\.scrapbook-reader\{scroll-margin-top:10px;/);
+  // W6-S2-04 & W6-S6-06: Scrapbook scroll-margin-top:2px, dead [data-left-handed="true"] deleted, single-pass aPP
+  assert.match(css, /\.scrapbook-reader\{scroll-margin-top:2px;/);
   assert.equal(/data-left-handed/i.test(css), false, 'W6-S6-06: dead [data-left-handed="true"] selector removed');
-  const appFn = mainJs.slice(mainJs.indexOf('function aPP('), mainJs.indexOf('function togMute('));
+  const appFn = mainJs.slice(mainJs.indexOf('function aPP('), mainJs.indexOf('function syncSolvedSlotState('));
   assert.match(appFn, /if \('theme' in patch && pf\.theme !== pTh\) \{[^\n]*applyTheme\(pf\.theme, false\); \}\s*else \{/);
 
   // W6-P-N01, W6-S3-01, W6-P-N03, W6-S5-02, W6-S5-03 in src/main.js
@@ -396,4 +396,110 @@ test('W9-TrackC: Wave-9 CSS, HTML & main.js guardrails (CD-WF6-37/38/40, props, 
   assert.match(mainJs, /cm\?\.hintDockMode === 'two_state' && res\?\.boardPointerId !== undefined && \(dk === 'PROOFREAD_ERRORS' \|\| dk === 'PROOFREAD_CLEAN'\)/, 'W6-P-N03: compact two_state board tap dismisses Proofread dock');
   assert.match(mainJs, /st\.conflictPairs\.filter\(\(p\) => ts\.has\(p\.a\) \|\| ts\.has\(p\.b\)\)/, 'W6-S5-03: conflict diagnostic filtered to newly mutated cells');
   assert.match(mainJs, /showStage2Focus: !!\(sn\.deskPhase === DP\.HINT_INSPECT_B \|\| s2f\)/, 'W6-S5-02: Stage-2 focus ring exposed on HINT_INSPECT_B or explicit user click');
+});
+
+test('W10-TrackC (W6-P-N01): flushUiMotion clears inline opacity/transform/clipPath on Victory ceremony DOM elements', () => {
+  const rig = createRigContext({ reducedMotion: false, animClockMs: 0 });
+  const fakeDoc = { documentElement: makeFakeEl() };
+  const flipStamp = makeFakeEl(), ribbonStamp = makeFakeEl(), solvedRibbon = makeFakeEl();
+  const keepsakeTray = makeFakeEl(), beat2Card = makeFakeEl(), beat3Row = makeFakeEl(), deskControls = makeFakeEl();
+  const uim = createUiMotion({ rigContext: rig, document: fakeDoc });
+  uim.bindElements({ flipStamp, ribbonStamp, solvedRibbon, keepsakeTray, beat2Card, beat3Row, deskControls });
+
+  const src = { left: 80, top: 150, width: 200, height: 68 };
+  const dst = { left: 450, top: 10, width: 100, height: 24 };
+  uim.startVictoryCeremony({ startMs: 1000, hasNewClipping: true, sourceRect: src, targetRect: dst });
+
+  // Scrub mid-ceremony at t=500ms (Beat 1 active: ribbonStamp opacity=0, keepsakeTray opacity=0 + translate3d, beat2Card clipPath=100%, beat3Row opacity=0)
+  uim.scrubAt(1500);
+  assert.equal(ribbonStamp.style.opacity, '0');
+  assert.equal(keepsakeTray.style.opacity, '0');
+  assert.match(keepsakeTray.style.transform, /translate3d/);
+  assert.match(beat2Card.style.clipPath, /inset\(0% 100\.0% 0% 0%\)/);
+  assert.equal(beat3Row.style.opacity, '0');
+
+  // Switching editions mid-ceremony MUST clear every inline ceremony style so re-entering solved slots never orphans invisible Keepsake DOM
+  uim.flushUiMotion('editionSwitch');
+  assert.equal(uim.isIdle(), true);
+  assert.equal(flipStamp.hidden, true);
+  assert.equal(ribbonStamp.style.opacity, '');
+  assert.equal(keepsakeTray.style.opacity, '');
+  assert.equal(keepsakeTray.style.transform, '');
+  assert.equal(beat2Card.style.clipPath, '');
+  assert.equal(beat3Row.style.opacity, '');
+  assert.equal(deskControls.style.pointerEvents, '');
+  assert.equal(deskControls.style.opacity, '');
+});
+
+test('W10-TrackC (W6-S6-02, W6-S4-01/03/06, W6-S5-01, W6-P-N04, W6-S3-03): Flat CSS (0 nesting / paired -webkit-mask-image), HCM/WCAG/Zoom guardrails & Auto-Check Share Card', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src/styles/broadsheet.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+
+  // 1. W6-S6-02 (CD-WF6-44): Zero '&' nesting tokens & zero nested CSS rule blocks (only top-level @media/@keyframes/@supports wrap flat rules)
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/'[^']*'|"[^"]*"/g, '""');
+  assert.equal(stripped.includes('&'), false, 'W6-S6-02: zero raw "&" nesting selectors in broadsheet.css');
+  let depth = 0, inAtBlock = false, atDepth = 0, token = '', nestedViolations = [];
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (ch === '{') {
+      const hdr = token.trim();
+      if (depth === 0 && /^@(?:media|keyframes|supports)\b/i.test(hdr)) { inAtBlock = true; atDepth = 1; }
+      else if ((inAtBlock && depth >= 2) || (!inAtBlock && depth >= 1)) nestedViolations.push(hdr);
+      depth++; token = '';
+    } else if (ch === '}') {
+      depth--;
+      if (inAtBlock && depth < atDepth) { inAtBlock = false; atDepth = 0; }
+      token = '';
+    } else if (ch === ';') {
+      token = '';
+    } else {
+      token += ch;
+    }
+  }
+  assert.equal(depth, 0, 'W6-S6-02: balanced braces in broadsheet.css');
+  assert.deepEqual(nestedViolations, [], `W6-S6-02: zero nested CSS blocks allowed (found: ${nestedViolations.join(' | ')})`);
+
+  // Paired -webkit-mask-image on EVERY mask-image declaration
+  const maskBlocks = [...css.matchAll(/\{[^{}]*\bmask-image\s*:[^{}]*\}/g)];
+  assert.equal(maskBlocks.length, 2, 'W6-S6-02: both mask-image blocks located');
+  for (const m of maskBlocks) {
+    assert.match(m[0], /-webkit-mask-image\s*:/, `W6-S6-02: missing -webkit-mask-image pair in ${m[0].slice(0, 60)}`);
+  }
+
+  // 2. W6-S4-03 (CD-WF6-43): 30 34 fill 9-slice, Daylight --dgo #7E160B, Night --akpk #F5E5B8, desktop Proofread --akw:8px
+  assert.equal(/28 32 fill/.test(css), false, 'W6-S4-03: old 28 32 fill slice replaced everywhere');
+  assert.equal((css.match(/30 34 fill/g) || []).length, 3, 'W6-S4-03: all 3 action keycap rules use 30 34 fill');
+  assert.match(css, /--dgo:#7E160B/, 'W6-S4-03: Daylight over-count badge darkened to #7E160B');
+  assert.match(css, /--akpk:#F5E5B8/, 'W6-S4-03: Night active hint kbd badge brightened to #F5E5B8');
+  assert.match(css, /html\[data-wide="true"\] \.keycap-action\[data-ctrl="proofread"\]\{--akw:8px\}/, 'W6-S4-03: desktop Proofread relaxes --akw:8px');
+
+  // 3. W6-S4-01: Windows HCM (0,3,0) Notes/Hint active polarity, .btn-primary-sm & (0,4,0) .kbd-hint HighlightText
+  const hcmSlice = css.slice(css.indexOf('@media (forced-colors:active)'));
+  assert.match(hcmSlice, /\.keycap-action\[data-ctrl="pencil"\]\[aria-pressed="true"\]/);
+  assert.match(hcmSlice, /\.keycap-action\[aria-pressed="true"\]:not\(\[data-ctrl="pencil"\]\)/);
+  assert.match(hcmSlice, /\.btn-primary-sm/);
+  assert.match(hcmSlice, /\.keycap-action\[aria-pressed="true"\] \.kbd-hint\{color:HighlightText\}/);
+
+  // 4. W6-S5-01 & W6-P-N04: 200%-zoom vertical containment & Scrapbook chip-filter >=44x44 + Large Print
+  assert.match(css, /\[data-zoom-tier="text_only"\]\[data-bp="mobile_portrait"\] #desk-controls \.keycap-digit\{grid-column:span 12;width:44px;height:44px\}/);
+  assert.match(css, /\[data-zoom-tier="text_only"\]\[data-bp="mobile_landscape"\] \.desk-controls\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\);gap:3px;padding:2px 3px;max-width:100%\}/);
+  assert.match(css, /\.chip-filter-row\{display:flex;flex-wrap:wrap;gap:6px\}/);
+  assert.match(css, /\.chip-filter\{flex:1 1 auto;min-width:44px;min-height:44px;padding:6px 10px;font-size:calc\(11px\*var\(--fs\)\)/);
+  assert.match(css, /\.icon-keycap\[data-alert="true"\]::after\{/);
+
+  // 5. W6-P-N01, W6-S3-02, W6-S5-01 wiring in src/main.js
+  assert.match(mainJs, /function syncSolvedSlotState\(/);
+  assert.match(mainJs, /fsm\.hydrateSolvedState\?\.\(true\)/);
+  assert.match(mainJs, /bSt\.solved && bSt\.dateKey && bSt\.dateKey !== bSt\.todayDateKey[\s\S]*pickDailyTierForPlayer\(bSt, 'classic'\)\.tier/);
+  assert.match(mainJs, /computeBoardLayoutMetrics\(\{ width: vw, height: vh, dpr: win\?\.devicePixelRatio \|\| 1, zoomTier: zt,/);
+  assert.match(mainJs, /setActiveSlotRule\(/);
+
+  // 6. W6-S3-03: Auto-Check-only Assisted Share Card surfaces 'Auto-Check' reason
+  const acCard = buildOfflineShareCard({
+    mode: 'classic', tier: 'easy', dateKey: '2026-12-05', elapsedMs: 42000,
+    relaxedTouched: false, cleanInkEligible: false, pureNewsprintEligible: false, restarted: false,
+    nudgesUsed: 0, hintsUsed: 0, proofreadCount: 0, autoCheckUsed: true,
+    boxEvents: [2, 0, 0, 0, 0, 0, 0, 0, 0],
+  });
+  assert.match(acCard, /Classic \(Easy\) · 0:42 · Assisted · Auto-Check/);
 });

@@ -2,7 +2,7 @@
 
 - **Title**: Central Avenue Sudoku (*The Central Avenue Press · Est. 1924 · Heritage Print Edition*)
 - **Generator**: AI painted editorial plates (`image-generator`) + physically raytraced **Blender 5.2 Cycles AgX** procedural hardware (`art-src/blender/press_hardware.py`)
-- **Date**: 2026-12-05 (Wave 9 — `OD-W5-01` + `OQ-WF6-R3-01` + `OQ-WF6-R5-01` + `OQ-WF6-R7-01` + `CD-WF6-28..40`)
+- **Date**: 2026-12-05 (Wave 10 — `OD-W5-01` + `OD-026` + `OQ-WF6-R3-01` + `OQ-WF6-R5-01` + `OQ-WF6-R7-01` + `CD-WF6-28..45`)
 - **Historical & Style References**: `research/visual-style-guide.md`, `research/geography-lakes-mountains.md`, `wf-3/CONTRACT.md` (§2C, §3A, §4C, `CD-WF3-04`, `CD-WF3-05`), `wf-6/CONTRACT.md` (`CD-WF6-05`, `CD-WF6-22`, `CD-WF6-24`, `CD-WF6-28`, `CD-WF6-30`)
 - **Provenance Policy (Decisions 4, 51, 136)**: Raw master files live strictly in gitignored `art-src/painted/` and `art-src/blender/renders/` (never staged or committed). The in-game Colophon displays a single plain vendor-neutral credit line (*"Original woodcut, gouache, and desk illustrations were created with AI image tools."*).
 - **Matte, Polarity & Reproducibility Contract (`CD-WF6-05`, `CD-WF6-24`, `OQ-WF6-R3-01`, `W6-S1-01`)**:
@@ -30,11 +30,11 @@
 | `clip-legends.webp` | `768x432` | Painted gouache plate (`minMeanSat: 0.16`) | Beat 4: Legends & Oddities atmospheric 1920s twilight veranda editorial plate, zero violence (`meanSat = 0.486`) |
 | `typewriter-key-ivory.webp` | `224x224` | Blender 5.2 Cycles | 1920s Royal/Underwood domed ivory enamel circular keycap in machined brushed-brass ring |
 | `typewriter-key-ebony.webp` | `224x224` | Blender 5.2 Cycles | Dark-espresso ebony circular keycap in machined brushed-brass ring (Night Lamp) |
-| `typewriter-key-active.webp` | `224x224` | Blender 5.2 Cycles | Pressed/selected heritage-navy enamel circular keycap in glowing antique-gold brass ring |
-| `action-key-ivory.webp` | `224x140` | Blender 5.2 Cycles | 9-slice rectangular brushed-brass & satin ivory enamel typewriter action bar (`coat_rough = 0.24`) |
-| `action-key-ebony.webp` | `224x140` | Blender 5.2 Cycles | 9-slice rectangular brushed-brass & satin-matte dark ebony action bar (`face_rough = 0.30`, `face_coat = 0.35`, `coat_rough = 0.24`, Night Lamp) |
-| `action-key-gold.webp` | `224x140` | Blender 5.2 Cycles | 9-slice rectangular brushed-brass gilded Notes-ON latched action bar (`coat_rough = 0.24`) |
-| `action-key-navy.webp` | `224x140` | Blender 5.2 Cycles | 9-slice rectangular satin velvet-navy enamel & antique-gold brass Hint action bar (`face_rough = 0.28`, `face_coat = 0.32`, `coat_rough = 0.24`) |
+| `typewriter-key-active.webp` | `224x224` | Blender 5.2 Cycles | Pressed/selected satin heritage-navy enamel circular keycap in glowing antique-gold brass ring (`face_rough = 0.42`, `face_coat = 0.15`, `coat_rough = 0.42`, `p5 = 8.37:1` Machado CVD) |
+| `action-key-ivory.webp` | `224x140` | Blender 5.2 Cycles | 9-slice (`30 34 fill`) rectangular brushed-brass & satin ivory enamel typewriter action bar (`p5 = 9.41:1` Machado CVD) |
+| `action-key-ebony.webp` | `224x140` | Blender 5.2 Cycles | 9-slice (`30 34 fill`) rectangular brushed-brass & satin-matte dark ebony action bar (`face_rough = 0.48`, `face_coat = 0.12`, `coat_rough = 0.45`, `top_glint_mult = 0.0`, `p5 = 9.75:1` Machado CVD, Night Lamp) |
+| `action-key-gold.webp` | `224x140` | Blender 5.2 Cycles | 9-slice (`30 34 fill`) rectangular brushed-brass gilded Notes-ON latched action bar (`p5 = 6.20:1` Machado CVD) |
+| `action-key-navy.webp` | `224x140` | Blender 5.2 Cycles | 9-slice (`30 34 fill`) rectangular satin velvet-navy enamel & antique-gold brass Hint action bar (`face_rough = 0.46`, `face_coat = 0.12`, `coat_rough = 0.45`, `top_glint_mult = 0.0`, `p5 = 7.77:1` Machado CVD) |
 | `tray-frame-brass.webp` | `512x512` | Blender 5.2 Cycles | 9-slice (`slice: 112`) recessed oiled-walnut & stepped Art Deco brass compositor's tray frame |
 | `broadsheet-clasp.webp` | `360x220` | Blender 5.2 Cycles | Burnished antique-brass spring pressroom folio clasp w/ crimson-oxblood enamel crest & brass diamond |
 | `prop-cedar-pencil.webp` | `960x108` | Blender 5.2 Cycles | Real-scale `25:1` hexagonal golden-yellow `#2` cedar pencil w/ sharpened graphite tip, crimped brass ferrule, heritage-green band & coral eraser |
@@ -82,7 +82,7 @@
 
 All 13 3D tactile hardware and desk-prop assets are deterministically generated from `art-src/blender/press_hardware.py` (`Blender 5.2.3 LTS`, `Cycles`, `AgX - Punchy`, `96` samples, transparent film RGBA PNG -> WebP via `npm run pack:art`):
 - **Command:** `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --factory-startup --python art-src/blender/press_hardware.py -- art-src/blender/renders`
-- **Circular Royal/Underwood Typewriter Keys (`224x224`):** `typewriter-key-ivory`, `typewriter-key-ebony`, `typewriter-key-active` (lathed brushed-brass chamfered bezel ring, dark fillet groove, domed clear-coated glass-enamel keycap).
-- **Rectangular 9-Slice Action Bars (`224x140`):** `action-key-ivory`, `action-key-ebony` (`face_rough = 0.30, face_coat = 0.35`), `action-key-gold`, `action-key-navy` (`face_rough = 0.28, face_coat = 0.32`) with diffused `coat_rough = 0.24` (eliminating bright specular glare strips across dark keys; stepped brushed-brass outer bezel, recessed inner groove, rendered at `256x160` -> packed `224x140`, mounted via CSS 9-slice `border-image`).
+- **Circular Royal/Underwood Typewriter Keys (`224x224`):** `typewriter-key-ivory` (`p5 = 5.16:1`), `typewriter-key-ebony` (`p5 = 5.03:1`), `typewriter-key-active` (`face_rough = 0.42, face_coat = 0.15, coat_rough = 0.42, top_glint_mult = 0.0`, `p5 = 8.37:1`) — lathed brushed-brass chamfered bezel ring, dark fillet groove, satin-enamel keycap dish audited across all 4 Machado 2009 CVD modes.
+- **Rectangular 9-Slice Action Bars (`224x140`):** `action-key-ivory` (`p5 = 9.41:1`), `action-key-ebony` (`face_rough = 0.48, face_coat = 0.12, coat_rough = 0.45, top_glint_mult = 0.0`, `p5 = 9.75:1`), `action-key-gold` (`p5 = 6.20:1`), `action-key-navy` (`face_rough = 0.46, face_coat = 0.12, coat_rough = 0.45, top_glint_mult = 0.0`, `p5 = 7.77:1`) — stepped brushed-brass outer bezel, recessed inner groove, rendered at `256x160` -> packed `224x140`, mounted via CSS 9-slice `30 34 fill` `border-image` with zero specular glare hotspots (`W6-S4-03`, `CD-WF6-43`).
 - **Compositor Tray & Folio Hardware:** `tray-frame-brass` (`512x512`, `TRAY_FRAME_SLICE = 112` oiled walnut + stepped brass frame), `broadsheet-clasp` (`360x220`, spring brass clip w/ oxblood enamel crest & brass diamond), `seal-wax-brass` (`256x256`, scalloped brass rosette + poured crimson wax + 8-point compass star).
 - **1:1 Desk Tool Props (`OD-W5-01`, `W6-S4-07`):** `prop-cedar-pencil` (`960x108`, authentic `25:1` `#2` slenderness), `prop-bevel-eraser` (`320x200`), `prop-brass-loupe` (`320x320`).

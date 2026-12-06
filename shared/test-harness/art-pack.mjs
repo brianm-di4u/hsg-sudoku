@@ -233,7 +233,7 @@ export function countOpaquePaperInteriorPx(data, W, H, opts = {}) {
   return count;
 }
 
-export async function packArtDirectory(gameDir, { only = null, fromAssets = false } = {}) {
+export async function packArtDirectory(gameDir, { only = null, fromAssets = false, preferAssets = false } = {}) {
   const { chromium } = await import('playwright');
   const srcDir = path.join(gameDir, 'art-src');
   const outDir = path.join(gameDir, 'assets');
@@ -321,6 +321,113 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
     };
   }, webpDataUrl);
 
+  const auditKeycapContrastDataUrl = async (webpDataUrl, cfg) => page.evaluate(async ({ dataUrl, cfg }) => {
+    const im = new Image();
+    im.src = dataUrl;
+    await im.decode();
+    const W = im.naturalWidth, H = im.naturalHeight;
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(im, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const toLin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    const hexToLin = (hex) => {
+      const n = parseInt(hex.replace('#', ''), 16);
+      return [toLin((n >> 16) & 255), toLin((n >> 8) & 255), toLin(n & 255)];
+    };
+    const MATS = {
+      normal: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+      protanopia: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+      deuteranopia: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+      tritanopia: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+    };
+    const cvdLuma = (lin, m) => {
+      const r = Math.min(1, Math.max(0, m[0][0] * lin[0] + m[0][1] * lin[1] + m[0][2] * lin[2]));
+      const g = Math.min(1, Math.max(0, m[1][0] * lin[0] + m[1][1] * lin[1] + m[1][2] * lin[2]));
+      const b = Math.min(1, Math.max(0, m[2][0] * lin[0] + m[2][1] * lin[1] + m[2][2] * lin[2]));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const pixels = [];
+    if (cfg.shape === 'circle') {
+      const cx = W / 2, cy = H / 2, rMax = Math.min(W, H) * (cfg.radiusFrac || 0.25), r2 = rMax * rMax;
+      for (let y = 0; y < H; y++) {
+        const dy = y + 0.5 - cy;
+        for (let x = 0; x < W; x++) {
+          const dx = x + 0.5 - cx;
+          if (dx * dx + dy * dy > r2) continue;
+          const o = (y * W + x) * 4;
+          if (d[o + 3] <= 200) continue;
+          pixels.push([toLin(d[o]), toLin(d[o + 1]), toLin(d[o + 2])]);
+        }
+      }
+    } else {
+      const [sTop, sRight, sBot, sLeft] = cfg.slice || [30, 34, 30, 34];
+      for (let y = sTop; y < H - sBot; y++) {
+        for (let x = sLeft; x < W - sRight; x++) {
+          const o = (y * W + x) * 4;
+          if (d[o + 3] <= 200) continue;
+          pixels.push([toLin(d[o]), toLin(d[o + 1]), toLin(d[o + 2])]);
+        }
+      }
+    }
+    const modeNames = Object.keys(MATS);
+    const bgLumasByMode = {};
+    for (const mode of modeNames) {
+      const m = MATS[mode];
+      const arr = new Float64Array(pixels.length);
+      for (let i = 0; i < pixels.length; i++) arr[i] = cvdLuma(pixels[i], m);
+      bgLumasByMode[mode] = arr;
+    }
+    let overallMinP5 = Infinity;
+    let worstCase = '';
+    const pairs = {};
+    for (const fg of cfg.foregrounds || []) {
+      const fgLin = hexToLin(fg.hex);
+      let fgMinP5 = Infinity;
+      let fgMinMean = Infinity;
+      let fgMinPx = Infinity;
+      for (const mode of modeNames) {
+        const fgL = cvdLuma(fgLin, MATS[mode]);
+        const bgArr = bgLumasByMode[mode];
+        const ratios = new Float64Array(bgArr.length);
+        let sum = 0;
+        for (let i = 0; i < bgArr.length; i++) {
+          const l1 = bgArr[i] > fgL ? bgArr[i] : fgL;
+          const l2 = bgArr[i] > fgL ? fgL : bgArr[i];
+          const cr = (l1 + 0.05) / (l2 + 0.05);
+          ratios[i] = cr;
+          sum += cr;
+        }
+        ratios.sort();
+        const p5 = ratios.length ? ratios[Math.floor(ratios.length * 0.05)] : 0;
+        const mn = ratios.length ? ratios[0] : 0;
+        const mean = ratios.length ? sum / ratios.length : 0;
+        if (p5 < fgMinP5) fgMinP5 = p5;
+        if (mean < fgMinMean) fgMinMean = mean;
+        if (mn < fgMinPx) fgMinPx = mn;
+        if (p5 < overallMinP5) {
+          overallMinP5 = p5;
+          worstCase = `${fg.name}(${fg.hex}):${mode}`;
+        }
+      }
+      pairs[fg.name] = {
+        hex: fg.hex,
+        p5: Number(fgMinP5.toFixed(2)),
+        mean: Number(fgMinMean.toFixed(2)),
+        min: Number(fgMinPx.toFixed(2)),
+      };
+    }
+    return {
+      shape: cfg.shape || 'slice',
+      sampleCount: pixels.length,
+      minP5: Number((overallMinP5 === Infinity ? 0 : overallMinP5).toFixed(2)),
+      worstCase,
+      pairs,
+    };
+  }, { dataUrl: webpDataUrl, cfg });
+
   const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
   const auditOpts = {
     auditAlphaMin: KEY_PAPER_LUMA_DEFAULTS.auditAlphaMin,
@@ -334,9 +441,9 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
       if (only && !only.includes(it.name)) continue;
       let file = path.join(srcDir, it.src);
       let fallback = false;
-      if (!fs.existsSync(file)) {
-        const packed = path.join(outDir, it.name + '.webp');
-        if (fromAssets && fs.existsSync(packed)) { file = packed; fallback = true; }
+      const packed = path.join(outDir, it.name + '.webp');
+      if ((preferAssets && fs.existsSync(packed)) || !fs.existsSync(file)) {
+        if ((preferAssets || fromAssets) && fs.existsSync(packed)) { file = packed; fallback = true; }
         else { console.log(`  missing  ${it.name} (${it.src})`); failed++; continue; }
       }
       const url = `data:${MIME[path.extname(file).toLowerCase()] || 'image/png'};base64,` + fs.readFileSync(file).toString('base64');
@@ -356,8 +463,13 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
           if (it.hueGuard || typeof it.minMeanSat === 'number') {
             entry.hueAudit = await auditHueDataUrl(url);
           }
+          if (it.contrastAudit) {
+            entry.keycapContrastAudit = await auditKeycapContrastDataUrl(url, it.contrastAudit);
+          }
           manifest[it.name] = entry;
-          const note = (lumaOpts || it.auditWoodcut) ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
+          const note = (lumaOpts || it.auditWoodcut)
+            ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}`
+            : (entry.keycapContrastAudit ? `  keycapP5=${entry.keycapContrastAudit.minP5}:1 (${entry.keycapContrastAudit.worstCase})` : '');
           console.log(`  kept     ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(bytes / 1024).toFixed(1)} KB (from assets)${note}`);
           continue;
         }
@@ -545,8 +657,13 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
       if (it.hueGuard || typeof it.minMeanSat === 'number') {
         entry.hueAudit = await auditHueDataUrl('data:image/webp;base64,' + b64);
       }
+      if (it.contrastAudit) {
+        entry.keycapContrastAudit = await auditKeycapContrastDataUrl('data:image/webp;base64,' + b64, it.contrastAudit);
+      }
       manifest[it.name] = entry;
-      const note = (lumaOpts || it.auditWoodcut) ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}` : '';
+      const note = (lumaOpts || it.auditWoodcut)
+        ? `  opaquePaperInteriorPx=${entry.opaquePaperInteriorPx}`
+        : (entry.keycapContrastAudit ? `  keycapP5=${entry.keycapContrastAudit.minP5}:1 (${entry.keycapContrastAudit.worstCase})` : '');
       console.log(`  packed   ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(buf.length / 1024).toFixed(1)} KB${note}`);
     }
 
@@ -579,6 +696,7 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
         role: sp.role || (sp.source === 'blender-cycles' ? 'Blender Cycles 3D Asset' : 'Painted Plate'),
         paperPx: manifest[n].opaquePaperInteriorPx,
         hueAudit: manifest[n].hueAudit || null,
+        keycapContrastAudit: manifest[n].keycapContrastAudit || null,
         url: 'data:image/webp;base64,' + fs.readFileSync(path.join(outDir, manifest[n].file)).toString('base64'),
       };
     });
@@ -651,6 +769,7 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
         extra.push(c.role);
         if (c.woodcut && typeof c.paperPx === 'number') extra.push(`opaquePaperInteriorPx=${c.paperPx}`);
         if (c.hueAudit) extra.push(`sat=${c.hueAudit.meanSat} org=${c.hueAudit.orangeSharePct}% turq=${c.hueAudit.turquoiseSharePct}%`);
+        if (c.keycapContrastAudit) extra.push(`p5>=${c.keycapContrastAudit.minP5}:1`);
         g.fillStyle = '#F3E9D2';
         g.font = '13px system-ui';
         g.fillText(`${c.n}.webp  (${c.w}x${c.h}, ${(c.bytes / 1024).toFixed(1)} KB · ${extra.join(' · ')})`, pad, y + previewH + 17);
@@ -672,11 +791,12 @@ if (isMain) {
   const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only');
   const only = (() => { const i = args.indexOf('--only'); return i >= 0 ? args[i + 1].split(',') : null; })();
   const fromAssets = args.includes('--from-assets');
+  const preferAssets = args.includes('--prefer-assets');
   if (!target) {
-    console.error('usage: node shared/test-harness/art-pack.mjs <gameDir> [--only a,b] [--from-assets]');
+    console.error('usage: node shared/test-harness/art-pack.mjs <gameDir> [--only a,b] [--from-assets] [--prefer-assets]');
     process.exit(2);
   }
   const gameDir = path.resolve(ROOT, target);
-  const res = await packArtDirectory(gameDir, { only, fromAssets });
+  const res = await packArtDirectory(gameDir, { only, fromAssets, preferAssets });
   process.exit(res.ok ? 0 : 1);
 }

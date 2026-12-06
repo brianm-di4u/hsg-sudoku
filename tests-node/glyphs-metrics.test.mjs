@@ -618,3 +618,39 @@ test('W6-P-N02 (CD-WF6-31): MOBILE_PORTRAIT true art=1 chrome sync routes <118px
   assert.equal(m1168.breakpoint, BREAKPOINTS.DESKTOP_WIDE);
   assert.equal(m1168.sheetMaxWidthPx, 1080);
 });
+
+test('W6-S5-01 (CD-WF6-43): layout-metrics zoomTier=text_only routes MOBILE_PORTRAIT to two_state & reserves 5-row pad with 0px overflow while full/compact stay bit-identical', () => {
+  // 1. Default ('full'), 'standard', 'compact', 'compact_icon' stay 100% bit-for-bit identical to Wave-9 geometry
+  for (const vp of [{ width: 390, height: 844, dpr: 3 }, { width: 360, height: 680, dpr: 3 }, { width: 390, height: 740, dpr: 3 }]) {
+    const base = computeBoardLayoutMetrics(vp);
+    assert.equal(base.zoomTier, 'full');
+    for (const tier of ['full', 'standard', 'compact', 'compact_icon']) {
+      const m = computeBoardLayoutMetrics({ ...vp, zoomTier: tier });
+      assert.equal(m.zoomTier, tier);
+      assert.equal(m.boardPx, base.boardPx);
+      assert.equal(m.cellCss, base.cellCss);
+      assert.equal(m.controlsHeightPx, base.controlsHeightPx);
+      assert.equal(m.spareH, base.spareH);
+      assert.equal(m.hintDockMode, base.hintDockMode);
+    }
+  }
+
+  // 2. MOBILE_PORTRAIT + zoomTier='text_only': unconditional two_state dock & clean vertical fit <= usableH
+  const textOnlyCases = [
+    { label: '390x844', width: 390, height: 844, dpr: 3, minCell: 41 },
+    { label: '412x915', width: 412, height: 915, dpr: 3, minCell: 42 },
+    { label: '390x740', width: 390, height: 740, dpr: 3, minCell: 41 },
+    { label: '360x680', width: 360, height: 680, dpr: 3, minCell: 34 },
+    { label: '360x640', width: 360, height: 640, dpr: 3, minCell: 34 },
+  ];
+  for (const tc of textOnlyCases) {
+    const m = computeBoardLayoutMetrics({ ...tc, zoomTier: 'text_only' });
+    assert.equal(m.breakpoint, BREAKPOINTS.MOBILE_PORTRAIT, `${tc.label}: mobile_portrait`);
+    assert.equal(m.zoomTier, 'text_only', `${tc.label}: exposes zoomTier`);
+    assert.equal(m.hintDockMode, 'two_state', `${tc.label}: text_only forces two_state dock unconditionally`);
+    assert.ok(m.controlsHeightPx >= 248, `${tc.label}: reserves 5-row text_only controls (${m.controlsHeightPx}px)`);
+    assert.ok(m.cellCss >= tc.minCell, `${tc.label}: keeps legible cellCss=${m.cellCss} >= ${tc.minCell}`);
+    const totalUsed = m.headerHeightPx + m.boardPx + m.controlsHeightPx;
+    assert.ok(totalUsed <= m.usableH, `${tc.label}: header(${m.headerHeightPx}) + board(${m.boardPx}) + controls(${m.controlsHeightPx}) = ${totalUsed} <= usableH(${m.usableH})`);
+  }
+});
