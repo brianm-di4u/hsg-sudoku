@@ -446,4 +446,112 @@ export const tests = [
       await t.page.setViewportSize({ width: t.vp.width, height: t.vp.height });
     },
   },
+  {
+    name: 'R9 Majors (W6-P-N01 & W6-S3-01 / CD-WF6-46..47): Cover->Desk & edge-arrow Foley stay unmuted, Cover chips preserve parked drafts & mid-solve Relaxed confirms via preview-relaxed-slip',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle();
+      await t.game('act', 'setDate', FIXED_SAT);
+
+      // 1. W6-P-N01: Real Cover button click -> Desk digit & action keycaps MUST emit non-suppressed sfx_ui_keycap
+      await t.page.click('#cover-primary-cta');
+      await t.waitIdle();
+      const seqBeforeDeskKeys = await t.page.evaluate(() => window.__game.audioTrace().at(-1)?.seq || 0);
+      await t.page.click('#desk-controls [data-ctrl="digit"][data-digit="5"]');
+      await t.page.waitForTimeout(80);
+      await t.page.click('#desk-controls [data-ctrl="pencil"]');
+      await t.page.waitForTimeout(80);
+      const deskKeyEvents = await t.page.evaluate(
+        (since) => window.__game.audioTrace().filter((e) => e.seq > since && e.cueId === 'sfx_ui_keycap'),
+        seqBeforeDeskKeys,
+      );
+      t.expect(deskKeyEvents.length >= 2, `W6-P-N01: expected >=2 Desk sfx_ui_keycap events after Cover click (got ${deskKeyEvents.length})`);
+      t.equal(deskKeyEvents.every((e) => e.suppressed === false), true, `W6-P-N01: Desk keypad Foley must not be rate-limit locked (${JSON.stringify(deskKeyEvents)})`);
+
+      // Edge-arrow detent -> subsequent cell selection MUST emit non-suppressed sfx_cell_select
+      await t.page.click('#grid-overlay [data-cell="0"]');
+      await t.page.waitForTimeout(80);
+      await t.page.keyboard.press('ArrowLeft');
+      await t.page.waitForTimeout(80);
+      const seqAfterEdge = await t.page.evaluate(() => window.__game.audioTrace().at(-1)?.seq || 0);
+      await t.page.click('#grid-overlay [data-cell="2"]');
+      await t.page.waitForTimeout(80);
+      await t.page.click('#grid-overlay [data-cell="3"]');
+      await t.page.waitForTimeout(80);
+      const postEdgeSelects = await t.page.evaluate(
+        (since) => window.__game.audioTrace().filter((e) => e.seq > since && e.cueId === 'sfx_cell_select'),
+        seqAfterEdge,
+      );
+      t.expect(postEdgeSelects.length >= 2, `W6-P-N01: expected >=2 cell-select cues after edge detent (got ${postEdgeSelects.length})`);
+      t.equal(postEdgeSelects.every((e) => e.suppressed === false), true, `W6-P-N01: Cell-select Foley must not be rate-limit locked after edge arrow (${JSON.stringify(postEdgeSelects)})`);
+
+      // Turn Notes back OFF and place Move 1 on Timed Slot 0 so firstMoveArmed=true
+      await t.game('act', 'togglePencil', false);
+      const emptyCell = await t.page.evaluate(() => {
+        const st = window.__game.getState();
+        return st.grid.findIndex((v) => v === 0);
+      });
+      await t.game('act', 'placeDigit', { cell: emptyCell, digit: 1 });
+      await t.waitIdle();
+      t.equal((await t.state()).firstMoveArmed, true, 'Slot 0 armed after Move 1');
+      t.equal((await t.state()).activeRules?.relaxed, false, 'Slot 0 starts Timed');
+
+      // 2. W6-S3-01: Return to Cover, toggle #chip-relaxed ON, launch Vein into Slot 1, return to Slot 0 -> Slot 0 stays Timed!
+      await t.game('scene', 'cover');
+      await t.waitIdle();
+      await t.page.click('#chip-relaxed');
+      await t.waitIdle();
+      await t.page.click('#cover-bypass-vein');
+      await t.waitIdle();
+      const slot1Vein = await t.state();
+      t.equal(slot1Vein.activeRules?.relaxed, true, 'W6-S3-01: Newly launched Slot 1/2 inherits Relaxed chip ON');
+
+      await t.game('scene', 'editions');
+      await t.waitIdle();
+      await t.page.locator('#editions-slots .slot-btn').nth(0).click();
+      await t.waitIdle();
+      const slot0Back = await t.state();
+      t.equal(slot0Back.activeRules?.relaxed, false, 'W6-S3-01: Parked Timed Slot 0 stays Timed after Cover #chip-relaxed');
+      t.equal(slot0Back.relaxedTouched, false, 'W6-S3-01: Parked Timed Slot 0 preserves Best Time eligibility');
+
+      // 3. W6-S3-01: Pressroom shows active-slot Relaxed divergence note & requires preview-relaxed-slip before mid-solve Relaxed ON
+      await t.game('scene', 'settings');
+      await t.waitIdle();
+      const relNoteVis = await t.page.evaluate(() => ({
+        noteHidden: Boolean(document.getElementById('set-relaxed-active-note')?.hidden),
+        btnHidden: Boolean(document.getElementById('set-relaxed-apply-btn')?.hidden),
+        slipHidden: Boolean(document.getElementById('preview-relaxed-slip')?.hidden),
+      }));
+      t.equal(relNoteVis.noteHidden, false, 'W6-S3-01: Pressroom discloses Timed-vs-Relaxed divergence');
+      t.equal(relNoteVis.btnHidden, false, 'W6-S3-01: Apply to This Issue button visible for Timed -> Relaxed');
+      t.equal(relNoteVis.slipHidden, true, 'W6-S3-01: preview-relaxed-slip hidden initially');
+
+      await t.page.click('#set-relaxed-apply-btn');
+      await t.waitIdle();
+      const slipOpen = await t.page.evaluate(() => !document.getElementById('preview-relaxed-slip')?.hidden);
+      t.equal(slipOpen, true, 'W6-S3-01: Clicking Apply to This Issue on armed Timed slot opens preview-relaxed-slip');
+      await t.shot('r9-preview-relaxed-slip-desktop');
+
+      // Escape cancels preview-relaxed-slip and leaves Slot 0 Timed with focus returned to #set-relaxed
+      await t.page.keyboard.press('Escape');
+      await t.waitIdle();
+      const afterEsc = await t.page.evaluate(() => ({
+        slipHidden: Boolean(document.getElementById('preview-relaxed-slip')?.hidden),
+        activeId: document.activeElement?.id || '',
+        relaxed: Boolean(window.__game.getState().activeRules?.relaxed),
+      }));
+      t.equal(afterEsc.slipHidden, true, 'W6-S3-01: Escape dismisses preview-relaxed-slip');
+      t.equal(afterEsc.activeId, 'set-relaxed', 'W6-S3-01: Escape returns focus to #set-relaxed via SLIP_RETURN_FOCUS');
+      t.equal(afterEsc.relaxed, false, 'W6-S3-01: Canceling preview-relaxed-slip keeps Slot 0 Timed');
+
+      // Confirm applies Relaxed cleanly to Slot 0
+      await t.page.click('#set-relaxed-apply-btn');
+      await t.page.click('[data-act="confirmRelaxed"]');
+      await t.waitIdle();
+      const afterConfirmRel = await t.state();
+      t.equal(afterConfirmRel.activeRules?.relaxed, true, 'W6-S3-01: Confirming preview-relaxed-slip switches Slot 0 to Relaxed');
+      t.equal(afterConfirmRel.relaxedTouched, true, 'W6-S3-01: Confirming preview-relaxed-slip latches relaxedTouched=true');
+      await t.page.click('#btn-close-pressroom');
+    },
+  },
 ];

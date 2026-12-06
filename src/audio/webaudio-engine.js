@@ -1,5 +1,4 @@
-// Layer 4: 0 B Procedural WebAudio DSP Engine for Central Avenue Sudoku (hsg-sudoku).
-// Imports strictly L0 (config, prng, rig-context) & pure kinematics LUTs from L3 glyph-rigs.js.
+// Layer 4: Procedural WebAudio DSP Engine.
 
 import { BUDGETS, DEFAULT_PREFS } from '../core/config.js';
 import { mulberry32 as m32 } from '../core/prng.js';
@@ -34,7 +33,6 @@ export const AUDIO_MUSIC_STATES = F(O.fromEntries([S0, S1, S2, S3, S4, S5a, S5b,
 const mkS5 = (db, lpfHz, rampMs) => F({ db, gain: +dbG(db).toFixed(6), lpfHz, rampMs });
 const S5 = F({ [S5a]: mkS5(-10, 900, 250), [S5b]: mkS5(0, 20000, 150), [S5c]: mkS5(-6, 3200, 220) });
 export const S5_PROFILES = S5;
-// music (4) is the per-bar chamber polyphony budget (piano/guitar/bass/bell); SFX lanes are tracked dynamically in ln.
 export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, ui: 2, protected: 2, engineTotal: 10 });
 export const SLIDER_AUDITION_THROTTLE_MS = 180;
 export const VEIN_HUM_COOLDOWN_MS = 180;
@@ -336,6 +334,13 @@ export function createWebAudioEngine(o0 = {}) {
   let sEn = o0.sfxEnabled ?? dSE, sV = cl01(o0.sfxVolume ?? dSV), mEn = o0.musicEnabled ?? dME, mV = cl01(o0.musicVolume ?? dMV);
   let gMode = o0.mode === 'vein' || o0.mode === 'thermal_vein' ? 'vein' : 'classic', gIdleMs = 0;
   let mSt = S0, pSt = S1, lA = -Infinity, lV = -Infinity, lS = -Infinity, lK = -Infinity, nT = 0, mB = 0, mP1 = -1, mP2 = -1, pA = 0, rH = 0, rC = 0, rS = 0, lJ = -1;
+  let rClk = 0, lMono = monoNow(), lExp = 0;
+  const rateNow = (ex) => {
+    const m = monoNow(), dm = mx(0, m - lMono); lMono = m;
+    let de = 0;
+    if (Number.isFinite(ex) && ex < 1e11) { if (ex >= lExp) de = ex - lExp; lExp = ex; }
+    return (rClk += mx(dm, de));
+  };
   let vTagPlayed = false, prevHintActive = false, vAnt = false;
   const liveSn = new Uint8Array(16), pendingCues = [];
   const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], ui: [], protected: [] };
@@ -406,7 +411,7 @@ export function createWebAudioEngine(o0 = {}) {
     return true;
   };
   function tickM() {
-    mTm = null; if (vAnt || !mEn || mV <= 0 || !g || ctx?.state !== 'running' || mSt === S0 || (mSt === S5a && pA > 0 && now() - pA >= 30000)) return;
+    mTm = null; if (vAnt || !mEn || mV <= 0 || !g || ctx?.state !== 'running' || mSt === S0 || (mSt === S5a && pA > 0 && monoNow() - pA >= 30000)) return;
     const cf = resolveLiveConfig();
     if (!cf) return;
     const tn = ct(ctx); if (nT < tn - .05) nT = tn + .03;
@@ -457,7 +462,7 @@ export function createWebAudioEngine(o0 = {}) {
     if ((nx in S5) && !(prev in S5)) pSt = prev;
     mSt = nx;
     if (changed) {
-      pA = nx === S5a ? now() : 0;
+      pA = nx === S5a ? monoNow() : 0;
       prevHintActive = false;
       const keepTag = (nx in S5) || (nx === S4 && (prev in S5));
       if (!(nx === S5a || nx === S5b)) resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
@@ -523,15 +528,15 @@ export function createWebAudioEngine(o0 = {}) {
   const setRm = (v) => { rm = !!v; rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
   const setP = (id, k, v, r, au) => { au && mAud(1); syncLv(r); rec({ cueId: id, [k]: v }); return au !== undefined ? { [k]: v, musicState: mSt } : { [k]: v }; };
   const playCue = (id, p = {}) => {
-    const col = p.col ?? 4, pan = cPan(col), r0 = !!(p.reducedMotion ?? p.shortAdsr ?? rm), tm = p.timeMs ?? now(), k = id.slice(4);
+    const col = p.col ?? 4, pan = cPan(col), r0 = !!(p.reducedMotion ?? p.shortAdsr ?? rm), k = id.slice(4);
     if (k === 'stamp_victory' && (vAnt || p.immediate || p.skipped)) sms(S4, { rampMs: 20 });
     const sup = (reason) => (rec({ cueId: id, col, pan, gain: 0, suppressed: true, reason, reducedMotion: r0 }), { played: false, suppressed: true, reason });
     if (!sEn || sV <= 0) return sup('sfx_muted');
     if ((k === 'digit_retire' || k === 'vein_focus_hum') && ePn(p)) return sup('pure_newsprint');
-    if (k === 'vein_focus_hum') { if (p.prevVein && p.nextVein) return sup('vein_same_state'); if (tm - lV < 180) return sup('vein_hum_cooldown'); lV = tm; }
+    if (k === 'vein_focus_hum') { if (p.prevVein && p.nextVein) return sup('vein_same_state'); const tm = rateNow(p.timeMs); if (tm - lV < 180) return sup('vein_hum_cooldown'); lV = tm; }
     if (k === 'clipping_shear' && (('newlyUnlockedClipping' in p && p.newlyUnlockedClipping == null) || p.clippingId === null)) return sup('no_new_clipping');
-    if (k === 'cell_select') { if (tm - lS < SELECT_MIN_INTERVAL_MS) return sup('select_rate_limit'); lS = tm; }
-    if (k === 'ui_keycap') { if (tm - lK < KEYCAP_MIN_INTERVAL_MS) return sup('keycap_rate_limit'); lK = tm; }
+    if (k === 'cell_select') { const tm = rateNow(p.timeMs); if (tm - lS < SELECT_MIN_INTERVAL_MS) return sup('select_rate_limit'); lS = tm; }
+    if (k === 'ui_keycap') { const tm = rateNow(p.timeMs); if (tm - lK < KEYCAP_MIN_INTERVAL_MS) return sup('keycap_rate_limit'); lK = tm; }
     const lane = LANE_OF[k] || 'protected', mOwns = k === 'stamp_victory' && Boolean(mEn && mV > 0 && mSt === S4); let sc = false, queued = false;
     if (g && ctx?.state === 'running') {
       regV(lane, { cell: p.cell ?? -1, ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion: r0, jitter: jit(), musicOwnsHarmony: mOwns }) });
@@ -575,8 +580,8 @@ export function createWebAudioEngine(o0 = {}) {
     setMusicVolume: (v, { audition: au = true } = {}) => setP('pref_music_volume', 'musicVolume', mV = cl01(v), .03, au),
     setSfxEnabled: (en) => setP('pref_sfx_enabled', 'sfxEnabled', sEn = !!en, .02),
     setSfxVolume(v, { audition: au = true, nowMs: nm } = {}) {
-      sV = cl01(v); mAud(au); syncLv(.02); let af = false; const tm = nm ?? now();
-      if (au && sEn && sV > 0 && tm - lA >= SLIDER_AUDITION_THROTTLE_MS) { lA = tm; playCue(SX[0], { digit: 7, col: 4, shortAdsr: true, auditionTap: true, timeMs: tm }); af = true; }
+      sV = cl01(v); mAud(au); syncLv(.02); let af = false; const tm = rateNow(nm);
+      if (au && sEn && sV > 0 && tm - lA >= SLIDER_AUDITION_THROTTLE_MS) { lA = tm; playCue(SX[0], { digit: 7, col: 4, shortAdsr: true, auditionTap: true, timeMs: nm }); af = true; }
       return { sfxVolume: sV, musicState: mSt, auditionFired: af };
     },
     applyTheme: apTh, setReducedMotion: setRm, setPureNewsprint: (v) => (pn = v == null ? null : !!v, ePn()),

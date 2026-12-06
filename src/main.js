@@ -1,6 +1,4 @@
-// Layer 7: Broadsheet Entry Point wiring State (L2), LayoutMetrics (L3), WebAudio (L4),
-// Canvas + MotionFSM + UiMotion (L5), and 16-Surface Broadsheet UI (L6).
-// Zero localStorage writes on cold Cover boot; Ruling 15 save lifecycle & stamp handoff wired.
+// Layer 7: Entry point.
 
 import { PALETTES } from './core/config.js';
 import { rigContext, updateRigContext } from './core/rig-context.js';
@@ -678,7 +676,7 @@ const ui = createBroadsheetUi({
     playUiKeycap(src = 'ui') { const t = nowP(); if (t - lUk < 45) return; lUk = t; au.playCue('sfx_ui_keycap', { source: src }); },
     skipVictory: () => ACTS.skipVictory({ programmatic: false }), onBoardInteraction: hBI,
     toggleTheme: (o) => applyTheme(S().prefs.theme === 'night_lamp' ? 'daylight' : 'night_lamp', true, o),
-    togglePref: (k) => aPP({ [k]: !S().prefs[k] }),
+    togglePref: (k) => aPP((k === 'relaxedDefault' || k === 'pureNewsprint' || k === 'autoCheck') ? { [k]: !S().prefs[k], applyToActiveSlot: false } : { [k]: !S().prefs[k] }),
     toggleMute: () => togMute(),
     startPrimaryFromCover() {
       const st = S(), a = resolveCoverPrimaryAction(st);

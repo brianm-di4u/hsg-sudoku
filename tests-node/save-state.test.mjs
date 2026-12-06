@@ -2896,3 +2896,68 @@ test('W6-S3-05 (CD-WF6-44): 220-Free-Issue stress test keeps claimedInstanceIds<
   assert.equal(doc.clippings.claimedInstanceIds.length, 28, 'claimedInstanceIds deduplicated & bounded <= 28');
   assert.equal(new Set(doc.clippings.claimedInstanceIds).size, 28);
 });
+
+test('W6-S3-01 & W6-P-N02 (CD-WF6-47): Armed-Cover slot isolation, applyToActiveSlot:false UI guard & decoupled autoCheck global pref', () => {
+  const storage = createMemoryStorage();
+  let now = Date.UTC(2026, 11, 5, 14, 0, 0);
+  const game = createGameState({ storage, dateKey: '2026-12-05', nowFn: () => now });
+
+  // 1. Armed Timed Classic draft parked on Cover must NEVER be mutated by setPrefs({ relaxedDefault: true }) or setPrefs({ pureNewsprint: true })
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol0 = solveMvr(st0.givens, 'classic');
+  const c0 = findFirstEmptyCell(st0);
+  game.placeDigit(c0, sol0[c0]);
+  now += 30000;
+  assert.equal(game.getState().firstMoveArmed, true);
+  assert.equal(game.getState().activeRules.relaxed, false);
+
+  game.leaveDesk(); // ui.screen === 'cover'
+  assert.equal(game.getState().screen, 'cover');
+  game.setPrefs({ relaxedDefault: true });
+  game.setPrefs({ pureNewsprint: true });
+
+  // Parked Slot 0 must remain Timed + Standard (neither relaxedTouched nor pureNewsprint mutated)
+  const parked = game.getState();
+  assert.equal(parked.prefs.relaxedDefault, true);
+  assert.equal(parked.prefs.pureNewsprint, true);
+  assert.equal(parked.activeRules.relaxed, false, 'Armed Slot 0 on Cover must stay Timed');
+  assert.equal(parked.relaxedTouched, false, 'Armed Slot 0 on Cover must keep relaxedTouched=false');
+  assert.equal(parked.activeRules.pureNewsprint, false, 'Armed Slot 0 on Cover must stay Standard');
+
+  // Launching Slot 1 Vein inherits the new global defaults while Slot 0 remains intact on return
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  assert.equal(game.getState().activeRules.relaxed, true, 'New Slot 1 inherits relaxedDefault=true');
+  assert.equal(game.getState().activeRules.pureNewsprint, true, 'New Slot 1 inherits pureNewsprint=true');
+  game.switchToSlot(SLOT_CLASSIC_DAILY);
+  assert.equal(game.getState().activeRules.relaxed, false, 'Returning to Slot 0 preserves Timed mode');
+  assert.equal(game.getState().relaxedTouched, false, 'Returning to Slot 0 preserves Best Time eligibility');
+  assert.equal(game.getState().activeRules.pureNewsprint, false, 'Returning to Slot 0 preserves Standard mode');
+
+  // 2. W6-P-N02: setPrefs({ pureNewsprint: true, applyToActiveSlot: false }) must NOT wipe active Standard proofreadErrors or PROOFREAD_ERRORS dock
+  const wrongCell = findFirstEmptyCell(game.getState());
+  const wrongDigit = (sol0[wrongCell] % 9) + 1;
+  game.placeDigit(wrongCell, wrongDigit);
+  game.proofreadBoard({ confirmed: true });
+  assert.equal(game.getState().proofreadErrors[wrongCell], 1);
+  assert.equal(game.getState().consultDock.kind, 'PROOFREAD_ERRORS');
+
+  game.setPrefs({ pureNewsprint: true, applyToActiveSlot: false });
+  assert.equal(game.getState().activeRules.pureNewsprint, false, 'Active Standard slot remains Standard');
+  assert.equal(game.getState().proofreadErrors[wrongCell], 1, 'W6-P-N02: proofreadErrors must stay intact on active Standard slot');
+  assert.equal(game.getState().consultDock.kind, 'PROOFREAD_ERRORS', 'W6-P-N02: PROOFREAD_ERRORS dock must stay open on active Standard slot');
+
+  // 3. Decoupled autoCheck (state.js:1131): enabling global autoCheck while global pureNewsprint=true must NOT silently discard autoCheck
+  game.setPrefs({ autoCheck: true, applyToActiveSlot: false });
+  assert.equal(game.getState().prefs.autoCheck, true, 'Global autoCheck=true must not be silently discarded when global pureNewsprint was true');
+  assert.equal(game.getState().prefs.pureNewsprint, false, 'Global pureNewsprint clears cleanly when global autoCheck=true');
+  assert.equal(game.getState().activeRules.autoCheck, false, 'Active slot remains isolated when applyToActiveSlot=false');
+
+  // 4. W6-P-N02 reverse: setPrefs({ pureNewsprint: false, applyToActiveSlot: false }) on active Pure slot must NOT cancel hint_pure_newsprint confirmation
+  game.switchToSlot(SLOT_VEIN_DAILY);
+  assert.equal(game.getState().activeRules.pureNewsprint, true);
+  assert.equal(game.requestHint().confirmation?.kind, 'hint_pure_newsprint');
+  game.setPrefs({ pureNewsprint: false, applyToActiveSlot: false });
+  assert.equal(game.getState().activeRules.pureNewsprint, true, 'Active Pure slot stays Pure');
+  assert.equal(game.getState().pendingConfirmation?.kind, 'hint_pure_newsprint', 'W6-P-N02: pending hint_pure_newsprint must stay intact');
+});

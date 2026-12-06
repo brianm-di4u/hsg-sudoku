@@ -1,5 +1,4 @@
-// Layer 2: Core Sudoku & Alpha Fault Thermal Vein state machine, 3 checkpoint slots,
-// monotonic attemptFlags, R7/R8 notes, Clean Ink / Proofread / Hint boundaries, and R5b sensory firewall.
+// Layer 2: Core Sudoku & Thermal Vein state.
 import { BUDGETS } from './config.js';
 import {
   CELL_BOX, CELL_COL, CELL_COUNT, CELL_ROW, CLASSIC_HOUSE_COUNT, HOUSES,
@@ -36,7 +35,6 @@ const DESK_PENDING_KINDS = ['rewind_clean', 'hint_pure_newsprint', 'proofread_pu
 const PURE_PENDING_KINDS = ['hint_pure_newsprint', 'proofread_pure_newsprint'];
 const IDLE_DOCK = { kind: 'IDLE' };
 
-// Deterministic clipping unlock cadence: #01 on Solve #1, #02 on First Vein solve, then balanced Beat 1..4 rotation.
 export function pickNextClippingId(unlockedIds, { mode, totalSolvesBefore, veinSolvesBefore }) {
   const u = new Set(unlockedIds || []);
   if (u.size >= 28) return null;
@@ -102,7 +100,6 @@ function visConflicts(grid, mode) {
   return { cells, pairs, count: pairs.length };
 }
 
-// R5b Visible-State Sensory Firewall helpers (strictly inspect ONLY visible grid & visible conflicts).
 export function isHouseVisiblyComplete(grid, h, cCells) {
   const cs = HOUSES[h].cells;
   let mask = 0;
@@ -1118,17 +1115,24 @@ export function createGameState(options = {}) {
 
   function setPrefs(patch) {
     if (!patch || typeof patch !== 'object') return { ok: false };
-    const s = getActiveSlot(), p = save.prefs, applySlot = Boolean(s && !s.solved && patch.applyToActiveSlot !== false);
+    const s = getActiveSlot(), p = save.prefs;
+    const armedOnCover = Boolean(ui.screen === 'cover' && s && (s.firstMoveArmed || (s.moveCount | 0) > 0 || hasDraft(save.activeSlotIndex)));
+    const applySlot = Boolean(s && !s.solved && patch.applyToActiveSlot !== false && !armedOnCover);
     let bakedNoteCells = 0;
     if ('pureNewsprint' in patch) {
       const nextPN = Boolean(patch.pureNewsprint);
       p.pureNewsprint = nextPN;
-      if (nextPN) { p.autoCheck = false; if (!applySlot) { ui.proofreadErrors.fill(0); if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') clearConsult(); } }
-      else if (!applySlot) cancelPendingAction(PURE_PENDING_KINDS);
+      if (nextPN) { p.autoCheck = false; if (!s || s.solved) { ui.proofreadErrors.fill(0); if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') clearConsult(); } }
+      else if (!s || s.solved) cancelPendingAction(PURE_PENDING_KINDS);
       if (applySlot) bakedNoteCells = applySlotRuleChange(s, 'pureNewsprint', nextPN).bakedNoteCells;
     }
     if ('relaxedDefault' in patch) { p.relaxedDefault = Boolean(patch.relaxedDefault); if (applySlot) applySlotRuleChange(s, 'relaxed', p.relaxedDefault); }
-    if ('autoCheck' in patch) { p.autoCheck = p.pureNewsprint ? false : Boolean(patch.autoCheck); if (applySlot) applySlotRuleChange(s, 'autoCheck', p.autoCheck); }
+    if ('autoCheck' in patch) {
+      const nextAC = Boolean(patch.autoCheck);
+      p.autoCheck = patch.pureNewsprint === true ? false : nextAC;
+      if (p.autoCheck) p.pureNewsprint = false;
+      if (applySlot) applySlotRuleChange(s, 'autoCheck', p.autoCheck);
+    }
     for (const k of BOOL_PREFS) if (k in patch) p[k] = Boolean(patch[k]);
     if (patch.theme === 'daylight' || patch.theme === 'night_lamp') p.theme = patch.theme;
     if (['system', 'reduced', 'full'].includes(patch.motionPref)) p.motionPref = patch.motionPref;

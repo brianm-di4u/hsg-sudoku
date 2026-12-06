@@ -536,8 +536,9 @@ test('W6-P-N04, W6-S2-02/03/07/08 & W6-S1-06: Inline slip focus return, Consult 
   const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
   const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
 
-  // W6-P-N04 (CD-WF6-39): Shared SLIP_RETURN_FOCUS + closeSlip covering all 7 inline slips & pendingPureTarget reset
+  // W6-P-N04 (CD-WF6-39) & W6-S3-01 (CD-WF6-47): Shared SLIP_RETURN_FOCUS + closeSlip covering all 8 inline slips & pendingPureTarget reset
   for (const [slip, ret] of [
+    ['preview-relaxed-slip', 'set-relaxed'],
     ['preview-pure-slip', 'set-pure'],
     ['preview-autocheck-slip', 'set-autocheck'],
     ['set-restart-confirm', 'set-btn-restart'],

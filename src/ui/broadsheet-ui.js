@@ -1,7 +1,4 @@
-// Layer 6: 16-Surface Folded Broadsheet UI Controller.
-// Drives Cover, Active Desk, 48/44/56px Post-Solve Ribbons, Single-Mount M-09 Controls,
-// 81 Flush Voronoi Cells, Unified Consult Dock, Pause Curtain, Edition Switcher & Pressroom.
-// Strictly imports Layers 0..5 only (downward-only acyclic DAG, inline.mjs safe).
+// Layer 6: Broadsheet UI Controller.
 
 import { PALETTES } from '../core/config.js';
 import { BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_BRIDGES, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
@@ -210,7 +207,7 @@ export function formatDeskGuideCopy(pf = {}, t = false) {
 }
 
 const SLIP_RETURN_FOCUS = F({
-  'preview-pure-slip': 'set-pure', 'preview-autocheck-slip': 'set-autocheck', 'set-restart-confirm': 'set-btn-restart',
+  'preview-relaxed-slip': 'set-relaxed', 'preview-pure-slip': 'set-pure', 'preview-autocheck-slip': 'set-autocheck', 'set-restart-confirm': 'set-btn-restart',
   'set-clear-step1': 'set-btn-clear-all', 'set-clear-step2': 'set-btn-clear-all', 'pause-restart-confirm': 'pause-btn-restart', 'keepsake-share-slip': 'keepsake-share-btn',
 });
 
@@ -554,6 +551,7 @@ export function createBroadsheetUi(deps = {}) {
     sPnl.innerHTML = [
       sc('edition-solving', 'Edition &amp; Solving', [
         rH('set-relaxed', 'Relaxed (Untimed)', 'Hides clock and urgency. Mid-solve marks Relaxed Edition.', 'togglePref', 'relaxedDefault'), aN('relaxed', 'relaxed'),
+        slH('preview-relaxed-slip', 'slip-proofread', 'Switch this issue to Relaxed (Untimed)? Hides the clock and forfeits Best Time for this solve.', 'Keep Timed', 'hideEl', 'preview-relaxed-slip', 'Switch to Relaxed', 'confirmRelaxed'),
         rH('set-pure', 'Pure Newsprint', 'No peer highlights, digit counts, or auto-note cleanup. Hint and Check waive honor seals.', 'requestPure'), aN('pure', 'pureNewsprint'),
         slH('preview-pure-slip', 'slip-proofread', '', 'Cancel', 'cancelPure', '', 'Confirm', 'confirmPure'),
         rH('set-conflict', 'Conflict-First Marks', 'Circles visible duplicates without checking the solution.', 'togglePref', 'conflictFirst'),
@@ -1201,7 +1199,7 @@ export function createBroadsheetUi(deps = {}) {
 
   function closeDrawerUi() {
     clearToast(); pPt = null; pAcSlot = false; cmtSl('sfx', 'qs-sfx-slider', 'sfxVolume'); cmtSl('music', 'qs-music-slider', 'musicVolume');
-    for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) H(id, true);
+    for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom', 'preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) H(id, true);
     const sn = fsm.getSnapshot(); syncFocus(lScr, sn);
     const op = dOpen; dOpen = null;
     if (!tryFocus(op)) { if (sn.deskPhase === DP.PAUSED_CURTAIN && lScr !== 'cover') tryFocus(G('btn-resume')); else if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); }
@@ -1259,13 +1257,17 @@ export function createBroadsheetUi(deps = {}) {
     const mp = {
       ackCoverWire: () => { const st = gs.getState(); ackedBannerText = st.saveStatus?.tabConflict?.message || st.saveStatus?.bannerMessage || ''; render(); },
       applySlotRule: () => {
-        const p = gs.getState().prefs;
-        if (ag === 'relaxed') act.setActiveSlotRule?.('relaxed', !!p.relaxedDefault);
+        const st = gs.getState(), p = st.prefs, ar = getActRules(st);
+        if (ag === 'relaxed') {
+          const nv = !!p.relaxedDefault;
+          if (nv && !ar.relaxed && !st.solved && (st.firstMoveArmed || (st.moveCount | 0) > 0)) { H('preview-relaxed-slip', false); tryFocus(gFoc(G('preview-relaxed-slip'))[0]); }
+          else act.setActiveSlotRule?.('relaxed', nv);
+        }
         else if (ag === 'pureNewsprint') askPure(!!p.pureNewsprint, true);
         else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setActiveSlotRule?.('autoCheck', false); }
       },
       startPrimary: () => act.startPrimaryFromCover?.(), startFeatured: () => act.startFeaturedFromCover?.(tg), startVein: () => act.startVeinFromCover?.(tg),
-      togglePref: () => act.togglePref?.(ag), toggleTheme: () => act.toggleTheme?.({ tugLamp: true }),
+      togglePref: () => { if (ag === 'relaxedDefault') H('preview-relaxed-slip', true); act.togglePref?.(ag); }, toggleTheme: () => act.toggleTheme?.({ tugLamp: true }),
       openDrawer: () => act.openDrawer?.(ag, tg), closeDrawer: () => act.closeDrawer?.(),
       openBridges: () => { act.openDrawer?.('colophon', tg); scrollInto(G('field-note-diagram')?.closest?.('section') || G('field-note-diagram'), 'start'); tryFocus(Q(doc, '#panel-colophon .bridge-btn[aria-pressed="true"]') || Q(doc, '#panel-colophon .bridge-btn')); },
       pause: () => act.pause?.(), resume: () => act.resume?.(), goToCover: () => { act.closeDrawer?.(); act.goToCover?.(); },
@@ -1285,10 +1287,11 @@ export function createBroadsheetUi(deps = {}) {
       setEdMode: () => { aEdM = ag === 'vein' ? 'vein' : 'classic'; render(); },
       cancelPending: () => act.cancelPendingEdition?.(), confirmPending: () => act.confirmPendingEdition?.(), openIntroAlpha: () => act.openIntroAlpha?.(),
       setTab: () => selTab(ag),
-      requestPure: () => askPure(!gs.getState().prefs.pureNewsprint, false), cancelPure: () => closeSlip('preview-pure-slip'),
-      confirmPure: () => { const t = pPt; closeSlip('preview-pure-slip'); if (t !== null) (t.slotOnly ? act.setActiveSlotRule?.('pureNewsprint', t.value) : act.setPrefs?.({ pureNewsprint: t.value })); },
-      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setPrefs?.({ autoCheck: false }); },
-      confirmAutoCheck: () => { const so = pAcSlot; closeSlip('preview-autocheck-slip'); if (so) act.setActiveSlotRule?.('autoCheck', true); else act.setPrefs?.({ pureNewsprint: false, autoCheck: true }); },
+      confirmRelaxed: () => { closeSlip('preview-relaxed-slip'); act.setActiveSlotRule?.('relaxed', true); },
+      requestPure: () => { H('preview-pure-slip', true); pPt = null; act.setPrefs?.({ pureNewsprint: !gs.getState().prefs.pureNewsprint, applyToActiveSlot: false }); }, cancelPure: () => closeSlip('preview-pure-slip'),
+      confirmPure: () => { const t = pPt; closeSlip('preview-pure-slip'); if (t !== null) (t.slotOnly ? act.setActiveSlotRule?.('pureNewsprint', t.value) : act.setPrefs?.({ pureNewsprint: t.value, applyToActiveSlot: false })); },
+      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setPrefs?.({ autoCheck: false, applyToActiveSlot: false }); },
+      confirmAutoCheck: () => { const so = pAcSlot; closeSlip('preview-autocheck-slip'); if (so) act.setActiveSlotRule?.('autoCheck', true); else act.setPrefs?.({ pureNewsprint: false, autoCheck: true, applyToActiveSlot: false }); },
       toggleKbd: () => { const op = tg.getAttribute('aria-expanded') === 'true'; SA(tg, 'aria-expanded', `${!op}`); H('kbd-settings-body', op); },
       clearStep1: () => { H('set-clear-step1', false); H('set-clear-step2', true); tryFocus(gFoc(G('set-clear-step1'))[0]); },
       clearStep2: () => { H('set-clear-step1', true); H('set-clear-step2', false); tryFocus(gFoc(G('set-clear-step2'))[0]); },
@@ -1387,7 +1390,7 @@ export function createBroadsheetUi(deps = {}) {
     if (tp === 'escape') {
       if (!G('pause-restart-confirm')?.hidden) return closeSlip('pause-restart-confirm');
       if (sn.activeDrawer === 'editions' && !G('editions-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
-      if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (!G(sid)?.hidden) return closeSlip(sid); }
+      if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (!G(sid)?.hidden) return closeSlip(sid); }
       if (sn.activeDrawer) return void act.closeDrawer?.();
       if (!G('cover-confirm-slip')?.hidden || !G('keepsake-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
       if (sn.deskPhase === DP.PAUSED_CURTAIN && sn.explicitPaused) return void act.resume?.();

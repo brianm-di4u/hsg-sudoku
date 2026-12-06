@@ -1583,3 +1583,57 @@ test('W6-S5-02 (CD-WF6-42): Music-ON VICTORY_ANTICIPATE hushes 0..160 ms (dead-c
     assert.equal(engine.getState().victoryTagPlayed, true);
   }
 });
+
+test('W6-P-N01 (CD-WF6-46): Unified monotonic rate-limiter prevents Cover click & edge-arrow clock-domain lockout on Desk keypad & cell-select Foley', (t) => {
+  const { FakeAudioContext } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+  const rig = createRigContext({ animClockMs: 0 });
+  // No custom nowMs passed -> exact production default (performance.now() vs caller inputNowMs())
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, rigContext: rig });
+  t.after(() => engine.dispose());
+  engine.unlock();
+  const fsm = createMotionFsm({ rigContext: rig, audio: engine, initialPhase: DESK_PHASES.DESK_ACTIVE });
+
+  // 1. Cover launch click omits timeMs -> must NOT poison lK against monotonic fsm.controlsPointerDown()
+  const coverTap = engine.playCue('sfx_ui_keycap', { source: 'startPrimary' });
+  assert.equal(coverTap.played, true);
+  fsm.animAt(5000);
+  fsm.controlsPointerDown({ pointerId: 1, controlId: 'digit', digit: 5 });
+  fsm.controlsPointerUp({ pointerId: 1 });
+  const afterDigit = engine.audioTrace().filter((e) => e.cueId === 'sfx_ui_keycap').at(-1);
+  assert.equal(afterDigit?.suppressed, false, `Desk digit keycap must play after Cover click (got ${JSON.stringify(afterDigit)})`);
+
+  fsm.animAt(6000);
+  fsm.controlsPointerDown({ pointerId: 2, controlId: 'pencil' });
+  fsm.controlsPointerUp({ pointerId: 2 });
+  const afterPencil = engine.audioTrace().filter((e) => e.cueId === 'sfx_ui_keycap').at(-1);
+  assert.equal(afterPencil?.suppressed, false, `Desk action keycap must play after Cover click (got ${JSON.stringify(afterPencil)})`);
+
+  // Rapid <35 ms double-tap on Desk STILL properly rate-limits
+  fsm.animAt(6010);
+  fsm.controlsPointerDown({ pointerId: 3, controlId: 'undo' });
+  fsm.controlsPointerUp({ pointerId: 3 });
+  const rapidDup = engine.audioTrace().filter((e) => e.cueId === 'sfx_ui_keycap').at(-1);
+  assert.equal(rapidDup?.suppressed, true);
+  assert.equal(rapidDup?.reason, 'keycap_rate_limit');
+
+  // 2. Board-edge arrow detent omits timeMs -> must NOT poison lS against monotonic fsm.selectCell()
+  const edgeTap = engine.playCue('sfx_cell_select', { cell: 0, col: 0, edgeDetent: true });
+  assert.equal(edgeTap.played, true);
+  fsm.animAt(8000);
+  fsm.selectCell(2);
+  const afterSel1 = engine.audioTrace().filter((e) => e.cueId === 'sfx_cell_select').at(-1);
+  assert.equal(afterSel1?.suppressed, false, `Cell select after edge detent must play (got ${JSON.stringify(afterSel1)})`);
+
+  fsm.animAt(9000);
+  fsm.selectCell(3);
+  const afterSel2 = engine.audioTrace().filter((e) => e.cueId === 'sfx_cell_select').at(-1);
+  assert.equal(afterSel2?.suppressed, false, `Subsequent cell select must play (got ${JSON.stringify(afterSel2)})`);
+
+  // 3. Hostile Unix epoch timeMs (Date.now()) followed by monotonic caller timeMs must NEVER lock out
+  assert.equal(engine.playCue('sfx_ui_keycap', { source: 'epoch_caller', timeMs: Date.now() }).played, true);
+  fsm.animAt(9100);
+  fsm.controlsPointerDown({ pointerId: 4, controlId: 'hint' });
+  fsm.controlsPointerUp({ pointerId: 4 });
+  const postEpoch = engine.audioTrace().filter((e) => e.cueId === 'sfx_ui_keycap').at(-1);
+  assert.equal(postEpoch?.suppressed, false, `Monotonic keycap after epoch jump must not lock out (got ${JSON.stringify(postEpoch)})`);
+});
