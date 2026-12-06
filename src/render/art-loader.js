@@ -71,7 +71,7 @@ export function createArtLoader({
   }
 
   const cache = new Map(), pendingBoot = new Set(), fontReadyListeners = [];
-  let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, fontHref = null;
+  let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, fontSettled = false, fontHref = null;
   let verandaActive = false, nightTableActive = false, coverHeroActive = false, propsMountedCount = 0;
   let explicitScreen = null, deskPropsRequested = false, lastAllowedPropIds = null;
   let lastTabletop = { theme: 'daylight', viewportWidth: 0, forcedColors: false, screen: null, showTabletop: undefined };
@@ -135,13 +135,18 @@ export function createArtLoader({
       notify();
     };
     if (fontRequested) {
-      if (onFontReady) { if (fontLoaded) flushFontReady([onFontReady]); else fontReadyListeners.push(onFontReady); }
+      if (onFontReady) {
+        if (fontLoaded) flushFontReady([onFontReady]);
+        else if (fontSettled) try { onFontReady(); } catch {}
+        else fontReadyListeners.push(onFontReady);
+      }
       return { requested: true, style: mastheadFontStyle, href: fontHref };
     }
     fontRequested = true; fontHref = href;
     if (onFontReady) fontReadyListeners.push(onFontReady);
     const onLoad = () => {
-      fontLoaded = true;
+      if (fontSettled) return;
+      fontSettled = true; fontLoaded = true;
       const fam = (manifest.mastheadFontFamily || 'Grenze Gotisch').trim();
       if (targetRoot?.style) {
         if (SAFE_FONT_NAME.test(fam)) targetRoot.style.setProperty('--font-masthead', `'${fam}','CentralPressMastheadFallback','Old Standard TT','Georgia',serif`);
@@ -152,11 +157,20 @@ export function createArtLoader({
       }
       flushFontReady();
     };
+    const onError = () => {
+      if (fontSettled) return;
+      fontSettled = true;
+      const list = fontReadyListeners.splice(0, fontReadyListeners.length);
+      for (let i = 0; i < list.length; i++) try { list[i](); } catch {}
+    };
     const inject = () => {
       if (d.querySelector?.('link[data-hsg-masthead-font]')) { onLoad(); return; }
       const link = d.createElement('link');
       link.rel = 'stylesheet'; link.href = href; link.dataset.hsgMastheadFont = 'true';
-      if (link.addEventListener) link.addEventListener('load', onLoad, { once: true }); else link.onload = onLoad;
+      if (link.addEventListener) {
+        link.addEventListener('load', onLoad, { once: true });
+        link.addEventListener('error', onError, { once: true });
+      } else { link.onload = onLoad; link.onerror = onError; }
       d.head.appendChild(link);
     };
     if (opts.immediate) inject();
@@ -190,7 +204,7 @@ export function createArtLoader({
       if (!src || artDisabled || !doc) { svg?.removeAttribute?.('hidden'); return false; }
       const img = prev || slotEl.appendChild(makeImg('woodcut-img cover-engraving-img', src, 'cover-engraving-img'));
       img.src = src; img.hidden = false; svg?.setAttribute?.('hidden', '');
-      if (resolveCoverKey(lastTabletop.theme) !== targetKey) applyCoverEngravingSrc(img, lastTabletop.theme);
+      if (lastTabletop.screen !== 'desk' && resolveCoverKey(lastTabletop.theme) !== targetKey) applyCoverEngravingSrc(img, lastTabletop.theme);
       return true;
     });
   }
@@ -327,7 +341,7 @@ export function createArtLoader({
       loadDeskProps(doc, { allowedIds: lastAllowedPropIds, forcedColors: false });
     }
     const coverEngImg = doc?.getElementById?.('cover-engraving-img');
-    if (coverEngImg && !coverEngImg.hidden) applyCoverEngravingSrc(coverEngImg, theme);
+    if (resolvedScreen === 'cover' && coverEngImg && !coverEngImg.hidden) applyCoverEngravingSrc(coverEngImg, theme);
 
     if (shouldLoadCoverHero({ screen: resolvedScreen, forcedColors: lastTabletop.forcedColors, artDisabled, manifest })) {
       setVerandaVisible(false); setNightTableVisible(false);

@@ -113,7 +113,7 @@ export function createUiMotion(options = {}) {
   const els = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
   const coverState = { active: false, startMs: -1 };
   const pauseState = { active: false, startMs: -1, instant: false };
-  const pullChainState = { active: false, startMs: -1 };
+  const pullChainState = { active: false, startMs: -1, timerId: null };
   const victoryState = { active: false, settled: false, startMs: -1, hasNewClipping: false, sourceRect: null, targetRect: null, lastPose: null, lastFlip: null, waapiAnim: null };
   const pendingMicros = new Map();
   let microSeq = 0, flushRafId = null, lastFlushReason = null, flushCount = 0;
@@ -165,25 +165,20 @@ export function createUiMotion(options = {}) {
     return { immediate: false, startMs, endMs: startMs + UI_MOTION_TIMING.pauseFoldMs };
   }
 
+  function clearPullChain() {
+    if (pullChainState.timerId !== null) { clearTimer(pullChainState.timerId); pullChainState.timerId = null; }
+    pullChainState.active = false;
+    for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = '';
+  }
+
   function triggerPullChainTug(startMs = rig.animClockMs) {
-    if (rig.reducedMotion) {
-      pullChainState.active = false;
-      for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = '';
-      return { tugged: false, reducedMotion: true };
-    }
+    clearPullChain();
+    if (rig.reducedMotion) return { tugged: false, reducedMotion: true };
     pullChainState.active = true; pullChainState.startMs = startMs;
-    const handle = trackMicroTransition('lamp_pullchain', UI_MOTION_TIMING.pullChainMs);
-    for (const icon of els.lampIcons) {
-      if (typeof icon?.animate === 'function') {
-        try {
-          const anim = icon.animate(
-            [{ transform: 'translate3d(0,0,0)' }, { transform: 'translate3d(0,3px,0)', offset: 0.45 }, { transform: 'translate3d(0,0,0)' }],
-            { duration: UI_MOTION_TIMING.pullChainMs, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-          );
-          anim.onfinish = () => handle.complete();
-        } catch { handle.complete(); }
-      }
-    }
+    const capMs = Math.min(UI_MOTION_TIMING.microFailsafeMs, UI_MOTION_TIMING.pullChainMs + 35);
+    pullChainState.timerId = setTimer(() => clearPullChain(), capMs);
+    pullChainState.timerId?.unref?.();
+    scrubAt(startMs);
     return { tugged: true, durationMs: UI_MOTION_TIMING.pullChainMs };
   }
 
@@ -261,8 +256,8 @@ export function createUiMotion(options = {}) {
     }
     if (pullChainState.active) {
       const tp = evalPullChainTugPose(t - pullChainState.startMs, rig.reducedMotion);
-      for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = tp.done ? '' : `translate3d(0,${tp.translateY.toFixed(2)}px,0)`;
-      if (tp.done) pullChainState.active = false;
+      if (tp.done) clearPullChain();
+      else for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = `translate3d(0,${tp.translateY.toFixed(2)}px,0)`;
     }
     if (victoryState.active || victoryState.startMs >= 0) {
       const elapsed = Math.max(0, t - victoryState.startMs);
@@ -283,10 +278,10 @@ export function createUiMotion(options = {}) {
   function flushUiMotion(reason = 'barrier') {
     flushCount += 1; lastFlushReason = reason;
     clearPendingMicros();
-    coverState.active = pauseState.active = pullChainState.active = false;
+    coverState.active = pauseState.active = false;
+    clearPullChain();
     if (els.cover) { els.cover.style.transform = ''; els.cover.style.opacity = ''; }
     if (els.pauseCurtain) { els.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; els.pauseCurtain.style.opacity = '1'; }
-    for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = '';
 
     const isReset = reason === 'newGame' || reason === 'editionSwitch' || reason === 'setState' || reason === 'dispose';
     if (isReset) {

@@ -41,7 +41,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKED_PATH = path.join(ROOT, 'src', 'data', 'seeds-packed.js');
 
 const TARGET_PER_TIER = 64;
-const MIN_HAMMING = 25;
+const MIN_HAMMING = 28;
+const NON_BRIDGE_VEIN_CELLS = Object.freeze([cellIndex(3, 6), cellIndex(4, 4), cellIndex(5, 2)]);
 
 function relabelFirstAppearance(grid) {
   const map = new Uint8Array(10);
@@ -1316,6 +1317,201 @@ function harvestVeinExpertDiverse(dedup, rng) {
   return { packed, grids, trials, counts };
 }
 
+function curateVeinMediumNonBridge(keptVeinMedium, rng) {
+  // W6-S3-04: Restore 1-2 strictly non-bridge M_alpha givens ((3,6)=33, (4,4)=40, (5,2)=47)
+  // on ~65.6% (42/64, inside 50-75% band) of vein.medium seeds while keeping r1, r7, c1, c7 bridge lines sparse
+  // and preserving classicSolutions >= 2, veinSteps >= 2, maxVeinTier >= 2, turn1Singles >= 3, postCrux <= 22, minHamming >= 28.
+  const grids = keptVeinMedium.map((s) => decodeSeed270(s));
+  const packed = keptVeinMedium.slice();
+  const targetTotalWithNonBridge = 42; // 42/64 = 65.625% (50-75% band)
+  const targetTwoClue = 21;
+  let withNonBridge = 0;
+  let withTwo = 0;
+
+  // Deterministic shuffled index order so non-bridge seeds distribute evenly across the 64-day cycle
+  const idxs = rng.shuffled(Array.from({ length: keptVeinMedium.length }, (_, i) => i));
+  const combos1 = [[0], [1], [2]];
+  const combos2 = [[0, 1], [1, 2], [0, 2]];
+
+  for (const idx of idxs) {
+    if (withNonBridge >= targetTotalWithNonBridge) break;
+    const base = grids[idx];
+    const dlx0 = countSolutionsDlx(base, 'vein', 2);
+    if (dlx0.count !== 1) continue;
+    const sol = dlx0.solution;
+
+    // Skip if already has non-bridge Vein givens
+    let existingNB = 0;
+    for (const vc of NON_BRIDGE_VEIN_CELLS) if (base[vc] !== 0) existingNB++;
+    if (existingNB > 0) {
+      withNonBridge++;
+      if (existingNB >= 2) withTwo++;
+      continue;
+    }
+
+    const wantTwo = withTwo < targetTwoClue;
+    const tryOrder = wantTwo ? [...rng.shuffled(combos2), ...rng.shuffled(combos1)] : [...rng.shuffled(combos1), ...rng.shuffled(combos2)];
+    let bestGrid = null;
+    let bestRes = null;
+    let bestAdded = 0;
+
+    for (const combo of tryOrder) {
+      if (bestGrid && combo.length < bestAdded) break;
+      const g2 = Uint8Array.from(base);
+      for (const bi of combo) g2[NON_BRIDGE_VEIN_CELLS[bi]] = sol[NON_BRIDGE_VEIN_CELLS[bi]];
+      if (countSolutionsMvr(g2, 'classic', 2) < 2) continue;
+      const r2 = solveHuman(g2, 'vein');
+      if (!r2.solved || r2.maxTier !== 2 || r2.veinSteps < 2 || r2.maxVeinTier < 2 || r2.turn1Singles < 3 || r2.postCruxSingles > 22) continue;
+      // Check pairwise Hamming against all other 63 vein.medium grids
+      const others = grids.filter((_, k) => k !== idx);
+      if (minPairwiseHamming(g2, others, 'vein') < MIN_HAMMING) continue;
+      if (countSolutionsDlx(g2, 'vein', 2).count !== 1) continue;
+      if (countSolutionsDlx(g2, 'classic', 2).count < 2) continue;
+      const conv = verifyZeroNoteHintConvergence(g2, 'vein', 2, sol);
+      if (!conv.ok) continue;
+      if (!checkTenPermInvariance(g2, 'vein', r2, rng)) continue;
+      if (!bestRes || r2.turn1Singles > bestRes.turn1Singles) {
+        bestGrid = g2;
+        bestRes = r2;
+        bestAdded = combo.length;
+      }
+    }
+
+    if (bestGrid) {
+      grids[idx] = bestGrid;
+      packed[idx] = encodeSeed270(bestGrid);
+      withNonBridge++;
+      if (bestAdded >= 2) withTwo++;
+    }
+  }
+  return { packed, grids, withNonBridge, withTwo, withOne: withNonBridge - withTwo };
+}
+
+function repairVeinExpertDist2(keptVeinExpert, dedup, rng) {
+  // W6-S3-01: Keep all valid dist>=2 vein.expert seeds and replace only the affected slots with
+  // fresh maxVeinTier===4, cruxProgress>=0.25, minHamming>=28 seeds preserving all W6-S3-05 quotas.
+  const packed = keptVeinExpert.slice();
+  const grids = [];
+  const badIndices = [];
+  let totalVKite = 0;
+  let totalVSC = 0;
+  const MAX_TOTAL_VKITE = 40;
+  const MAX_TOTAL_VSC = 34;
+
+  for (let i = 0; i < keptVeinExpert.length; i++) {
+    const g = decodeSeed270(keptVeinExpert[i]);
+    const r = solveHuman(g, 'vein');
+    const ok = r.solved && r.maxTier === 4 && r.veinSteps >= 2 && r.maxVeinTier >= 3
+      && r.turn1Singles >= 2 && r.postCruxSingles <= 22 && r.cruxProgress >= 0.25
+      && (r.techniquesUsed.vein_simple_coloring || 0) <= 4;
+    if (ok) {
+      const dlx = countSolutionsDlx(g, 'vein', 2);
+      const conv = dlx.count === 1 ? verifyZeroNoteHintConvergence(g, 'vein', 4, dlx.solution) : { ok: false };
+      if (dlx.count === 1 && countSolutionsDlx(g, 'classic', 2).count >= 2 && conv.ok && checkTenPermInvariance(g, 'vein', r, rng)) {
+        dedup.seenMinlex.add(canonicalMinlex(g, 'vein'));
+        dedup.seenModeSolutions.add(canonicalSolutionKey(dlx.solution, 'vein'));
+        dedup.seenGlobalSolutions.add(relabelFirstAppearance(dlx.solution));
+        grids.push(g);
+        if (r.techniquesUsed.vein_two_string_kite) totalVKite++;
+        if (r.techniquesUsed.vein_simple_coloring) totalVSC++;
+        continue;
+      }
+    }
+    badIndices.push(i);
+  }
+
+  if (!badIndices.length) return { packed, replaced: [], trials: 0 };
+
+  let trials = 0;
+  const maxTrials = 80000;
+  let repPos = 0;
+
+  const tryAcceptReplacement = (grid, sol, res) => {
+    if (!res.solved || res.maxTier !== 4 || res.veinSteps < 2 || res.maxVeinTier !== 4 || res.postCruxSingles > 36) return false;
+    const trimmed = smartTrimVeinExpert(grid, sol, res, rng, (x) => x.maxVeinTier === 4, 4, true, false);
+    const g = Uint8Array.from(trimmed.grid);
+    let r = trimmed.res;
+    if (r.givenCount > 32 || r.cruxProgress < 0.25) {
+      const targetG = 25 + (repPos % 6);
+      const filled = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (g[i] !== 0 && !IS_VEIN_CELL[i]) filled.push(i);
+      for (const idx of rng.shuffled(filled)) {
+        if (r.givenCount <= targetG && r.cruxProgress >= 0.25) break;
+        const sv = g[idx];
+        g[idx] = 0;
+        if (countSolutionsMvr(g, 'vein', 2) !== 1) { g[idx] = sv; continue; }
+        const nxt = solveHuman(g, 'vein');
+        if (
+          nxt.solved && nxt.maxTier === 4 && nxt.veinSteps >= 2 && nxt.maxVeinTier === 4
+          && nxt.postCruxSingles <= 22 && nxt.turn1Singles >= 2
+          && (nxt.cruxProgress >= 0.25 || nxt.cruxProgress > r.cruxProgress)
+          && (nxt.techniquesUsed.vein_simple_coloring || 0) <= 4
+        ) {
+          r = nxt;
+        } else {
+          g[idx] = sv;
+        }
+      }
+    }
+    if (
+      !r.solved || r.maxTier !== 4 || r.veinSteps < 2 || r.maxVeinTier !== 4
+      || r.turn1Singles < 2 || r.postCruxSingles > 22 || r.cruxProgress < 0.25
+      || r.givenCount > 34 || (r.techniquesUsed.vein_simple_coloring || 0) > 4
+    ) return false;
+    if (r.techniquesUsed.vein_two_string_kite && totalVKite >= MAX_TOTAL_VKITE) return false;
+    if (r.techniquesUsed.vein_simple_coloring && totalVSC >= MAX_TOTAL_VSC) return false;
+
+    const enc = verifyAndAccept(g, 'vein', 4, r, dedup, grids, rng);
+    if (!enc) return false;
+    packed[badIndices[repPos++]] = enc;
+    if (r.techniquesUsed.vein_two_string_kite) totalVKite++;
+    if (r.techniquesUsed.vein_simple_coloring) totalVSC++;
+    return true;
+  };
+
+  while (repPos < badIndices.length && trials < maxTrials) {
+    trials++;
+    const sol = generateSolvedGrid('vein', rng);
+    const rect = findVeinDeadlyRect(sol, rng);
+    if (!rect) continue;
+    const g = Uint8Array.from(sol);
+    const used = new Uint8Array(CELL_COUNT);
+    const order = [];
+    for (const c of rect) { order.push(c); used[c] = 1; }
+    const vRest = rng.shuffled(M_ALPHA_CELLS_SORTED.filter((c) => !used[c]));
+    const openV = 4 + (trials % 4);
+    for (let k = 0; k < Math.min(openV, vRest.length); k++) { order.push(vRest[k]); used[vRest[k]] = 1; }
+    const outer = [];
+    for (let i = 0; i < CELL_COUNT; i++) if (!used[i] && !IS_VEIN_CELL[i]) outer.push(i);
+    for (const c of rng.shuffled(outer)) order.push(c);
+    for (const idx of order) {
+      const sv = g[idx];
+      g[idx] = 0;
+      if (countSolutionsMvr(g, 'vein', 2) !== 1) g[idx] = sv;
+    }
+    if (countSolutionsMvr(g, 'classic', 2) < 2) continue;
+    const r = solveHuman(g, 'vein');
+    if (r.solved && r.maxTier === 4) {
+      if (tryAcceptReplacement(g, sol, r)) continue;
+    } else if (!r.solved) {
+      const emps = [];
+      for (let i = 0; i < CELL_COUNT; i++) if (g[i] === 0 && !IS_VEIN_CELL[i]) emps.push(i);
+      for (const idx of rng.shuffled(emps).slice(0, 8)) {
+        g[idx] = sol[idx];
+        if (countSolutionsMvr(g, 'classic', 2) >= 2) {
+          const r1 = solveHuman(g, 'vein');
+          if (r1.solved && r1.maxTier === 4 && tryAcceptReplacement(g, sol, r1)) { g[idx] = 0; break; }
+        }
+        g[idx] = 0;
+      }
+    }
+  }
+  if (repPos !== badIndices.length) {
+    throw new Error(`vein/expert repair replaced only ${repPos}/${badIndices.length} in ${trials} trials`);
+  }
+  return { packed, replaced: badIndices, trials };
+}
+
 function writePackedFile(banks, introPacked, ladderStep = 0) {
   const counts = {
     classic: {
@@ -1473,6 +1669,7 @@ async function main() {
   const keptVeinEasy = splitPacked(existing.PACKED_BANKS.vein.easy);
   const keptVeinMedium = splitPacked(existing.PACKED_BANKS.vein.medium);
   const keptVeinHard = splitPacked(existing.PACKED_BANKS.vein.hard);
+  const keptVeinExpert = splitPacked(existing.PACKED_BANKS.vein.expert);
 
   const seenGlobalSolutions = new Set();
   const classicDedup = { seenMinlex: new Set(), seenModeSolutions: new Set(), seenGlobalSolutions };
@@ -1488,7 +1685,6 @@ async function main() {
   };
 
   registerExisting(introPacked, 'vein', veinDedup);
-  for (const s of keptVeinMedium) registerExisting(s, 'vein', veinDedup);
   if (!reCurateAll) {
     for (const s of keptClassicEasy) registerExisting(s, 'classic', classicDedup);
     for (const s of keptClassicMedium) registerExisting(s, 'classic', classicDedup);
@@ -1503,9 +1699,12 @@ async function main() {
   let classicHardPacked = keptClassicHard;
   let classicExpertPacked = keptClassicExpert;
   let veinEasyPacked = keptVeinEasy;
+  let veinMediumPacked = keptVeinMedium;
   let veinHardPacked = keptVeinHard;
+  let veinExpertPacked = keptVeinExpert;
 
   if (reCurateAll) {
+    for (const s of keptVeinMedium) registerExisting(s, 'vein', veinDedup);
     const rngW5 = createRng('hsg-sudoku|wave5|seed-curation-v1');
     console.log('Harvesting classic/easy (33-38 givens, median >= 34)...');
     const cEasy = harvestClassicEasy(classicDedup, rngW5);
@@ -1537,12 +1736,25 @@ async function main() {
     const vHard = harvestVeinHardDiverse(veinDedup, rngW6);
     veinHardPacked = vHard.packed;
     console.log(`  Done vein/hard in ${vHard.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(vHard.counts)}`);
-  }
 
-  const rngW7 = createRng('hsg-sudoku|wave7|vein-expert-curation-v1');
-  console.log('Harvesting vein/expert (cruxProgress >= 0.25, maxVeinTier=4 >= 58/64, capped Vein Kite/Coloring, diverse Wings/SF/ER)...');
-  const vExp = harvestVeinExpertDiverse(veinDedup, rngW7);
-  console.log(`  Done vein/expert in ${vExp.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(vExp.counts)}`);
+    const rngW7 = createRng('hsg-sudoku|wave7|vein-expert-curation-v1');
+    console.log('Harvesting vein/expert (cruxProgress >= 0.25, maxVeinTier=4 >= 58/64, capped Vein Kite/Coloring, diverse Wings/SF/ER)...');
+    const vExp = harvestVeinExpertDiverse(veinDedup, rngW7);
+    veinExpertPacked = vExp.packed;
+    console.log(`  Done vein/expert in ${vExp.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s) counts=${JSON.stringify(vExp.counts)}`);
+  } else {
+    const rngW8 = createRng('hsg-sudoku|wave8|medium-nonbridge-and-expert-dist2-v1');
+    console.log('Curating vein/medium non-bridge M_alpha givens (W6-S3-04)...');
+    const vMed = curateVeinMediumNonBridge(keptVeinMedium, rngW8);
+    veinMediumPacked = vMed.packed;
+    for (const s of veinMediumPacked) registerExisting(s, 'vein', veinDedup);
+    console.log(`  Done vein/medium: ${vMed.withNonBridge}/64 (${((vMed.withNonBridge / 64) * 100).toFixed(1)}%) with 1-2 non-bridge M_alpha givens (1-given=${vMed.withOne}, 2-given=${vMed.withTwo})`);
+
+    console.log('Repairing dist>=2 affected vein/expert seeds (W6-S3-01)...');
+    const vExpRep = repairVeinExpertDist2(keptVeinExpert, veinDedup, rngW8);
+    veinExpertPacked = vExpRep.packed;
+    console.log(`  Done vein/expert repair: replaced ${vExpRep.replaced.length} seeds [${vExpRep.replaced.join(', ')}] in ${vExpRep.trials} trials (${((performance.now() - tStart) / 1000).toFixed(1)}s)`);
+  }
 
   const banks = {
     classic: {
@@ -1553,9 +1765,9 @@ async function main() {
     },
     vein: {
       easy: veinEasyPacked,
-      medium: keptVeinMedium,
+      medium: veinMediumPacked,
       hard: veinHardPacked,
-      expert: vExp.packed,
+      expert: veinExpertPacked,
     },
   };
 

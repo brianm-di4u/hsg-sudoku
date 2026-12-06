@@ -168,3 +168,56 @@ test('W6-S4-11: negative guards reject missing/nonzero opaquePaperInteriorPx, >3
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject every Closed-Door violation', () => {
+  const dir = makeFixtureRepo();
+  try {
+    fs.mkdirSync(path.join(dir, 'src/styles'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'src/render'), { recursive: true });
+    const cssPath = path.join(dir, 'src/styles/broadsheet.css');
+    const cvPath = path.join(dir, 'src/render/broadsheet-canvas.js');
+    const validCss = [
+      '.keycap[aria-checked="true"]{color:#F5EAD4}',
+      '.inert-ledger{border:0;border-top:1px solid var(--rh)}',
+      '.pica-slider-wrap[data-muted="true"]{.pica-val{opacity:1}}',
+      '[data-bp="mobile_landscape"]{.broadsheet-desk{background:var(--tbl)}}',
+      '[data-bp="mobile_portrait"]{#consult-dock{.consult-body{font-size:calc(12px*var(--fs))}}}',
+      '@media (forced-colors:active){.keycap[aria-checked="true"]{border:3px solid Highlight}}',
+    ].join('\n') + '\n';
+    const validCv = 'function drawMAlphaRimOnCtx(ctx, strokeColor) { ctx.strokeStyle = strokeColor; }\n';
+
+    fs.writeFileSync(cssPath, validCss);
+    fs.writeFileSync(cvPath, validCv);
+    const base = runPipelineChecks(dir);
+    assert.equal(base.ok, true, `Baseline CSS/Canvas fixture failed: ${base.failures.join('; ')}`);
+
+    // 1. .inert-ledger wearing --br border MUST FAIL
+    fs.writeFileSync(cssPath, validCss.replace('border:0;border-top:1px solid var(--rh)', 'border:2px solid var(--br)'));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('.inert-ledger')));
+
+    // 2. Nested opacity < 0.9 inside .pica-slider-wrap[data-muted="true"] MUST FAIL
+    fs.writeFileSync(cssPath, validCss.replace('.pica-val{opacity:1}', '.pica-val{opacity:.42}'));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('CD-WF6-25')));
+
+    // 3. mobile_landscape binding veranda-table.webp OR hardcoded #261810 MUST FAIL
+    fs.writeFileSync(cssPath, validCss.replace('background:var(--tbl)', 'background:url(assets/veranda-table.webp)'));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('CD-WF6-30')));
+    fs.writeFileSync(cssPath, validCss.replace('background:var(--tbl)', 'background:#261810'));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('#261810')));
+
+    // 4. mobile_portrait mounting .desktop-masthead-band MUST FAIL
+    fs.writeFileSync(cssPath, validCss.replace('[data-bp="mobile_portrait"]{', '[data-bp="mobile_portrait"]{.desktop-masthead-band{display:flex}'));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('CD-WF5-04')));
+
+    // 5. Bare px font-size without var(--fs) inside mobile_portrait #consult-dock MUST FAIL
+    fs.writeFileSync(cssPath, validCss.replace('calc(12px*var(--fs))', '12px'));
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-P-N04')));
+
+    // 6. Hardcoded hex literal inside drawMAlphaRimOnCtx MUST FAIL
+    fs.writeFileSync(cssPath, validCss);
+    fs.writeFileSync(cvPath, 'function drawMAlphaRimOnCtx(ctx) { ctx.strokeStyle = "#8A6D3B"; }\n');
+    assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S4-04') && f.includes('#8A6D3B')));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

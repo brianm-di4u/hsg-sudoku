@@ -353,7 +353,7 @@ export async function packArtDirectory(gameDir, { only = null, fromAssets = fals
             const audit = await auditWebpDataUrl(url, auditOpts);
             entry.opaquePaperInteriorPx = audit.opaquePaperInteriorPx;
           }
-          if (it.hueGuard) {
+          if (it.hueGuard || typeof it.minMeanSat === 'number') {
             entry.hueAudit = await auditHueDataUrl(url);
           }
           manifest[it.name] = entry;

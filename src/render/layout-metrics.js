@@ -20,6 +20,7 @@ export const BREAKPOINTS = Object.freeze({
 
 export const CONTROL_MIN_TOUCH_PX = 44;
 export const INLINE_HINT_MIN_SPARE_H = 68;
+export const MOBILE_INLINE_HINT_MIN_SPARE_H = 118;
 export const EMERGENCY_SPLIT_HEIGHT_PX = 517;
 
 export function classifyBreakpoint(width, height) {
@@ -145,13 +146,25 @@ export function computeBoardLayoutMetrics(input = {}) {
       minCell = 24;
     }
   } else if (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT) {
-    // Band 4: Mobile Portrait — edge-to-edge newsprint, 48px header, 142px Action+5+5 Pad.
+    // Band 4: Mobile Portrait — edge-to-edge newsprint, 48px header, art=1 chrome synced per height band (CD-WF6-31).
     headerHeightPx = 48;
     postSolveRibbonHeightPx = 48;
     emergencyNarrowHeader = viewportWidth < 356;
-    controlsHeightPx = 142; // 44px Action Bar + 6px gap + 92px (2x44 + 4) 5+5 Digit Pad
     const sideMargin = 2;
-    const verticalGaps = 16;
+    let verticalGaps = 16;
+    if (viewportHeight >= 740) {
+      // >=740px: 48px header (0px mini-masthead per CD-WF5-04) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px.
+      controlsHeightPx = 166;
+      verticalGaps = 16 + 2 + Math.max(0, 6 - safeBottom);
+    } else if (viewportHeight >= 680) {
+      // 680-739px: 48px header + 184px art=1 controls + 10px bottom pad + 18px gaps = 260px.
+      controlsHeightPx = 184;
+      verticalGaps = 18 + Math.max(0, 10 - safeBottom);
+    } else {
+      // <680px compact mobile: 48px header + 142px Action+5+5 Pad + 16px gaps = 206px.
+      controlsHeightPx = 142;
+      verticalGaps = 16;
+    }
     availBoardW = usableW - sideMargin * 2;
     availBoardH = usableH - headerHeightPx - controlsHeightPx - verticalGaps;
     if (usableH < EMERGENCY_SPLIT_HEIGHT_PX) {
@@ -226,7 +239,10 @@ export function computeBoardLayoutMetrics(input = {}) {
   // Compute live spareH and dynamic Hint docking on stacked layouts (Band 3 & Band 4).
   if (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || breakpoint === BREAKPOINTS.TABLET_PORTRAIT) {
     spareH = Math.max(0, Math.floor(availBoardH - boardPx));
-    hintDockMode = spareH >= INLINE_HINT_MIN_SPARE_H ? 'inline' : 'two_state';
+    const minInlineSpare = breakpoint === BREAKPOINTS.MOBILE_PORTRAIT
+      ? MOBILE_INLINE_HINT_MIN_SPARE_H
+      : INLINE_HINT_MIN_SPARE_H;
+    hintDockMode = spareH >= minInlineSpare ? 'inline' : 'two_state';
   } else {
     spareH = Math.max(0, Math.floor(availBoardH - boardPx));
   }

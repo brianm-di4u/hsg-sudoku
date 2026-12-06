@@ -231,7 +231,10 @@ export function createGameState(options = {}) {
 
   function syncAutoCheckErrors(s = getActiveSlot(), si = save.activeSlotIndex, { markIfActive = false, clearWhenOff = false } = {}) {
     if (!save.prefs.autoCheck || save.prefs.pureNewsprint) {
-      if (clearWhenOff) ui.proofreadErrors.fill(0);
+      if (clearWhenOff) {
+        ui.proofreadErrors.fill(0);
+        if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') clearConsult();
+      }
       return false;
     }
     ui.proofreadErrors.fill(0);
@@ -262,7 +265,7 @@ export function createGameState(options = {}) {
     const now = nowFn(), events = [], cf = visConflicts(s.grid, s.mode), hCnt = isVeinMode(s.mode) ? TH : CH;
     let emp = 0;
     for (let i = 0; i < N; i++) if (!s.grid[i]) emp++;
-    if (allowSweeps && !(save.prefs.pureNewsprint && !save.prefs.conflictFirst)) {
+    if (allowSweeps && !save.prefs.pureNewsprint) {
       for (let h = 0; h < hCnt; h++) {
         if (!pre.preC[h] && isHouseVisiblyComplete(s.grid, h, cf.cells) && now - sweepLast[h] >= BUDGETS.houseSweepCooldownMs) {
           sweepLast[h] = now;
@@ -343,6 +346,22 @@ export function createGameState(options = {}) {
     const ct = detectObservableContradictions(s.grid, s.mode, s.hintEliminatedMask);
     if (ct?.cells?.length) return pick(ct.cells[0], ct.stage0Kind || 'contradiction');
     return { ok: false, reason: 'no_clashes' };
+  }
+
+  function syncLiveStreaks() {
+    const ref = todayKey();
+    for (const k of ['classic', 'vein']) {
+      const l = save.ledgers[k];
+      if (!l) continue;
+      const dates = new Set(Object.keys(l.dailyCompleted || {}));
+      for (const lk of Object.keys(l.dailyFirstFinishLock || {})) {
+        const dk = lk.split('|')[0];
+        if (dk) dates.add(dk);
+      }
+      const st = computeDailyStreak(Array.from(dates), ref);
+      l.currentStreak = st.currentStreak;
+      if (st.lastCompletedDateKey && !l.lastCompletedDateKey) l.lastCompletedDateKey = st.lastCompletedDateKey;
+    }
   }
 
   function syncRig() {
@@ -541,7 +560,7 @@ export function createGameState(options = {}) {
     return { ok: true, slot: s, attemptFlag: { ...f } };
   }
 
-  const pendingHandlers = { openDaily, openFreeIssue, openIntroAlpha, restartIssue, proofreadBoard, rewindToLastClean };
+  const pendingHandlers = { openDaily, openFreeIssue, openIntroAlpha, restartIssue, requestHint, proofreadBoard, rewindToLastClean };
 
   function confirmPendingAction() {
     const pl = ui.pendingActionPayload;
@@ -611,6 +630,7 @@ export function createGameState(options = {}) {
       }
     }
     f.everSolved = true; f.updatedAt = now;
+    syncLiveStreaks();
 
     let clip = null;
     if (!f.clippingClaimed && !save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId)) {
@@ -736,7 +756,7 @@ export function createGameState(options = {}) {
     return { ok: true, noop: true };
   }
 
-  function requestHint() {
+  function requestHint({ confirmed = false } = {}) {
     const s = getActiveSlot();
     if (!s || s.solved) return { ok: false, reason: 'inactive' };
     flushWallClockTimer();
@@ -748,6 +768,14 @@ export function createGameState(options = {}) {
       ui.activeHint = { stage: 0, hint, countedExplain: false };
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint, suggestProofread: hint.stage0Kind === 'no_logical_step' };
       return { ok: true, stage: 0, cleanInkSafe: true, hint };
+    }
+    if (s.pureNewsprintEligible && s.nudgesUsed === 0 && s.hintsUsed === 0 && !confirmed) {
+      return setPending({
+        kind: 'hint_pure_newsprint',
+        message: 'Use a Smart Hint? This waives your Pure Newsprint & Clean Ink honor seals for this edition.',
+        keepLabel: 'Keep Pure',
+        confirmLabel: 'Show Hint',
+      }, 'requestHint', {});
     }
     if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); }
     markAssisted(s);
@@ -852,7 +880,10 @@ export function createGameState(options = {}) {
       if (s.smudges[i] !== 1) sCh.push({ cell: i, prev: s.smudges[i], next: 1 });
       s.grid[i] = 0; s.smudges[i] = 1; ui.proofreadErrors[i] = 0;
     }
-    if (!gCh.length) return { ok: false, reason: 'no_marked_errors' };
+    if (!gCh.length) {
+      if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') ui.consultDock = { ...IDLE_DOCK };
+      return { ok: false, reason: 'no_marked_errors' };
+    }
     const eCh = clearElimMask(s);
     s.moveCount += 1; s.updatedAt = nowFn();
     pushUndo(s, { k: 'c', g: gCh, s: sCh, e: eCh });
@@ -968,7 +999,11 @@ export function createGameState(options = {}) {
     if ('pureNewsprint' in patch) {
       const prevPN = p.pureNewsprint, nextPN = Boolean(patch.pureNewsprint);
       p.pureNewsprint = nextPN;
-      if (nextPN) { p.autoCheck = false; ui.proofreadErrors.fill(0); }
+      if (nextPN) {
+        p.autoCheck = false;
+        ui.proofreadErrors.fill(0);
+        if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') clearConsult();
+      }
       if (s && !s.solved) {
         if (!prevPN && nextPN) {
           const bake = [];
@@ -1037,12 +1072,12 @@ export function createGameState(options = {}) {
     startTimer();
   }
 
-  function setDateKey(dk) { overrideDateKey = dk; }
+  function setDateKey(dk) { overrideDateKey = dk; syncLiveStreaks(); }
 
   function handleStorageEvent(ev) {
     const res = saveManager.handleStorageEvent(ev, save, todayKey());
     if (res?.doc) {
-      save = res.doc; syncRig();
+      save = res.doc; syncLiveStreaks(); syncRig();
       syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
     }
     return res;
@@ -1051,7 +1086,7 @@ export function createGameState(options = {}) {
   function resolveTabConflict(choice) {
     const nextDoc = saveManager.resolveTabConflict(choice, save, todayKey());
     if (nextDoc) {
-      save = nextDoc; rtCache[0] = rtCache[1] = rtCache[2] = null; syncRig();
+      save = nextDoc; rtCache[0] = rtCache[1] = rtCache[2] = null; syncLiveStreaks(); syncRig();
       syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
     }
     return { ok: true, choice };
@@ -1117,6 +1152,7 @@ export function createGameState(options = {}) {
 
   function getState() {
     flushWallClockTimer();
+    syncLiveStreaks();
     const s = getActiveSlot(), rt = s ? ensureRt(save.activeSlotIndex) : null, p = save.prefs;
     const saveStatus = saveManager.getStatus(), zU = new Uint8Array(N);
     const cf = s ? visConflicts(s.grid, s.mode) : { cells: zU, pairs: [], count: 0 };
@@ -1159,6 +1195,7 @@ export function createGameState(options = {}) {
     };
   }
 
+  syncLiveStreaks();
   syncRig();
   syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex);
 

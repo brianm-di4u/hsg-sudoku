@@ -32,8 +32,8 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Check facts and pipeline hygiene
-        run: npm run facts && npm run check
+      - name: Verify 513-seed puzzle bank (DLX uniqueness, True Vein Necessity & solver parity)
+        run: npm run sim
       - name: Test
         run: npm test -- --no-gallery --milestone ci
       - name: Upload screenshots and report

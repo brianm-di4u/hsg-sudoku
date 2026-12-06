@@ -572,3 +572,39 @@ test('W3-S3-02: art-loader.js enforces ?art=0 SVG fallback, 0 B veranda firewall
   assert.equal(loader2.isInitialArtSettled(), true, 'Lazy Scrapbook woodcut must never block isIdle()');
   loader2.destroy();
 });
+
+test('W6-S6-01 (CD-WF6-35): clean-clone packArtDirectory --from-assets preserves hueAudit on minMeanSat plates & passes check-pipeline', async () => {
+  const { runPipelineChecks } = await import('../tools/check-pipeline.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-sudoku-cleanclone-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'src/core'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'assets'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'art-src'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), fs.readFileSync(path.join(ROOT, 'package.json')));
+    fs.writeFileSync(path.join(tmpDir, 'src/index.html'), '<!doctype html><html lang="en"><head><meta name="description" content="t"></head><body></body></html>\n');
+    fs.writeFileSync(path.join(tmpDir, 'src/main.js'), 'export const ok = 1;\n');
+    fs.writeFileSync(path.join(tmpDir, 'index.html'), '<!doctype html><html lang="en"><body>ok</body></html>\n');
+
+    // Copy ONLY packed assets/clip-*.webp (simulating git clone where gitignored art-src/painted/ is absent!)
+    const fullSpec = JSON.parse(fs.readFileSync(path.join(ROOT, 'art-src/art.json'), 'utf8'));
+    const clipItems = fullSpec.items.filter((i) => i.name.startsWith('clip-'));
+    assert.equal(clipItems.length, 4);
+    fs.writeFileSync(path.join(tmpDir, 'art-src/art.json'), `${JSON.stringify({ version: 4, items: clipItems }, null, 2)}\n`);
+    for (const it of clipItems) {
+      fs.copyFileSync(path.join(ROOT, 'assets', it.file), path.join(tmpDir, 'assets', it.file));
+    }
+
+    const packRes = await packArtDirectory(tmpDir, { fromAssets: true });
+    assert.equal(packRes.ok, true, 'clean-clone --from-assets pack must succeed');
+    for (const it of clipItems) {
+      const entry = packRes.manifest[it.name];
+      assert.ok(entry && entry.hueAudit && typeof entry.hueAudit.meanSat === 'number',
+        `${it.name} must retain hueAudit under --from-assets (got ${JSON.stringify(entry)})`);
+      assert.ok(entry.hueAudit.meanSat >= it.minMeanSat, `${it.name} meanSat ${entry.hueAudit.meanSat} >= ${it.minMeanSat}`);
+    }
+    const pipeRes = runPipelineChecks(tmpDir);
+    assert.equal(pipeRes.ok, true, `clean-clone check-pipeline failed: ${pipeRes.failures.join('; ')}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

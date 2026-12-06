@@ -230,7 +230,7 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S6-04: --file-url 1:1 parity (0 fetch/CORS/taint, all 6 WebPs, Grenze Gotisch 700 & offline audio)',
+    name: 'W6-S6-04: --file-url 1:1 parity (0 fetch/CORS/taint, all 24 WebPs, Grenze Gotisch 700 & offline audio)',
     viewports: ['desktop', 'mobile'],
     fileUrl: true,
     initScript: fileUrlAuditInitScript,

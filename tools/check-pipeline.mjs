@@ -1289,7 +1289,30 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     Object.entries(radialWorst).map(([k, v]) => [k, Number(v.toFixed(3))]),
   );
 
-  // --- (6a) Wave-6 CSS & Active-Desk Chrome Invariants (CD-WF6-22, OD-W5-01:172, W6-S1-07, W6-S4-03, W6-S1-03) ---
+  // --- (6a) Wave-6/7/8 CSS, Canvas & Active-Desk Chrome Invariants (CD-WF6-22..35) ---
+  function extractBalancedBlocks(src, headerRe) {
+    const blocks = [];
+    const re = new RegExp(headerRe.source, headerRe.flags.includes('g') ? headerRe.flags : `${headerRe.flags}g`);
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const openIdx = src.indexOf('{', m.index);
+      if (openIdx < 0) continue;
+      let depth = 0;
+      let endIdx = -1;
+      for (let i = openIdx; i < src.length; i++) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') {
+          depth--;
+          if (depth === 0) { endIdx = i; break; }
+        }
+      }
+      if (endIdx > openIdx) {
+        blocks.push({ header: src.slice(m.index, openIdx).trim(), body: src.slice(openIdx + 1, endIdx) });
+      }
+    }
+    return blocks;
+  }
+
   const broadsheetCssPath = path.join(srcDir, 'styles', 'broadsheet.css');
   if (fs.existsSync(broadsheetCssPath)) {
     const cssSrc = fs.readFileSync(broadsheetCssPath, 'utf8');
@@ -1302,22 +1325,21 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         failures.push(`W6-S1-07 / OD-W5-01:172 violation: --font-masthead (Grenze Gotisch) declared below 24px (${pxMatch[0]})`);
       }
     }
-    // 2. No 4-sided raised brass bezel on .inert-ledger
-    const inertMatches = [...cssSrc.matchAll(/\.inert-ledger\s*\{([^}]*)\}/g)];
-    for (const im of inertMatches) {
-      if (/border\s*:\s*[1-9][^;]*var\(--brass-rim\)/i.test(im[1])) {
+    // 2. No 4-sided raised brass bezel on .inert-ledger (--br or --brass-rim)
+    for (const im of extractBalancedBlocks(cssSrc, /\.inert-ledger\s*\{/g)) {
+      if (/border\s*:\s*[1-9][^;]*var\(--(?:br|brass-rim)\)/i.test(im.body)) {
         failures.push('W6-S4-03 / CD-WF2-10 violation: .inert-ledger must not wear a 4-sided raised brass border');
       }
     }
     // 3. No whole-element opacity+brightness dimming on retired Cycles digit keycaps
-    const retiredArtMatch = cssSrc.match(/\[data-art="1"\][^{]*\.keycap-digit\.keycap--retired\s*\{([^}]*)\}/);
-    if (retiredArtMatch && /opacity\s*:\s*0?\.[0-8]/i.test(retiredArtMatch[1]) && /brightness\(/i.test(retiredArtMatch[1])) {
-      failures.push('W6-S4-01 / CD-WF6-22 violation: retired art-mode digit keycaps must not stack whole-element opacity + brightness() dimming');
+    for (const ret of extractBalancedBlocks(cssSrc, /\[data-art="1"\][^{]*\.keycap-digit\.keycap--retired\s*\{/g)) {
+      if (/opacity\s*:\s*0?\.[0-8]/i.test(ret.body) && /brightness\(/i.test(ret.body)) {
+        failures.push('W6-S4-01 / CD-WF6-22 violation: retired art-mode digit keycaps must not stack whole-element opacity + brightness() dimming');
+      }
     }
-    // 4. CD-WF6-25 / W6-S4-02: Muted slider must not dim whole container via opacity < 0.9, and [aria-checked="true"] must be styled in standard + forced-colors
-    const mutedSliderBlocks = [...cssSrc.matchAll(/\.pica-slider-wrap\[data-muted="true"\][^{]*\{([^}]*)\}/g)];
-    for (const ms of mutedSliderBlocks) {
-      const opMatch = ms[1].match(/opacity\s*:\s*(0?\.\d+)/i);
+    // 4. CD-WF6-25 / W6-S4-02: Muted slider balanced-brace check (zero container/child opacity < 0.9) + [aria-checked="true"] parity
+    for (const ms of extractBalancedBlocks(cssSrc, /\.pica-slider-wrap\[data-muted="true"\][^{]*\{/g)) {
+      const opMatch = ms.body.match(/opacity\s*:\s*(0?\.\d+)/i);
       if (opMatch && Number(opMatch[1]) < 0.9) {
         failures.push(`CD-WF6-25 / W6-S4-02 violation: .pica-slider-wrap[data-muted="true"] applies opacity:${opMatch[1]} < 0.9`);
       }
@@ -1325,17 +1347,46 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
     if (!/\.keycap\[aria-checked="true"\]/.test(cssSrc)) {
       failures.push('CD-WF6-25 / W6-S4-02 violation: missing .keycap[aria-checked="true"] styling in broadsheet.css');
     }
-    const forcedColorsIdx = cssSrc.indexOf('forced-colors:active') >= 0
-      ? cssSrc.indexOf('forced-colors:active')
-      : cssSrc.indexOf('forced-colors: active');
-    if (forcedColorsIdx >= 0 && !/aria-checked="true"/.test(cssSrc.slice(forcedColorsIdx))) {
+    const forcedBlocks = extractBalancedBlocks(cssSrc, /@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{/gi);
+    if (forcedBlocks.length > 0 && !forcedBlocks.some((b) => /aria-checked="true"/.test(b.body))) {
       failures.push('CD-WF6-25 / W6-S4-02 violation: @media (forced-colors: active) missing [aria-checked="true"] parity');
     }
-    // 5. CD-WF6-30 / W6-S6-01: No CSS tabletop url() background rules on mobile_landscape
-    const mobileLandMatches = [...cssSrc.matchAll(/@media[^{]*max-height\s*:\s*520px[^{]*\{([\s\S]*?\n\})/g)];
-    for (const ml of mobileLandMatches) {
-      if (/url\([^)]*(?:veranda-table|table-walnut-night)\.webp/i.test(ml[1])) {
+    // 5. CD-WF6-30 / CD-WF6-33: No CSS tabletop WebP url() or hardcoded #261810 Daylight surround on mobile_landscape
+    const mobileLandBlocks = [
+      ...extractBalancedBlocks(cssSrc, /\[data-bp="mobile_landscape"\][^{]*\{/g),
+      ...extractBalancedBlocks(cssSrc, /@media[^{]*max-height\s*:\s*5[24]0px[^{]*\{/gi),
+    ];
+    for (const ml of mobileLandBlocks) {
+      if (/url\([^)]*(?:veranda-table|table-walnut-night)\.webp/i.test(ml.body)) {
         failures.push('CD-WF6-30 / W6-S6-01 violation: mobile_landscape CSS must not bind desktop tabletop WebP url() backgrounds');
+      }
+      if (/#261810\b/i.test(ml.body)) {
+        failures.push('CD-WF6-33 / W6-S4-02 violation: mobile_landscape CSS must not hardcode dark walnut #261810 surround (use var(--tbl))');
+      }
+    }
+    // 6. CD-WF6-31 / CD-WF5-04: No active-mobile .desktop-masthead-band on mobile_portrait, and no bare-px Large Print override in mobile #consult-dock
+    for (const mp of extractBalancedBlocks(cssSrc, /\[data-bp="mobile_portrait"\][^{]*\{/g)) {
+      for (const band of extractBalancedBlocks(mp.body, /\.desktop-masthead-band\s*\{/g)) {
+        if (/display\s*:\s*(?:flex|block|grid)/i.test(band.body)) {
+          failures.push('CD-WF6-31 / CD-WF5-04 violation: .desktop-masthead-band must not be displayed on mobile_portrait');
+        }
+      }
+      for (const cd of extractBalancedBlocks(mp.body, /#consult-dock[^{]*\{/g)) {
+        const bareFont = cd.body.match(/font-size\s*:\s*(\d+(?:\.\d+)?)px(?![^;]*var\(--fs\))/i);
+        if (bareFont) {
+          failures.push(`CD-WF6-31 / W6-P-N04 violation: mobile_portrait #consult-dock hardcodes bare font-size:${bareFont[1]}px without var(--fs)`);
+        }
+      }
+    }
+  }
+  // 7. CD-WF6-33 / W6-S4-04: Zero raw hex color literals inside drawMAlphaRimOnCtx() in broadsheet-canvas.js
+  const canvasJsPath = path.join(srcDir, 'render', 'broadsheet-canvas.js');
+  if (fs.existsSync(canvasJsPath)) {
+    const cvSrc = fs.readFileSync(canvasJsPath, 'utf8');
+    for (const fn of extractBalancedBlocks(cvSrc, /function\s+drawMAlphaRimOnCtx\s*\([^)]*\)\s*\{/g)) {
+      const hexHit = fn.body.match(/#[0-9a-fA-F]{3,8}\b/);
+      if (hexHit) {
+        failures.push(`CD-WF6-33 / W6-S4-04 violation: drawMAlphaRimOnCtx() contains hardcoded hex ${hexHit[0]} (use pure palette strokeColor)`);
       }
     }
   }

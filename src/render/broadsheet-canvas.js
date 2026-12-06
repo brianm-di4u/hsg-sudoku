@@ -82,7 +82,7 @@ export function computeSubCellMarksGeometry(cellCss, opts = {}) {
   const hatchY0 = g.proofreadPeakY + g.proofreadLegH + 1.1;
   return {
     cellCss: c, radial: g,
-    mAlpha: { haloEnd: g.haloEnd, mOut: g.mOut, bevel: g.bevel, rimBand: g.mOut - g.haloEnd, pocketOrigin: g.haloEnd + 0.15, pocketLeg: M.max(1.2, g.bevel - 0.75), intactWalls: true },
+    mAlpha: { haloEnd: g.haloEnd, mOut: g.mOut, bevel: g.bevel, rimBand: g.mOut - g.haloEnd, pocketOrigin: g.haloEnd + 0.15, pocketLeg: M.max(2.0, g.bevel - 0.15), intactWalls: true },
     hintBrackets: { outer: hintOuter, inner: hintInner, strokeW: hintStrokeW, xLeftCenter: hintOuter + hintStrokeW * 0.5, xRightCenter: c - hintOuter - hintStrokeW * 0.5, yTop: c * 0.18, yBot: c * 0.82, armLen: M.max(1.5, hintStrokeW * 1.4) },
     conflict: { cx: c * 0.5, cy: c * 0.5, rx: g.conflictRadius, ry: g.conflictRadius, strokeW: g.conflictStrokeW, notchLeftX: c * 0.5 - 1.4, notchRightX: c * 0.5 + 1.4, notchY0, notchY1: notchY0 + 2.4 },
     proofread: {
@@ -422,7 +422,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function isCellInHintSpotlight(cellIdx, hint) {
     if (!hint) return false;
-    if (hint.stage >= 2 && (hint.proofCells?.includes(cellIdx) || hint.targetCells?.includes(cellIdx))) return true;
+    if ((hint.stage === 0 || hint.stage >= 2) && (hint.proofCells?.includes(cellIdx) || hint.targetCells?.includes(cellIdx))) return true;
     if (hint.houses?.length > 0) {
       for (let i = 0; i < hint.houses.length; i++) {
         const h = HOUSES[hint.houses[i]];
@@ -437,7 +437,9 @@ export function createBroadsheetCanvas(options = {}) {
     if (!boardState) return 'cell_bg';
     const veinOn = isVeinMode(boardState.mode), isVein = veinOn && IS_VEIN_CELL[cellIdx] === 1;
     const hint = boardState.activeHint;
-    if (hint && hint.stage >= 1 && hint.stage <= 2) return isCellInHintSpotlight(cellIdx, hint) ? 'cell_hint_spot' : 'cell_hint_dim';
+    if (hint && ((hint.stage >= 1 && hint.stage <= 2) || (hint.stage === 0 && hint.houses?.length > 0))) {
+      return isCellInHintSpotlight(cellIdx, hint) ? 'cell_hint_spot' : 'cell_hint_dim';
+    }
     if (rig.pureNewsprint || isBoardSolved(boardState)) return isVein ? 'cell_vein' : 'cell_bg';
     const sel = boardState.selectedCell ?? -1, selDigit = validCell(sel) ? (boardState.grid[sel] | 0) : 0;
     const matchDigit = (boardState.digitFirstLocked | 0) > 0 ? (boardState.digitFirstLocked | 0) : selDigit;
@@ -454,7 +456,6 @@ export function createBroadsheetCanvas(options = {}) {
 
   function drawMAlphaRimOnCtx(ctx, ox, oy, isCenterHub, strokeColor) {
     const g = metrics.radial, c = metrics.cellCss, style = computeMAlphaRimStyle(c, dprOf(), rig.highContrast);
-    const brassSurvey = rig.theme === 'night_lamp' ? '#C9A86A' : '#8A6D3B';
     ctx.save();
     ctx.strokeStyle = ctx.fillStyle = strokeColor; ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
     if (style.mode === 'hc_solid') {
@@ -467,19 +468,13 @@ export function createBroadsheetCanvas(options = {}) {
       appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + (g.mOut - g.haloEnd) * 0.5, g.bevel);
       ctx.stroke();
     } else {
-      ctx.lineWidth = M.max(style.outerW, 0.62); ctx.beginPath();
-      appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + 0.3, g.bevel); ctx.stroke();
-      ctx.strokeStyle = rig.forcedColors ? strokeColor : brassSurvey;
-      ctx.lineWidth = M.max(style.innerW, 0.42); ctx.beginPath();
-      appendChamferSubpath(ctx, ox, oy, c, g.mOut - 0.21, M.max(1.8, g.bevel - 0.35)); ctx.stroke();
-      if (!rig.forcedColors) {
-        ctx.strokeStyle = brassSurvey; ctx.lineWidth = 0.65; ctx.beginPath();
-        forCorners(ox, oy, c, g.haloEnd + 0.2 + g.bevel * 0.5, (mx, my, sx, sy) => { ctx.moveTo(mx, my); ctx.lineTo(mx - sx * 1.05, my - sy * 1.05); });
-        ctx.stroke();
-      }
+      ctx.lineWidth = style.outerW; ctx.beginPath();
+      appendChamferSubpath(ctx, ox, oy, c, g.haloEnd + style.outerW * 0.5, g.bevel); ctx.stroke();
+      ctx.lineWidth = style.innerW; ctx.beginPath();
+      appendChamferSubpath(ctx, ox, oy, c, g.mOut - style.innerW * 0.5, M.max(1.8, g.bevel - 0.35)); ctx.stroke();
     }
     if (isCenterHub) {
-      drawCenterHubPockets(ctx, ox, oy, c, g.haloEnd + 0.15, M.max(1.2, g.bevel - 0.75), strokeColor, !rig.highContrast && !rig.forcedColors ? brassSurvey : null);
+      drawCenterHubPockets(ctx, ox, oy, c, g.haloEnd + 0.15, M.max(2.0, g.bevel - 0.15), strokeColor, null);
     }
     ctx.restore();
   }
@@ -747,7 +742,7 @@ export function createBroadsheetCanvas(options = {}) {
     }
     if (sel === M_ALPHA_CENTER_CELL) {
       const g = metrics.radial;
-      drawCenterHubPockets(ctx, cellX(sel), cellY(sel), c, g.haloEnd + 0.15, M.max(1.5, g.bevel - 0.55), colors.veinFocus, null);
+      drawCenterHubPockets(ctx, cellX(sel), cellY(sel), c, g.haloEnd + 0.15, M.max(2.0, g.bevel - 0.15), colors.veinFocus, null);
     }
     ctx.restore(); countDraw();
   }
@@ -802,21 +797,27 @@ export function createBroadsheetCanvas(options = {}) {
     }
 
     const hint = boardState.activeHint;
-    if (hint && hint.stage >= 2) {
-      const bracketCells = hint.proofCells?.length ? hint.proofCells : (hint.targetCells || []);
+    if (hint && (hint.stage === 0 || hint.stage >= 2)) {
+      const isStage0 = hint.stage === 0;
+      const bracketCells = isStage0
+        ? (hint.targetCells?.length ? hint.targetCells : (hint.proofCells || []))
+        : (hint.proofCells?.length ? hint.proofCells : (hint.targetCells || []));
       if (bracketCells.length) {
         const sV = computeSubCellMarksGeometry(c, { isVein: true }).hintBrackets;
         const sC = computeSubCellMarksGeometry(c, { isVein: false }).hintBrackets;
-        ctx.save(); ctx.strokeStyle = colors.hintColor; ctx.lineCap = 'butt'; ctx.lineWidth = sV.strokeW; ctx.beginPath();
+        const isStage0Contradiction = isStage0 && typeof hint.stage0Kind === 'string' && hint.stage0Kind.startsWith('contradiction');
+        ctx.save(); ctx.strokeStyle = isStage0Contradiction ? colors.conflictColor : colors.hintColor; ctx.lineCap = 'butt'; ctx.lineWidth = sV.strokeW; ctx.beginPath();
         for (let i = 0; i < bracketCells.length; i++) {
-          const idx = bracketCells[i], hb = veinOn && IS_VEIN_CELL[idx] === 1 ? sV : sC;
+          const idx = bracketCells[i];
+          if (!validCell(idx)) continue;
+          const hb = veinOn && IS_VEIN_CELL[idx] === 1 ? sV : sC;
           const ox = cellX(idx), oy = cellY(idx), xL = ox + hb.xLeftCenter, xR = ox + hb.xRightCenter, yT = oy + hb.yTop, yB = oy + hb.yBot;
           ctx.moveTo(xL + hb.armLen, yT); ctx.lineTo(xL, yT); ctx.lineTo(xL, yB); ctx.lineTo(xL + hb.armLen, yB);
           ctx.moveTo(xR - hb.armLen, yT); ctx.lineTo(xR, yT); ctx.lineTo(xR, yB); ctx.lineTo(xR - hb.armLen, yB);
         }
         ctx.stroke(); countDraw(); ctx.restore();
       }
-      if (hint.overlayNotes?.length) {
+      if (!isStage0 && hint.overlayNotes?.length) {
         ctx.save();
         const single = hint.overlayNotes.length === 1 ? hint.overlayNotes[0] : null;
         const sMask = single ? ((single.mask || 0) & 0x1ff) : 0;
@@ -1154,9 +1155,20 @@ export function createBroadsheetCanvas(options = {}) {
     if (el >= peerPulseState.durationMs || el < 0) { peerPulseState.active = false; peerPulseState.count = 0; return 0; }
     const alpha = rig.reducedMotion ? 0.65 : M.sin(M.PI * (el / peerPulseState.durationMs)) * 0.85;
     if (alpha <= 0.01) return 1;
-    const c = metrics.cellCss, inset = metrics.radial.haloEnd + 0.75;
-    ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = colors.proofreadColor; ctx.lineWidth = 2; ctx.beginPath();
-    for (let i = 0; i < peerPulseState.count; i++) if (validCell(peerPulseState.cells[i])) ctx.rect(cellX(peerPulseState.cells[i]) + inset, cellY(peerPulseState.cells[i]) + inset, c - inset * 2, c - inset * 2);
+    const c = metrics.cellCss, g = metrics.radial, lw = 1.6;
+    const veinOn = Boolean(boardState && isVeinMode(boardState.mode));
+    const rim = veinOn ? computeMAlphaRimStyle(c, dprOf(), rig.highContrast) : null;
+    const vInset = rim ? rim.innerBound + 0.55 + lw * 0.5 : g.mOut + 0.55 + lw * 0.5;
+    const vBevel = rim ? M.max(1.5, rim.bevel - 0.35) : 0;
+    const cInset = g.mOut + 0.55 + lw * 0.5;
+    ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = colors.conflictColor; ctx.lineWidth = lw; ctx.beginPath();
+    for (let i = 0; i < peerPulseState.count; i++) {
+      const idx = peerPulseState.cells[i];
+      if (!validCell(idx)) continue;
+      const ox = cellX(idx), oy = cellY(idx);
+      if (veinOn && IS_VEIN_CELL[idx] === 1) appendChamferSubpath(ctx, ox, oy, c, vInset, vBevel);
+      else ctx.rect(ox + cInset, oy + cInset, c - cInset * 2, c - cInset * 2);
+    }
     ctx.stroke(); ctx.restore(); countDraw();
     return 1;
   }
@@ -1256,7 +1268,7 @@ export function createBroadsheetCanvas(options = {}) {
     }
 
     const ah = nextState?.activeHint;
-    const hintKey = ah ? `${ah.stage}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
+    const hintKey = ah ? `${ah.stage}:${ah.stage0Kind || ''}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
     const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${hintKey}|${nextState?.puzzleInstanceId}`;
 
     if (!opts.forceRebuild && !offscreenCaches.isFullBoardDirty() && nextSettledKey === lastSettledKey) {
@@ -1391,6 +1403,13 @@ export function createBroadsheetCanvas(options = {}) {
     if (!opts.noStartLoop) startLoop();
   }
 
+  function cancelSweep(kind) {
+    let hit = false;
+    for (let i = 0; i < sweepPool.length; i++) if (sweepPool[i].active && (!kind || sweepPool[i].kind === kind)) { sweepPool[i].active = false; hit = true; }
+    if (hit && !hasActiveVisuals()) { stopLoop(); renderAt(rig.animClockMs); }
+    return hit;
+  }
+
   function triggerVeinArc(cellA, cellB, kind, startMs, opts = {}) {
     if (CELL_ROW[cellA] === CELL_ROW[cellB] || CELL_COL[cellA] === CELL_COL[cellB]) return false;
     Object.assign(pickFreeOrFirst(veinArcPool), { active: true, cellA, cellB, kind: kind || 'conflict', startMs, durationMs: VEIN_ARC_DURATION_MS });
@@ -1441,7 +1460,7 @@ export function createBroadsheetCanvas(options = {}) {
     releaseBuffers, repaintCell, repaintCells, rebuildSettledCache, notifyFontLoaded, renderAt,
     enqueueStroke, enqueueNote, triggerErase, triggerGivenRefusal,
     triggerBlockingPeerPulse, triggerPeerPulse: triggerBlockingPeerPulse,
-    triggerSweep, triggerVeinArc, triggerVictoryStamp,
+    triggerSweep, cancelSweep, triggerVeinArc, triggerVictoryStamp,
     settleVictoryToRibbon: () => { victoryState.active = false; evictVictoryStamp(); renderAt(rig.animClockMs); },
     getVictoryStampRect, flushToSettled, abortAllPools, isIdle: () => !hasActiveVisuals(), perfStats, dispose,
   };

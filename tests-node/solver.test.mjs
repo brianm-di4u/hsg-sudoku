@@ -497,20 +497,20 @@ test('W6-S3-04: T4 Classic & Vein techniques (XY/XYZ/W-Wing, Swordfish, Empty Re
   assert.equal(sVSCWrap.technique, 'vein_simple_coloring');
   assert.equal(sVSCWrap.tier, 4);
   assert.equal(sVSCWrap.usesVein, true);
+  assert.equal(sVSCWrap.colorRule, 'wrap');
+  assert.equal(sVSCWrap.proofCells.length, 3);
+  assert.ok(sVSCWrap.houses.includes(1) && sVSCWrap.houses.includes(13) && sVSCWrap.houses.includes(VEIN_HOUSE_INDEX));
   assert.ok(sVSCWrap.eliminations.some((e) => e.cell === cellIndex(1, 1) && e.mask === DIGIT_BIT[9]));
   assert.ok(sVSCWrap.eliminations.some((e) => e.cell === cellIndex(4, 4) && e.mask === DIGIT_BIT[9]));
 
-  // Vein-Bridged Simple Coloring Color Trap (non-collinear M_alpha conjugate pair {(1,1),(2,7)} -> (1,7) loses 9)
-  const ovVSC = {};
+  // W6-S3-01 (CD-WF6-32): 1-link (dist === 1, 2-cell) non-collinear M_alpha conjugate pair must NOT fire Tier-4 vein_simple_coloring!
+  const ovVSC1 = {};
   for (const vc of M_ALPHA_CELLS_SORTED) {
-    ovVSC[vc] = (vc === cellIndex(1, 1) || vc === cellIndex(2, 7)) ? ALL_DIGITS_MASK : no9;
+    ovVSC1[vc] = (vc === cellIndex(1, 1) || vc === cellIndex(2, 7)) ? ALL_DIGITS_MASK : no9;
   }
-  const fVSC = makeCandidateFixture(ovVSC);
-  const sVSC = findNextStep(fVSC.grid, 'vein', fVSC.elim);
-  assert.equal(sVSC.technique, 'vein_simple_coloring');
-  assert.equal(sVSC.tier, 4);
-  assert.equal(sVSC.usesVein, true);
-  assert.ok(sVSC.eliminations.some((e) => e.cell === cellIndex(1, 7) && e.mask === DIGIT_BIT[9]));
+  const fVSC1 = makeCandidateFixture(ovVSC1);
+  const sVSC1 = findNextStep(fVSC1.grid, 'vein', fVSC1.elim);
+  assert.equal(sVSC1, null, 'W6-S3-01: 1-link (dist === 1) 2-cell conjugate pair must NOT be graded as Tier-4 vein_simple_coloring');
 
   // Vein-Bridged Simple Coloring 4-link Color Wrap:
   //   c0: (0,0)==(6,0) [1], r6: (6,0)==(6,1) [2], M_alpha: (6,1)==(3,6) [3], c6: (3,6)==(0,6) [4]
@@ -1420,4 +1420,172 @@ test('W6-S3-05: Curated vein/expert bank enforces cruxProgress>=0.25, maxVeinTie
   assert.ok(sf >= 4 && er >= 8 && sfOrEr >= 12, `vein/expert requires richer Swordfish/ER (sf=${sf}, er=${er}, combined=${sfOrEr})`);
   assert.ok(wings >= 48, `vein/expert requires strong Wing representation >= 48/64 (got ${wings})`);
   assert.ok(t4Seen.size >= 8, `vein/expert requires >= 8 distinct T4 techniques (got ${t4Seen.size})`);
+});
+
+// ============================================================================
+// Wave-8 Regression Tests (W6-S3-01, W6-S3-04, W6-S3-06)
+// ============================================================================
+
+test('W6-S3-01 (CD-WF6-32): Classic & Vein Simple Coloring enforce dist>=2 (proof>=3), emit BFS chain houses & <=155c Wrap/Trap prose', () => {
+  const no9 = maskOf(1, 2, 3, 4, 5, 6, 7, 8);
+
+  // 1. Classic 3-link Color Trap (Box 1 -> Row 2 -> Column 6): (0,0)==(1,2)==(1,5)==(6,5) -> eliminates 9 from (6,0)
+  const ovClassicTrap = {};
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) ovClassicTrap[cellIndex(r, c)] = no9;
+  for (let c = 0; c < 9; c++) ovClassicTrap[cellIndex(1, c)] = no9;
+  for (let r = 0; r < 9; r++) ovClassicTrap[cellIndex(r, 5)] = no9;
+  for (const [r, c] of [[0, 0], [1, 2], [1, 5], [6, 5]]) ovClassicTrap[cellIndex(r, c)] = ALL_DIGITS_MASK;
+  const fCT = makeCandidateFixture(ovClassicTrap);
+  const hCT = getSmartHint({ grid: fCT.grid, hintEliminatedMask: fCT.elim, mode: 'classic' });
+  assert.equal(hCT.stage0Kind, 'ok');
+  assert.equal(hCT.technique, 'simple_coloring');
+  assert.equal(hCT.colorRule, 'trap');
+  assert.equal(hCT.proofCells.length, 4);
+  assert.deepEqual(hCT.houses, [18, 1, 14], 'Classic Color Trap must report exact BFS chain houses [Box 1, Row 2, Col 6]');
+  assert.match(hCT.stage2.explainText, /Color Trap/);
+  assert.match(hCT.stage2.explainText, /Box 1/);
+  assert.match(hCT.stage2.explainText, /Row 2/);
+  assert.match(hCT.stage2.explainText, /Column 6/);
+  assert.ok(hCT.stage2.explainText.length <= 155, `Classic Color Trap prose >155c: ${hCT.stage2.explainText}`);
+
+  // 2. Vein 2-link Color Wrap: r1 (1,1)==(1,4) & c4 (1,4)==(4,4), endpoints clash via Thermal Vein
+  const ovVW = {};
+  for (let c = 0; c < 9; c++) ovVW[cellIndex(1, c)] = (c === 1 || c === 4) ? ALL_DIGITS_MASK : no9;
+  for (let r = 0; r < 9; r++) ovVW[cellIndex(r, 4)] = (r === 1 || r === 4) ? ALL_DIGITS_MASK : no9;
+  const fVW = makeCandidateFixture(ovVW);
+  const hVW = getSmartHint({ grid: fVW.grid, hintEliminatedMask: fVW.elim, mode: 'vein' });
+  assert.equal(hVW.stage0Kind, 'ok');
+  assert.equal(hVW.technique, 'vein_simple_coloring');
+  assert.equal(hVW.colorRule, 'wrap');
+  assert.equal(hVW.proofCells.length, 3);
+  assert.deepEqual(hVW.houses, [1, 13, VEIN_HOUSE_INDEX], 'Vein Color Wrap must report BFS chain houses + Thermal Vein');
+  assert.match(hVW.stage2.explainText, /Color Wrap/);
+  assert.match(hVW.stage2.explainText, /Row 2/);
+  assert.match(hVW.stage2.explainText, /Column 5/);
+  assert.match(hVW.stage2.explainText, /Thermal Vein/);
+  assert.ok(hVW.stage2.explainText.length <= 155, `Vein Color Wrap prose >155c: ${hVW.stage2.explainText}`);
+
+  // 3. Exhaustive bank sweep across all 64 classic/expert & 64 vein/expert seeds
+  let seenClassicSC = 0;
+  let seenVeinSC = 0;
+  for (const mode of ['classic', 'vein']) {
+    for (let i = 0; i < 64; i++) {
+      const g = decodeBankSeed(mode, 'expert', i);
+      const notes = new Uint16Array(81);
+      const elim = new Uint16Array(81);
+      for (let st = 0; st < 400; st++) {
+        let emp = 0;
+        for (let k = 0; k < 81; k++) if (g[k] === 0) emp++;
+        if (emp === 0) break;
+        const h = getSmartHint({ grid: g, manualNotes: notes, hintEliminatedMask: elim, mode });
+        assert.equal(h.stage0Kind, 'ok');
+        if (h.technique === 'simple_coloring' || h.technique === 'vein_simple_coloring') {
+          if (h.technique === 'simple_coloring') seenClassicSC++;
+          else seenVeinSC++;
+          assert.ok(h.proofCells.length >= 3, `${mode}/expert#${i} ${h.technique} had proofCells.length=${h.proofCells.length} < 3`);
+          assert.ok(h.houses.length >= 2, `${mode}/expert#${i} ${h.technique} missing BFS chain houses: ${JSON.stringify(h.houses)}`);
+          assert.equal(new Set(h.houses).size, h.houses.length, 'BFS chain houses must be deduplicated');
+          if (h.technique === 'vein_simple_coloring') {
+            assert.ok(h.houses.includes(VEIN_HOUSE_INDEX), 'vein_simple_coloring must include Thermal Vein house');
+          }
+          assert.ok(h.colorRule === 'wrap' || h.colorRule === 'trap');
+          assert.match(h.stage2.explainText, /Color (Wrap|Trap)/);
+          assert.ok(h.stage2.explainText.length <= 155, `Coloring prose >155c: ${h.stage2.explainText}`);
+        }
+        applyHintStep({ grid: g, manualNotes: notes, hintEliminatedMask: elim, hint: h, pureNewsprint: false });
+      }
+    }
+  }
+  assert.ok(seenClassicSC >= 1 && seenVeinSC >= 1, `Expected real bank coloring firings (classic=${seenClassicSC}, vein=${seenVeinSC})`);
+});
+
+test('W6-S3-06: Standard-mode detectStaleManualNotes preserves R7 peer-hidden manual notes while stripping hint-eliminated digits', () => {
+  // Cell 0 is empty; peer cell 1 holds digit 4 (so note 4 in cell 0 is R7 peer-hidden).
+  // hintEliminatedMask[0] blocks digit 1 (visibly obsolete), while digit 7 is legal and visible.
+  const grid = new Uint8Array(81);
+  grid[1] = 4;
+  const elim = new Uint16Array(81);
+  elim[0] = DIGIT_BIT[1];
+  const notes = new Uint16Array(81);
+  notes[0] = maskOf(1, 4); // dHint=1 (visibly obsolete), dPeer=4 (R7 peer-hidden)
+
+  const stale = detectStaleManualNotes(grid, notes, 'classic', elim, null, false);
+  assert.ok(stale !== null && stale.stage0Kind === 'stale_notes');
+  assert.equal(stale.repairs.length, 1);
+  assert.equal(stale.repairs[0].cell, 0);
+  assert.equal(stale.repairs[0].newMask, DIGIT_BIT[4], 'Standard repair must preserve R7 peer-hidden digit 4');
+  assert.equal(stale.repairs[0].removedMask, DIGIT_BIT[1], 'Standard repair must strip ONLY hint-eliminated digit 1');
+  assert.equal(stale.repairs[0].addedMask, 0);
+
+  const delta = applyHintStep({ grid, manualNotes: notes, hintEliminatedMask: elim, hint: stale, pureNewsprint: false });
+  assert.equal(delta.applied, true);
+  assert.equal(notes[0], DIGIT_BIT[4], 'R7 peer-hidden digit 4 survives Standard-mode Repair Blocking Notes');
+
+  // If peer cell 1 is later erased, digit 4 resurfaces cleanly under derivedValidMask!
+  grid[1] = 0;
+  assert.equal(notes[0] & derivedValidMask(grid, 0, 'classic'), DIGIT_BIT[4]);
+});
+
+test('W6-S3-02 (CD-WF6-32): Pure Newsprint detectStaleManualNotes scans strictly proofCells U targetCells with zero (+N more) truncation', () => {
+  // Construct a Classic Naked Pair {1,2} across two boxes at (0,0) & (0,4) eliminating {1,2} from the other 7 cells in Row 0.
+  const grid = new Uint8Array(81);
+  const elim = new Uint16Array(81);
+  elim[0] = ALL_DIGITS_MASK & ~maskOf(1, 2);
+  elim[4] = ALL_DIGITS_MASK & ~maskOf(1, 2);
+  // Place digit 9 at (1,0), (1,3), (1,6) so digit 9 is peer-blocked across ALL of Row 0 (cells 0..8) without creating any T1/T2 single/claiming!
+  // Actually simpler: mark digit 9 eliminated via hintEliminatedMask on (0,0..4) + (8,8)=80 while keeping 3..8 on Row 0!
+  for (const c of [0, 1, 2, 3, 4]) elim[c] |= DIGIT_BIT[9];
+  const step = findNextStep(grid, 'classic', elim);
+  assert.equal(step.technique, 'naked_pair');
+
+  // Case 1: Only unrelated cell (8,8) has a stale note (digit 9 eliminated by hintEliminatedMask[80]) -> getSmartHint returns Stage-1 directly!
+  elim[80] = DIGIT_BIT[9];
+  const notesOutsideOnly = new Uint16Array(81);
+  notesOutsideOnly[80] = DIGIT_BIT[9];
+  const hDirect = getSmartHint({ grid, manualNotes: notesOutsideOnly, hintEliminatedMask: elim, mode: 'classic', pureNewsprint: true });
+  assert.equal(hDirect.stage0Kind, 'ok', 'Unrelated stale note outside proofCells U targetCells must NOT block Stage-1 hint');
+  assert.equal(hDirect.technique, 'naked_pair');
+
+  // Case 2: 5 cells inside proofCells U targetCells PLUS unrelated cell 80 have stale notes ->
+  // lists ALL 5 proof/target cells without (+N more) truncation, excludes cell 80 from repairs!
+  const notesFive = new Uint16Array(81);
+  notesFive[80] = DIGIT_BIT[9]; // outside scope
+  for (const c of [0, 1, 2, 3, 4]) notesFive[c] = maskOf(9); // 9 is eliminated in all 5 proof/target cells
+  const hScoped = getSmartHint({ grid, manualNotes: notesFive, hintEliminatedMask: elim, mode: 'classic', pureNewsprint: true });
+  assert.equal(hScoped.kind, 'stage0');
+  assert.equal(hScoped.stage0Kind, 'stale_notes');
+  assert.deepEqual(hScoped.cells, [0, 1, 2, 3, 4], 'Only proof/target cells may be flagged/repaired');
+  assert.equal(hScoped.repairs.length, 5);
+  assert.doesNotMatch(hScoped.summary, /\(\+\d+ more\)/, 'Summary must list every affected proof/target cell without truncation');
+  for (let col = 1; col <= 5; col++) {
+    assert.ok(hScoped.summary.includes(`Row 1, Column ${col}`), `Summary must explicitly name Row 1, Column ${col}`);
+  }
+  applyHintStep({ grid, manualNotes: notesFive, hintEliminatedMask: elim, hint: hScoped, pureNewsprint: true });
+  for (const c of [0, 1, 2, 3, 4]) assert.equal(notesFive[c], 0);
+  assert.equal(notesFive[80], DIGIT_BIT[9], 'Scoped Pure Newsprint repair must leave unrelated cell 80 untouched');
+});
+
+test('W6-S3-04: vein/medium bank restores 1-2 strictly non-bridge M_alpha givens on 50-75% of seeds while preserving bridge sparsity & True Vein Necessity', () => {
+  const nonBridge = new Set([cellIndex(3, 6), cellIndex(4, 4), cellIndex(5, 2)]);
+  let withNonBridge = 0;
+  for (let i = 0; i < 64; i++) {
+    const g = decodeBankSeed('vein', 'medium', i);
+    let nbCount = 0;
+    let bridgeCount = 0;
+    for (const vc of M_ALPHA_CELLS_SORTED) {
+      if (g[vc] !== 0) {
+        if (nonBridge.has(vc)) nbCount++;
+        else bridgeCount++;
+      }
+    }
+    assert.equal(bridgeCount, 0, `vein/medium#${i} must keep r1/r7/c1/c7 bridge M_alpha cells empty`);
+    assert.ok(nbCount >= 0 && nbCount <= 2, `vein/medium#${i} non-bridge M_alpha givens=${nbCount} out of [0..2]`);
+    if (nbCount >= 1) withNonBridge++;
+    const r = solveHuman(g, 'vein');
+    assert.equal(r.solved, true);
+    assert.equal(r.maxTier, 2);
+    assert.ok(r.veinSteps >= 2 && r.maxVeinTier >= 2 && r.turn1Singles >= 3);
+    assert.ok(countSolutionsDlx(g, 'classic', 2).count >= 2);
+  }
+  assert.ok(withNonBridge >= 32 && withNonBridge <= 48, `Expected 50-75% (32..48/64) vein/medium seeds with 1-2 non-bridge M_alpha givens (got ${withNonBridge}/64)`);
 });

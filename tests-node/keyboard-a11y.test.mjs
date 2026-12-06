@@ -12,10 +12,15 @@ import {
   computeWoodcutInvert,
   createLiveAnnouncer,
   formatCellAriaLabel,
+  isTouchOrNoSingleKey,
   parseCssRgb,
+  pickDailyTierForPlayer,
   resolveActionBarZoomTier,
+  resolveCoverBypassActions,
+  resolveCoverPrimaryAction,
   resolveDeskKeyCommand,
 } from '../src/ui/broadsheet-ui.js';
+import { BREAKPOINTS } from '../src/render/layout-metrics.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -311,4 +316,102 @@ test('W5-S5-03: resolveActionBarZoomTier (16px icons >=19px rem, hidden >=22px r
   assert.match(css, /html\[data-zoom-tier="text_only"\] \.keycap-action \.icon[^{]*\{display:none\}/);
   assert.match(css, /@media \(forced-colors:active\)\{[\s\S]*ButtonBorder[\s\S]*3px solid Highlight/);
   assert.equal(/Numpad-Only/i.test(fs.readFileSync(path.join(ROOT, 'src/ui/broadsheet-ui.js'), 'utf8')), false);
+});
+
+// ============================================================================
+// W8-B07 / W8-B08: Cover CTA Deduplication, Touch-Safe Whispers & Tablist A11y
+// ============================================================================
+
+test('W6-S2-02: Cover primary + bypass actions never duplicate across Visit-1 Mon/Thu, Post-Solve-1, Returning & Thu Vein guard', () => {
+  const mkState = (over = {}) => ({
+    todayDateKey: '2026-12-03', // Thursday -> featured Hard
+    slots: [null, null, null],
+    activeSlotIndex: 0,
+    ledgers: {
+      classic: { totalSolves: 0, dailyCompleted: {}, bestTimesMs: {} },
+      vein: { totalSolves: 0, veinSolves: 0, dailyCompleted: {}, bestTimesMs: {} },
+    },
+    ...over,
+  });
+  const sig = (a) => (a.kind === 'intro' ? 'intro' : (a.kind === 'editions' ? 'editions' : `${a.kind}:${a.mode}:${a.tier}`));
+
+  // 1. Visit-1 Monday (2026-11-30 -> featured Easy): Primary Easy Classic, Slot1 Medium Classic, Slot2 Alpha Fault Primer
+  const mon1 = mkState({ todayDateKey: '2026-11-30' });
+  const monP = resolveCoverPrimaryAction(mon1), monB = resolveCoverBypassActions(mon1);
+  assert.equal(sig(monP), 'daily:classic:easy');
+  assert.equal(sig(monB.slot1), 'daily:classic:medium');
+  assert.equal(sig(monB.slot2), 'intro');
+  assert.equal(new Set([sig(monP), sig(monB.slot1), sig(monB.slot2)]).size, 3);
+
+  // 2. Visit-1 Thursday (featured Hard): Slot1 qualified as Today's Featured: Hard, Slot2 Alpha Fault Primer
+  const thu1 = mkState();
+  const thuP = resolveCoverPrimaryAction(thu1), thuB = resolveCoverBypassActions(thu1);
+  assert.equal(sig(thuP), 'daily:classic:easy');
+  assert.equal(thuB.slot1.label, "Today's Featured: Hard");
+  assert.equal(sig(thuB.slot2), 'intro');
+  assert.equal(new Set([sig(thuP), sig(thuB.slot1), sig(thuB.slot2)]).size, 3);
+
+  // 3. After Solve #1 (veinSolves === 0): Primary Alpha Fault Primer, Slot1 Today's Medium Classic, Slot2 All Editions
+  const post1 = mkState({ ledgers: { classic: { totalSolves: 1, dailyCompleted: { '2026-12-03': ['easy'] }, bestTimesMs: { easy: 60000 } }, vein: { totalSolves: 0, veinSolves: 0, dailyCompleted: {}, bestTimesMs: {} } } });
+  const p1P = resolveCoverPrimaryAction(post1), p1B = resolveCoverBypassActions(post1);
+  assert.equal(sig(p1P), 'intro');
+  assert.equal(sig(p1B.slot1), 'daily:classic:medium');
+  assert.equal(sig(p1B.slot2), 'editions');
+  assert.equal(new Set([sig(p1P), sig(p1B.slot1), sig(p1B.slot2)]).size, 3);
+
+  // 4. Returning Easy-only player on Thu (veinSolves > 0, no Medium+ solves): Thu Vein steps through Medium (never Hard/Expert!)
+  const retEasy = mkState({
+    ledgers: {
+      classic: { totalSolves: 1, dailyCompleted: { '2026-12-03': ['easy'] }, bestTimesMs: { easy: 60000 } },
+      vein: { totalSolves: 1, veinSolves: 1, dailyCompleted: {}, bestTimesMs: { easy: 70000 } },
+    },
+  });
+  assert.equal(pickDailyTierForPlayer(retEasy, 'vein').tier, 'medium');
+  const rP = resolveCoverPrimaryAction(retEasy), rB = resolveCoverBypassActions(retEasy);
+  assert.equal(sig(rP), 'daily:classic:medium');
+  assert.equal(sig(rB.slot1), 'editions');
+  assert.equal(sig(rB.slot2), 'daily:vein:medium');
+  assert.equal(rB.slot2.label, 'Thermal Vein (Medium)');
+  assert.equal(new Set([sig(rP), sig(rB.slot1), sig(rB.slot2)]).size, 3);
+
+  // 5. Returning player after Classic Medium solved -> Primary Vein Medium, Slot1 Classic Easy, Slot2 All Editions
+  const retVein = mkState({
+    ledgers: {
+      classic: { totalSolves: 2, dailyCompleted: { '2026-12-03': ['easy', 'medium'] }, bestTimesMs: { easy: 60000, medium: 90000 } },
+      vein: { totalSolves: 1, veinSolves: 1, dailyCompleted: {}, bestTimesMs: { easy: 70000 } },
+    },
+  });
+  const rvP = resolveCoverPrimaryAction(retVein), rvB = resolveCoverBypassActions(retVein);
+  assert.equal(sig(rvP), 'daily:classic:hard'); // now hasMediumPlusSolve is true -> featured Hard Classic
+  assert.equal(sig(rvB.slot2), 'daily:vein:hard');
+  assert.equal(new Set([sig(rvP), sig(rvB.slot1), sig(rvB.slot2)]).size, 3);
+});
+
+test('W6-S1-04 / W6-S2-03 / W6-S5-06: Modality-safe touch whispers, zero dangling Tap suffixes, Ledger jump & Pressroom roving tablist', () => {
+  const fineWin = { matchMedia: () => ({ matches: false }) };
+  const coarseWin = { matchMedia: (q) => ({ matches: q.includes('coarse') }) };
+  const deskMetrics = { breakpoint: BREAKPOINTS.DESKTOP_WIDE };
+  const landMetrics = { breakpoint: BREAKPOINTS.MOBILE_LANDSCAPE };
+  const portMetrics = { breakpoint: BREAKPOINTS.MOBILE_PORTRAIT };
+
+  assert.equal(isTouchOrNoSingleKey({ prefs: { singleKeyShortcuts: true } }, deskMetrics, fineWin), false);
+  assert.equal(isTouchOrNoSingleKey({ prefs: { singleKeyShortcuts: false } }, deskMetrics, fineWin), true);
+  assert.equal(isTouchOrNoSingleKey({ prefs: { singleKeyShortcuts: true } }, landMetrics, fineWin), true);
+  assert.equal(isTouchOrNoSingleKey({ prefs: { singleKeyShortcuts: true } }, portMetrics, fineWin), true);
+  assert.equal(isTouchOrNoSingleKey({ prefs: { singleKeyShortcuts: true } }, deskMetrics, coarseWin), true);
+
+  // Zero dangling '· Tap' suffixes in main.js or broadsheet-ui.js
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'src/ui/broadsheet-ui.js'), 'utf8');
+  assert.equal(/·\s*Tap['"`]/.test(mainSrc), false, 'Zero dangling "· Tap" suffixes in src/main.js');
+  assert.equal(/·\s*Tap['"`]/.test(uiSrc), false, 'Zero dangling "· Tap" suffixes in src/ui/broadsheet-ui.js');
+
+  // HTML structure for Pressroom roving tablist & 1-tap Jump to Edition Ledgers
+  const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
+  assert.match(html, /id="pressroom-tabs"[^>]*role="tablist"/, 'W6-S5-06: #pressroom-tabs has role="tablist"');
+  assert.match(html, /id="tab-settings"[^>]*tabindex="0"/, 'W6-S5-06: #tab-settings starts with tabindex="0"');
+  assert.match(html, /id="tab-scrapbook"[^>]*tabindex="-1"/, 'W6-S5-06: #tab-scrapbook starts with tabindex="-1"');
+  assert.match(html, /id="tab-colophon"[^>]*tabindex="-1"/, 'W6-S5-06: #tab-colophon starts with tabindex="-1"');
+  assert.match(html, /id="btn-jump-ledgers"[^>]*data-act="jumpLedgers">Jump to Edition Ledgers</, 'W6-S2-03: Jump to Edition Ledgers button mounted');
+  assert.match(html, /id="scrapbook-ledgers-section"/, 'W6-S2-03: Separated Edition Ledgers target section present');
 });

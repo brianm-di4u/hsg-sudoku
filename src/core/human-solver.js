@@ -142,7 +142,7 @@ const rDM = new Uint16Array(9), cDM = new Uint16Array(9);
 const rPA = new Uint8Array(9), rPB = new Uint8Array(9), cPA = new Uint8Array(9), cPB = new Uint8Array(9);
 const cPU = new Uint8Array(64), cPV = new Uint8Array(64), cPH = new Uint8Array(64);
 const cAdj = new Uint8Array(N * 8), cAdjH = new Uint8Array(N * 8), cDeg = new Uint8Array(N);
-const bDist = new Int8Array(N), bQ = new Uint8Array(N), bPar = new Int8Array(N), bVein = new Uint8Array(N);
+const bDist = new Int8Array(N), bQ = new Uint8Array(N), bPar = new Int8Array(N), bParH = new Int8Array(N), bVein = new Uint8Array(N);
 const bvL = new Uint8Array(N), tvL = new Uint8Array(N), eCells = new Uint8Array(9), dPos = new Uint16Array(10), erL = new Uint8Array(9);
 const cap = { best: null, bp: null, be: null };
 
@@ -768,12 +768,12 @@ function collectER() {
   }
 }
 
-// Simple Coloring (<= 4 strong links, CD-WF1-03).
+// Simple Coloring (2..4 strong links, CD-WF1-03 / CD-WF6-32).
 function collectColor(vein) {
   const tech = vein ? 'vein_simple_coloring' : 'simple_coloring', adj = vein ? ADJ_VEIN : ADJ_CLASSIC, tbl = vein ? PEERS_VEIN : PEERS_CLASSIC;
   for (let d = 1; d <= 9; d++) {
     const bit = B[d], pCnt = buildConj(d, vein ? TH : CH);
-    if (pCnt < (vein ? 1 : 2)) continue;
+    if (pCnt < 2) continue;
     cDeg.fill(0);
     for (let i = 0; i < pCnt; i++) {
       const u = cPU[i], v = cPV[i], h = cPH[i];
@@ -786,32 +786,42 @@ function collectColor(vein) {
       }
     }
     const trace = (t) => () => { const pr = []; for (let cur = t; cur >= 0 && pr.length < 5; cur = bPar[cur]) pr.push(cur); return pr; };
+    const traceH = (t) => () => {
+      const hs = [];
+      for (let cur = t; cur >= 0 && bPar[cur] >= 0; cur = bPar[cur]) {
+        const eh = bParH[cur];
+        if (eh >= 0 && !hs.includes(eh)) hs.push(eh);
+      }
+      hs.reverse();
+      if (vein && !hs.includes(VH)) hs.push(VH);
+      return hs;
+    };
     for (let s = 0; s < N; s++) {
       if (!cDeg[s]) continue;
-      bDist.fill(-1); bVein.fill(0); bDist[s] = 0; bPar[s] = -1;
+      bDist.fill(-1); bVein.fill(0); bParH.fill(-1); bDist[s] = 0; bPar[s] = -1;
       let qH = 0, qT = 0; bQ[qT++] = s;
       while (qH < qT) {
         const cur = bQ[qH++], dist = bDist[cur];
         if (dist >= 4) continue;
         const deg = cDeg[cur], base = cur * 8, cV = bVein[cur];
         for (let k = 0; k < deg; k++) {
-          const nxt = cAdj[base + k], nV = cV | (cAdjH[base + k] === VH ? 1 : 0);
-          if (bDist[nxt] === -1) { bDist[nxt] = dist + 1; bPar[nxt] = cur; bVein[nxt] = nV; bQ[qT++] = nxt; }
-          else if (bDist[nxt] === dist + 1 && bVein[nxt] && !nV) { bVein[nxt] = 0; bPar[nxt] = cur; }
+          const nxt = cAdj[base + k], eh = cAdjH[base + k], nV = cV | (eh === VH ? 1 : 0);
+          if (bDist[nxt] === -1) { bDist[nxt] = dist + 1; bPar[nxt] = cur; bParH[nxt] = eh; bVein[nxt] = nV; bQ[qT++] = nxt; }
+          else if (bDist[nxt] === dist + 1 && bVein[nxt] && !nV) { bVein[nxt] = 0; bPar[nxt] = cur; bParH[nxt] = eh; }
         }
       }
       const sO = s * N, ps = tbl[s];
       for (let t = s + 1; t < N; t++) {
         const dist = bDist[t];
-        if (dist <= 0) continue;
+        if (dist < 2) continue;
         const pV = bVein[t] === 1;
         if (dist === 2 || dist === 4) {
           if (!adj[sO + t] || (vein && !pV && ADJ_CLASSIC[sO + t])) continue;
           let n = 0;
           if (wC[s] & bit) { tEC[n] = s; tEM[n++] = bit; }
           if (wC[t] & bit) { tEC[n] = t; tEM[n++] = bit; }
-          emitElims(tech, n, () => (vein ? [VH] : []), trace(t));
-        } else if (dist === 1 || dist === 3) {
+          emitElims(tech, n, traceH(t), trace(t), () => ({ colorRule: 'wrap' }));
+        } else if (dist === 3) {
           const tO = t * N;
           let n = 0;
           for (let k = 0; k < ps.length; k++) {
@@ -820,7 +830,7 @@ function collectColor(vein) {
             if (vein && !pV && ADJ_CLASSIC[sO + w] && ADJ_CLASSIC[tO + w]) continue;
             tEC[n] = w; tEM[n++] = bit;
           }
-          emitElims(tech, n, () => (vein ? [VH] : []), trace(t));
+          emitElims(tech, n, traceH(t), trace(t), () => ({ colorRule: 'trap' }));
         }
       }
     }
@@ -955,19 +965,31 @@ export function detectObservableContradictions(grid, mode = 'classic', elim = nu
   return null;
 }
 
-export function detectStaleManualNotes(grid, manualNotes, mode = 'classic', elim = null, _next = null, pureNewsprint = false) {
+export function detectStaleManualNotes(grid, manualNotes, mode = 'classic', elim = null, nextStep = null, pureNewsprint = false) {
   if (!manualNotes) return null;
   fillHintCand(grid, mode, elim);
+  let scope = null;
+  if (nextStep && typeof nextStep === 'object') {
+    const sc = [];
+    if (Array.isArray(nextStep.proofCells)) for (let i = 0; i < nextStep.proofCells.length; i++) sc.push(nextStep.proofCells[i]);
+    if (Array.isArray(nextStep.targetCells)) for (let i = 0; i < nextStep.targetCells.length; i++) sc.push(nextStep.targetCells[i]);
+    if (Number.isInteger(nextStep.cell) && nextStep.cell >= 0 && nextStep.cell < N) sc.push(nextStep.cell);
+    if (Array.isArray(nextStep.placements)) for (let i = 0; i < nextStep.placements.length; i++) sc.push(nextStep.placements[i].cell);
+    if (Array.isArray(nextStep.eliminations)) for (let i = 0; i < nextStep.eliminations.length; i++) sc.push(nextStep.eliminations[i].cell);
+    scope = uniqSort(sc);
+  }
   const repairs = [];
-  for (let c = 0; c < N; c++) {
-    if (grid[c] | 0) continue;
+  const len = scope ? scope.length : N;
+  for (let i = 0; i < len; i++) {
+    const c = scope ? scope[i] : i;
+    if (c < 0 || c >= N || (grid[c] | 0)) continue;
     const oldMask = manualNotes[c] & M;
     if (!oldMask) continue;
     const vis = pureNewsprint ? oldMask : (oldMask & hDer[c]);
     if (!vis) continue;
     const eff = hCand[c];
     if (vis & ~eff) {
-      const clean = vis & eff & M;
+      const clean = pureNewsprint ? (vis & eff & M) : (oldMask & ~(elim ? (elim[c] & M) : 0) & M);
       if (clean !== oldMask) {
         repairs.push({ cell: c, oldMask, newMask: clean, addedMask: clean & ~oldMask, removedMask: oldMask & ~clean });
       }
@@ -978,7 +1000,7 @@ export function detectStaleManualNotes(grid, manualNotes, mode = 'classic', elim
   return {
     kind: 'stage0', stage0Kind: 'stale_notes', isContradiction: false, cleanInkSafe: true,
     applyWaivesSeals: Boolean(pureNewsprint), cells, houses: [], repairs,
-    summary: `Pencil notes in ${cList(cells, 3)} are out of date.`,
+    summary: `Pencil notes in ${cList(cells, cells.length)} are out of date.`,
     detail: pureNewsprint
       ? 'Auto-pruning peer-blocked notes in Pure Newsprint forfeits Clean Ink and Pure Newsprint seals.'
       : 'Prune only the obsolete pencil notes without altering your placed digits.',
@@ -1040,7 +1062,15 @@ function buildExplain(s) {
   }
   if (t === 'swordfish' && hs.length >= 6) return `Swordfish on ${ed}: ${hGrp(hs.slice(0, 3))} lock ${ed} to ${hGrp(hs.slice(3, 6))}, removing ${ed} from ${tt}.`;
   if (t === 'empty_rectangle' && hs.length >= 2 && pr.length >= 2) return `Empty Rectangle on ${ed} in ${hPlain(hs[0])} & ${hPlain(hs[1])}: either branch removes ${ed} from ${tt}.`;
-  if (t === 'simple_coloring' || t === 'vein_simple_coloring') return `${lbl} on ${ed}: strong links across ${pr.length} squares rule out ${ed} from ${tt}.`;
+  if (t === 'simple_coloring' || t === 'vein_simple_coloring') {
+    const kind = s.colorRule === 'wrap' ? 'Color Wrap' : 'Color Trap';
+    const tail = s.colorRule === 'wrap' ? `same-color clash removes ${ed} from ${tt}.` : `opposite colors remove ${ed} from ${tt}.`;
+    const fmtH = (fn) => { const a = hs.map(fn); return a.length <= 1 ? (a[0] || 'the grid') : `${a.slice(0, -1).join(', ')} & ${a[a.length - 1]}`; };
+    let msg = `${lbl} (${kind}) on ${ed} via ${fmtH(hPlain)}: ${tail}`;
+    if (msg.length > 155) msg = `${lbl} (${kind}) on ${ed} via ${fmtH((h) => HOUSES[h]?.label || hPlain(h))}: ${tail}`;
+    if (msg.length > 155) msg = `${lbl} (${kind}) on ${ed} via ${hs.map((h) => HOUSES[h]?.shortLabel || hPlain(h)).join('/')}: ${tail}`;
+    return msg;
+  }
   return `${lbl} in ${hs.length ? hs.map(hArt).join(' & ') : 'the grid'}: remove ${ed} from ${tt}.`;
 }
 
@@ -1083,9 +1113,9 @@ export function getSmartHint({ grid, manualNotes = null, hintEliminatedMask = nu
   const contra = detectObservableContradictions(grid, mode, hintEliminatedMask);
   if (contra) return contra;
   if (!emp) return { kind: 'stage0', stage0Kind: 'already_solved', isContradiction: false, cleanInkSafe: true, cells: [], houses: [], summary: 'All 81 squares are filled without visible clashes.', detail: 'Edition complete.' };
-  const stale = detectStaleManualNotes(grid, manualNotes, mode, hintEliminatedMask, null, pureNewsprint);
-  if (stale) return stale;
   const s = findNextStep(grid, mode, hintEliminatedMask, maxTier);
+  const stale = (!s && pureNewsprint) ? null : detectStaleManualNotes(grid, manualNotes, mode, hintEliminatedMask, s, pureNewsprint);
+  if (stale) return stale;
   if (!s) return { kind: 'stage0', stage0Kind: 'no_logical_step', isContradiction: false, cleanInkSafe: true, suggestProofread: true, actions: ['proofread_board', 'dismiss'], cells: [], houses: [], summary: 'No forward human-logic step found on this board state.', detail: 'Use Editorial Proofread (Check) if you suspect an earlier unspotted mistake.' };
   fillHintCand(grid, mode, hintEliminatedMask);
   const s1H = (s.technique === 'naked_single' && s.placements.length) ? [18 + BC[s.placements[0].cell]]
@@ -1102,6 +1132,7 @@ export function getSmartHint({ grid, manualNotes = null, hintEliminatedMask = nu
     kind: s.kind, stage0Kind: 'ok', isContradiction: false, cleanInkSafe: false,
     technique: s.technique, techniqueLabel: s.techniqueLabel, tier: s.tier, usesVein: s.usesVein,
     houses: s.houses, ...(s.bridgeHouse !== undefined ? { bridgeHouse: s.bridgeHouse, veinRole: s.veinRole } : {}),
+    ...(s.colorRule !== undefined ? { colorRule: s.colorRule } : {}),
     proofCells: s.proofCells, placements: s.placements, eliminations: s.eliminations,
     stage1: { technique: s.technique, techniqueLabel: s.techniqueLabel, tier: s.tier, usesVein: s.usesVein, houses: s1H, houseLabels: s1H.map(hPlain), nudgeText: `Look for ${withArt(s.techniqueLabel)}${reg}.` },
     stage2: { proofCells: s.proofCells, targetCells: (s.kind === 'placement' ? s.placements : s.eliminations).map((x) => x.cell), overlayNotes, explainText: buildExplain(s), eliminatedDigits: ed },

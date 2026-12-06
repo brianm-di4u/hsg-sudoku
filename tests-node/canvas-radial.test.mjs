@@ -1435,3 +1435,239 @@ test('W6-S6-01 & W6-S6-02: art-loader single ownership — Night Lamp Cover 0 B 
 
   loader.destroy();
 });
+
+// ============================================================================
+// Wave-8 Track B Regressions: W6-S4-04, W6-S4-03, W6-S2-01 & W6-S6-03
+// ============================================================================
+
+test('W6-S4-04 (CD-WF6-33): Pure Mineral-Sage M_alpha rims (zero raw hex literals / zero ticks) & deepened (4,4) miter pockets', () => {
+  // 1. Static check: zero raw hex color literals inside drawMAlphaRimOnCtx()
+  const canvasSrc = fs.readFileSync(path.join(ROOT, 'src/render/broadsheet-canvas.js'), 'utf8');
+  const startIdx = canvasSrc.indexOf('function drawMAlphaRimOnCtx(');
+  assert.ok(startIdx >= 0, 'drawMAlphaRimOnCtx must exist');
+  const openBrace = canvasSrc.indexOf('{', startIdx);
+  let depth = 0, endIdx = openBrace;
+  for (let i = openBrace; i < canvasSrc.length; i++) {
+    if (canvasSrc[i] === '{') depth++;
+    else if (canvasSrc[i] === '}') { depth--; if (depth === 0) { endIdx = i; break; } }
+  }
+  const fnBody = canvasSrc.slice(startIdx, endIdx + 1);
+  assert.equal(/#[0-9a-f]{3,8}\b/i.test(fnBody), false, `drawMAlphaRimOnCtx must contain zero raw hex literals, found in: ${fnBody}`);
+
+  // 2. Deepened (4,4) miter pockets across every integer c in [33..62] stay strictly clear of chamfer hypotenuse
+  for (let c = 33; c <= 62; c++) {
+    const marks = computeSubCellMarksGeometry(c, { isVein: true });
+    const g = marks.radial;
+    assert.equal(marks.mAlpha.pocketLeg, Math.max(2.0, g.bevel - 0.15), `c=${c}: deepened pocketLeg formula`);
+    assert.ok(marks.mAlpha.pocketOrigin + marks.mAlpha.pocketLeg <= g.mOut + g.bevel - 0.1, `c=${c}: (4,4) pocket stays outside chamfer`);
+  }
+
+  // 3. Rendered HiDPI double-stroke M_alpha rims in Daylight & Night Lamp use ONLY pure palette m_alpha_vein (zero brass #8A6D3B/#C9A86A, zero interior ticks)
+  for (const theme of ['daylight', 'night_lamp']) {
+    const harness = createMockCanvasHarness();
+    const rig = createRigContext({ theme, highContrast: false, animClockMs: 0 });
+    const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+    const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+    engine.setLayout(m62);
+    const settled = harness.canvases.find((cv) => cv !== engine.boardCanvas && cv.width === Math.round(m62.boardPx * m62.effectiveDpr));
+    settled._ctx.ops.length = 0;
+    engine.setBoardState(makeBoardState({ mode: 'vein', selectedCell: -1 }));
+
+    const expectedVein = PALETTES[theme].foregrounds.m_alpha_vein;
+    const veinStrokes = settled._ctx.ops.filter((o) => o.op === 'stroke' && o.strokeStyle === expectedVein);
+    assert.equal(veinStrokes.length, 18, `${theme}: 9 Vein cells x 2 hairline octagon strokes strictly in ${expectedVein} (zero interior corner ticks)`);
+    assert.equal(veinStrokes.filter((o) => Math.abs(o.lineWidth - 0.55) < 1e-6).length, 9, `${theme}: 9 outer 0.55px strokes`);
+    assert.equal(veinStrokes.filter((o) => Math.abs(o.lineWidth - 0.35) < 1e-6).length, 9, `${theme}: 9 inner 0.35px strokes`);
+
+    const leakedNightBrass = settled._ctx.ops.filter((o) => o.op === 'stroke' && o.strokeStyle === '#C9A86A');
+    assert.equal(leakedNightBrass.length, 0, `${theme}: zero hardcoded #C9A86A strokes`);
+    // Center hub (4,4) pockets filled in pure m_alpha_vein
+    const hubPocketFills = settled._ctx.ops.filter((o) => o.op === 'fill' && o.fillStyle === expectedVein);
+    assert.equal(hubPocketFills.length, 1, `${theme}: (4,4) center hub renders pure ${expectedVein} miter pockets`);
+    engine.dispose();
+  }
+});
+
+test('W6-S4-03 (CD-WF6-33): drawBlockingPeerPulseDynamic uses Channel-2 conflictColor & insets clear of M_alpha chamfer walls', () => {
+  for (const theme of ['daylight', 'night_lamp']) {
+    const harness = createMockCanvasHarness();
+    const rig = createRigContext({ theme, highContrast: false, animClockMs: 0 });
+    const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+    const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+    engine.setLayout(m62);
+    engine.setBoardState(makeBoardState({ mode: 'vein', selectedCell: -1 }));
+
+    // Trigger peer pulse simultaneously on Vein center cell (4,4) and Classic cell (0,0)
+    assert.equal(engine.triggerBlockingPeerPulse([M_ALPHA_CENTER_CELL, 0], 100, { noStartLoop: true }), true);
+    engine.boardCanvas._ctx.ops.length = 0;
+    engine.renderAt(210); // peak sine alpha
+
+    const expectedConflict = PALETTES[theme].foregrounds.conflict_first;
+    const forbiddenProofread = PALETTES[theme].foregrounds.proofread_check;
+    const pulseStroke = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === expectedConflict);
+    const proofreadStroke = engine.boardCanvas._ctx.ops.find((o) => o.op === 'stroke' && o.strokeStyle === forbiddenProofread);
+    assert.ok(pulseStroke, `${theme}: blocking peer pulse MUST stroke in Channel-2 conflictColor (${expectedConflict})`);
+    assert.equal(proofreadStroke, undefined, `${theme}: blocking peer pulse MUST NEVER use Channel-3 proofreadColor`);
+
+    // Verify Vein cell (4,4) traced a chamfered octagon clear of mOut + 0.55 (zero rect inside cell (4,4))
+    const ox4 = m62.colX[4], oy4 = m62.rowY[4], c = m62.cellCss, minOuter = m62.radial.mOut + 0.55;
+    const rectsInHub = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'rect' && o.x >= ox4 && o.x < ox4 + c && o.y >= oy4 && o.y < oy4 + c);
+    assert.equal(rectsInHub.length, 0, `${theme}: Vein blocking peer pulse must trace chamfered octagon, not square rect`);
+    const hubPts = engine.boardCanvas._ctx.ops.filter((o) => (o.op === 'moveTo' || o.op === 'lineTo') && o.x >= ox4 && o.x <= ox4 + c && o.y >= oy4 && o.y <= oy4 + c);
+    assert.ok(hubPts.length >= 8, `${theme}: Vein peer pulse traces 8-vertex chamfered octagon`);
+    for (const pt of hubPts) {
+      const dx = Math.min(pt.x - ox4, ox4 + c - pt.x);
+      const dy = Math.min(pt.y - oy4, oy4 + c - pt.y);
+      assert.ok(dx - pulseStroke.lineWidth * 0.5 >= minOuter - 1e-6, `${theme}: Vein pulse X breaches M_alpha wall`);
+      assert.ok(dy - pulseStroke.lineWidth * 0.5 >= minOuter - 1e-6, `${theme}: Vein pulse Y breaches M_alpha wall`);
+    }
+
+    // Verify Classic cell (0,0) rect pulse also clears mOut + 0.55
+    const ox0 = m62.colX[0], oy0 = m62.rowY[0];
+    const classicRect = engine.boardCanvas._ctx.ops.find((o) => o.op === 'rect' && o.x >= ox0 && o.x < ox0 + c && o.y >= oy0 && o.y < oy0 + c);
+    assert.ok(classicRect, `${theme}: Classic blocking peer pulse draws inset rect`);
+    assert.ok((classicRect.x - ox0) - pulseStroke.lineWidth * 0.5 >= minOuter - 1e-6, `${theme}: Classic pulse clears mOut + 0.55`);
+    engine.dispose();
+  }
+});
+
+test('W6-S2-01 (CD-WF6-34): Stage-0 spatial board highlights (house spotlight for dead house & zero-overlap brackets for contradictions/stale_notes)', () => {
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', animClockMs: 0 });
+  const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+  const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(m62);
+  const settled = harness.canvases.find((cv) => cv !== engine.boardCanvas && cv.width === Math.round(m62.boardPx * m62.effectiveDpr));
+
+  const cellFillAt = (ops, idx) => {
+    const ox = m62.colX[CELL_COL[idx]], oy = m62.rowY[CELL_ROW[idx]];
+    return ops.find((o) => o.op === 'fillRect' && o.x === ox && o.y === oy && o.w === m62.cellCss && o.h === m62.cellCss)?.fillStyle || null;
+  };
+
+  // 1. Stage-0 contradiction_dead_house: Box 5 (house 22) spotlighted + cell (4,4) bracketed in conflictColor (NOT proofreadColor)
+  settled._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.setBoardState(makeBoardState({
+    mode: 'vein',
+    selectedCell: 0,
+    activeHint: { stage: 0, houses: [22], targetCells: [M_ALPHA_CENTER_CELL], proofCells: [], stage0Kind: 'contradiction_dead_house' },
+  }));
+  assert.equal(cellFillAt(settled._ctx.ops, M_ALPHA_CENTER_CELL), PALETTES.daylight.surfaces.cell_hint_spot, 'Dead house cell receives Checkerboard spotlight');
+  assert.equal(cellFillAt(settled._ctx.ops, 0), PALETTES.daylight.surfaces.cell_hint_dim, 'Outside cell dims neutrally on Stage-0 house spotlight');
+  assert.ok(engine.boardCanvas._ctx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === PALETTES.daylight.foregrounds.conflict_first), 'Contradiction Stage-0 renders [ ] brackets in conflictColor');
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === PALETTES.daylight.foregrounds.proofread_check), false, 'Stage-0 never leaks Channel-3 proofreadColor');
+
+  // 2. Stage-0 stale_notes (houses: []): no full-board dim, neutral hintColor [ ] brackets on target cell, Focus Ring preserved
+  settled._ctx.ops.length = 0;
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.setBoardState(makeBoardState({
+    mode: 'classic',
+    selectedCell: 2,
+    activeHint: { stage: 0, houses: [], targetCells: [2], proofCells: [], stage0Kind: 'stale_notes' },
+  }));
+  assert.equal(cellFillAt(settled._ctx.ops, 80), PALETTES.daylight.surfaces.cell_bg, 'Stage-0 stale_notes without houses preserves live cell_bg (no 80-cell dim)');
+  assert.ok(engine.boardCanvas._ctx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === PALETTES.daylight.foregrounds.smart_hint_proof), 'Stage-0 stale_notes renders [ ] brackets in neutral hintColor');
+  assert.ok(engine.boardCanvas._ctx.ops.some((o) => o.op === 'fill' && o.fillStyle === PALETTES.daylight.foregrounds.focus_ring), 'Stage-0 keeps player Focus Ring visible');
+  engine.dispose();
+});
+
+test('W6-S6-03 (CD-WF6-35): Desk Night-Lamp toggle fetches 0 B masthead-engraving-night.webp until returning to Cover + font link onerror settles listeners', async () => {
+  const manifest = {
+    'masthead-engraving': { file: 'masthead-engraving.webp' },
+    'masthead-engraving-night': { file: 'masthead-engraving-night.webp' },
+    'veranda-table': { file: 'veranda-table.webp' },
+    'table-walnut-night': { file: 'table-walnut-night.webp' },
+    mastheadFontCss: 'vendor/masthead-font.css',
+    mastheadFontFamily: 'Grenze Gotisch',
+  };
+
+  const listenersMap = new WeakMap();
+  const makeEl = (tag, id = '') => {
+    const el = {
+      tagName: tag.toUpperCase(), id, className: '', src: '', hidden: false, attrs: {}, dataset: {}, children: [], parentNode: null,
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'hidden') this.hidden = true; },
+      removeAttribute(k) { delete this.attrs[k]; if (k === 'hidden') this.hidden = false; },
+      hasAttribute(k) { return k in this.attrs; },
+      appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+      insertBefore(c, ref) { c.parentNode = this; const idx = ref ? this.children.indexOf(ref) : -1; if (idx >= 0) this.children.splice(idx, 0, c); else this.children.push(c); return c; },
+      addEventListener(ev, fn) { if (!listenersMap.has(el)) listenersMap.set(el, new Map()); const m = listenersMap.get(el); if (!m.has(ev)) m.set(ev, []); m.get(ev).push(fn); },
+      emit(ev) { for (const fn of listenersMap.get(el)?.get(ev) || []) fn(); },
+      querySelector(sel) {
+        if (sel.startsWith('#')) return this.children.find((c) => c.id === sel.slice(1)) || null;
+        if (sel.startsWith('.')) return this.children.find((c) => (c.className || '').split(/\s+/).includes(sel.slice(1))) || null;
+        return null;
+      },
+    };
+    return el;
+  };
+
+  const byId = new Map();
+  const reg = (tag, id, hidden = false) => { const el = makeEl(tag, id); el.hidden = hidden; byId.set(id, el); return el; };
+  const head = reg('head', 'head');
+  const shell = reg('div', 'app-shell');
+  reg('img', 'veranda-table-layer', true);
+  reg('img', 'night-table-layer', true);
+  const coverSlot = reg('div', 'cover-slot');
+  const coverSvg = makeEl('svg'); coverSvg.className = 'cover-skyline-svg'; coverSlot.appendChild(coverSvg);
+  const cssProps = {};
+  const doc = {
+    head, body: shell,
+    documentElement: { dataset: {}, style: { setProperty(k, v) { cssProps[k] = v; } } },
+    getElementById: (id) => {
+      if (byId.has(id)) return byId.get(id);
+      return coverSlot.querySelector(`#${id}`);
+    },
+    createElement: (tag) => makeEl(tag),
+    querySelector: () => null,
+  };
+
+  const requests = [];
+  const pending = new Map();
+  class DeferredImg {
+    set src(url) { this._src = url; requests.push(url); pending.set(url, this); }
+    get src() { return this._src; }
+    decode() { return Promise.resolve(); }
+  }
+
+  const loader = createArtLoader({ document: doc, window: { location: { search: '' } }, manifest, Image: DeferredImg });
+
+  // 1. Boot on Daylight Cover -> loads Daylight engraving
+  const covP = loader.loadCoverEngraving(coverSlot, { theme: 'daylight' });
+  pending.get('assets/masthead-engraving.webp').onload();
+  assert.equal(await covP, true);
+  const engImg = coverSlot.querySelector('#cover-engraving-img');
+  assert.equal(engImg.hidden, false);
+
+  // 2. Enter Active Desk & toggle Night Lamp -> MUST NOT fetch masthead-engraving-night.webp while on Desk!
+  requests.length = 0;
+  const nightDeskP = loader.syncTabletop({ theme: 'night_lamp', viewportWidth: 1280, screen: 'desk', showTabletop: true });
+  pending.get('assets/table-walnut-night.webp').onload();
+  assert.equal(await nightDeskP, true);
+  assert.equal(requests.includes('assets/masthead-engraving-night.webp'), false, 'CD-WF6-35: Desk Night-Lamp toggle fetches 0 B of unseen masthead-engraving-night.webp');
+  assert.equal(engImg.src, 'assets/masthead-engraving.webp');
+
+  // 3. Return to Front-Page Cover in Night Lamp -> NOW swaps engraving cleanly!
+  loader.syncTabletop({ theme: 'night_lamp', viewportWidth: 1280, screen: 'cover', showTabletop: true });
+  assert.equal(requests.includes('assets/masthead-engraving-night.webp'), true, 'Returning to Cover fetches masthead-engraving-night.webp');
+  pending.get('assets/masthead-engraving-night.webp').onload();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(engImg.src, 'assets/masthead-engraving-night.webp');
+
+  // 4. Dynamic font <link> onerror cleanly settles queued & subsequent fontReadyListeners without setting fontLoaded=true
+  let settledCount = 0;
+  loader.loadMastheadFont({ immediate: true, onFontReady: () => { settledCount++; } });
+  const fontLink = head.children.find((el) => el.tagName === 'LINK');
+  assert.ok(fontLink, 'Injected font stylesheet <link>');
+  fontLink.emit('error');
+  assert.equal(settledCount, 1, 'Pending onFontReady listener settles cleanly on link error');
+  assert.equal(loader.getStatus().fontLoaded, false, 'Failed font link keeps fontLoaded === false');
+  assert.equal(cssProps['--font-masthead'], undefined, 'Failed font link leaves system fallback intact');
+
+  // Subsequent caller after failed load also settles without hanging
+  let lateSettled = false;
+  loader.loadMastheadFont({ immediate: true, onFontReady: () => { lateSettled = true; } });
+  assert.equal(lateSettled, true);
+  loader.destroy();
+});

@@ -153,8 +153,8 @@ export const tests = [
         const r = document.getElementById('board-well').getBoundingClientRect();
         return { x: r.left, y: r.top, w: r.width, h: r.height };
       });
-      const baseClock = (await t.state()).animClockMs;
-      await t.game('act', 'triggerVictory', { newlyUnlockedClipping: 1 });
+      const vRes = await t.game('act', 'triggerVictory', { newlyUnlockedClipping: 1 });
+      const baseClock = vRes.victoryStartMs ?? (await t.state()).animClockMs;
 
       const sampleStamps = async (offsetMs) => {
         await t.game('act', 'animAt', baseClock + offsetMs);
@@ -223,8 +223,8 @@ export const tests = [
 
       // Victory-skip >= 360 ms enforces 250 ms real wall-clock Keepsake CTA arm guard at 0 Hz idle (CD-WF6-13, zero animAt teleport)
       await t.game('newGame', { mode: 'classic', tier: 'easy' });
-      const skipBase = (await t.state()).animClockMs;
-      await t.game('act', 'triggerVictory');
+      const skipRes0 = await t.game('act', 'triggerVictory');
+      const skipBase = skipRes0.victoryStartMs ?? (await t.state()).animClockMs;
       await t.game('act', 'animAt', skipBase + 380);
       await t.game('act', 'animAt', null);
       const skipRes = await t.game('act', 'skipVictory', { programmatic: false });
@@ -241,8 +241,8 @@ export const tests = [
         await t.page.setViewportSize({ width: 844, height: 335 });
         await t.game('newGame', { mode: 'vein', tier: 'easy' });
         const landBefore = await t.page.evaluate(() => document.getElementById('board-well').getBoundingClientRect().top);
-        const landBase = (await t.state()).animClockMs;
-        await t.game('act', 'triggerVictory');
+        const landRes0 = await t.game('act', 'triggerVictory');
+        const landBase = landRes0.victoryStartMs ?? (await t.state()).animClockMs;
         await t.game('act', 'animAt', landBase + 1100);
         const landMid = await t.page.evaluate(() => {
           const vf = window.__game.victoryFlipState();

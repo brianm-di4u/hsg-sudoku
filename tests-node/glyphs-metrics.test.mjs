@@ -206,6 +206,7 @@ test('W6-S5-12: generated Wave-1 preview pack in art-src/fonts/preview/ satisfie
 import {
   BREAKPOINTS,
   CONTROL_MIN_TOUCH_PX,
+  MOBILE_INLINE_HINT_MIN_SPARE_H,
   classifyBreakpoint,
   computeBoardLayoutMetrics,
   hitTestBoardPoint,
@@ -487,7 +488,7 @@ test('W3-S1-03: integer BoardLayoutMetrics across 320x568, 375x553, 844x335, 768
     { label: '320x568', width: 320, height: 568, dpr: 2, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 33, maxC: 33, dock: 'two_state', narrow: true },
     { label: '375x553', width: 375, height: 553, dpr: 2, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 37, maxC: 37, dock: 'two_state', spare: 0 },
     { label: '360x580', width: 360, height: 580, dpr: 3, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 38, maxC: 38, dock: 'two_state', spare: 18 },
-    { label: '360x640', width: 360, height: 640, dpr: 3, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 38, maxC: 38, dock: 'inline', spare: 78 },
+    { label: '360x640', width: 360, height: 640, dpr: 3, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 38, maxC: 38, dock: 'two_state', spare: 78 },
     { label: '844x335 (no insets)', width: 844, height: 335, dpr: 3, bp: BREAKPOINTS.MOBILE_LANDSCAPE, minC: 33, maxC: 36, dock: 'two_state' },
     { label: '844x335 (iOS lr44 sb21)', width: 844, height: 335, safeLeft: 44, safeRight: 44, safeBottom: 21, dpr: 3, bp: BREAKPOINTS.MOBILE_LANDSCAPE, minC: 33, maxC: 33, dock: 'two_state' },
     { label: '768x541', width: 768, height: 541, dpr: 2, bp: BREAKPOINTS.TABLET_PORTRAIT, minC: 35, maxC: 40, dock: 'two_state' },
@@ -575,4 +576,35 @@ test('W3-S1-03: integer BoardLayoutMetrics across 320x568, 375x553, 844x335, 768
   // DPR hairline snapping helper
   assert.equal(snapHairline(10, 1), 10.5);
   assert.equal(snapHairline(10, 2), 10.25);
+});
+
+test('W6-P-N02 (CD-WF6-31): MOBILE_PORTRAIT true art=1 chrome sync routes <118px spareH to two_state & keeps >=740px tall phones inline', () => {
+  assert.equal(MOBILE_INLINE_HINT_MIN_SPARE_H, 118);
+
+  const portraitCases = [
+    // 680..739px band: 48px header + 184px art=1 controls + 10px bottom pad + 18px gaps = 260px -> two_state (<118px)
+    { label: '360x680', width: 360, height: 680, dpr: 3, boardPx: 356, controlsH: 184, spareH: 64, dock: 'two_state' },
+    { label: '390x680', width: 390, height: 680, dpr: 3, boardPx: 383, controlsH: 184, spareH: 37, dock: 'two_state' },
+    { label: '390x700', width: 390, height: 700, dpr: 3, boardPx: 383, controlsH: 184, spareH: 57, dock: 'two_state' },
+    { label: '390x720', width: 390, height: 720, dpr: 3, boardPx: 383, controlsH: 184, spareH: 77, dock: 'two_state' },
+    // <680px compact band: 206px chrome -> two_state (<118px)
+    { label: '390x640', width: 390, height: 640, dpr: 3, boardPx: 383, controlsH: 142, spareH: 51, dock: 'two_state' },
+    // >=740px tall modern phones: 48px header (0px mini-masthead) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px -> inline (>=118px)
+    { label: '390x740', width: 390, height: 740, dpr: 3, boardPx: 383, controlsH: 166, spareH: 119, dock: 'inline' },
+    { label: '390x844', width: 390, height: 844, dpr: 3, boardPx: 383, controlsH: 166, spareH: 223, dock: 'inline' },
+    { label: '414x780', width: 414, height: 780, dpr: 3, boardPx: 410, controlsH: 166, spareH: 132, dock: 'inline' },
+    { label: '412x915', width: 412, height: 915, dpr: 3, boardPx: 401, controlsH: 166, spareH: 276, dock: 'inline' },
+    // Safe-bottom inset reducing available height below 118px cleanly drops to two_state without overflow
+    { label: '390x740-sb20', width: 390, height: 740, safeBottom: 20, dpr: 3, boardPx: 383, controlsH: 166, spareH: 105, dock: 'two_state' },
+  ];
+
+  for (const tc of portraitCases) {
+    const m = computeBoardLayoutMetrics(tc);
+    assert.equal(m.breakpoint, BREAKPOINTS.MOBILE_PORTRAIT, `${tc.label} breakpoint`);
+    assert.equal(m.headerHeightPx, 48, `${tc.label} headerHeightPx`);
+    assert.equal(m.controlsHeightPx, tc.controlsH, `${tc.label} controlsHeightPx`);
+    assert.equal(m.boardPx, tc.boardPx, `${tc.label} boardPx`);
+    assert.equal(m.spareH, tc.spareH, `${tc.label} exact spareH`);
+    assert.equal(m.hintDockMode, tc.dock, `${tc.label} hintDockMode`);
+  }
 });

@@ -43,7 +43,7 @@ import {
   pickNextClippingId,
 } from '../src/core/state.js';
 import { HOUSES, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC, VEIN_HOUSE_INDEX } from '../src/core/houses.js';
-import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask, detectObservableContradictions } from '../src/core/human-solver.js';
+import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask, detectObservableContradictions, findNextStep } from '../src/core/human-solver.js';
 import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 
@@ -816,7 +816,16 @@ test('W6-S3-02: CD-WF6-01 zero-oracle free Stage 0, Stage-1 Nudge Clean-Ink latc
   game.placeDigit(hiddenCell, hiddenWrong);
 
   solutionReads.length = 0;
-  const stage1Hint = game.requestHint();
+  // W6-S3-03: Pure Newsprint Stage-1 Hint prompts 1-step confirmation before forfeiting honor seals
+  const gatedHint = game.requestHint();
+  assert.equal(gatedHint.ok, false);
+  assert.equal(gatedHint.needsConfirmation, true);
+  assert.equal(gatedHint.confirmation.kind, 'hint_pure_newsprint');
+  assert.equal(solutionReads.length, 0, 'Unconfirmed Pure Newsprint Hint must never read hidden solution[]');
+  assert.equal(game.getState().cleanInkEligible, true, 'Unconfirmed Pure Newsprint Hint keeps Clean Ink intact');
+  assert.equal(game.getState().pureNewsprintEligible, true, 'Unconfirmed Pure Newsprint Hint keeps Pure Newsprint intact');
+
+  const stage1Hint = game.confirmPendingAction();
   assert.equal(stage1Hint.ok, true);
   assert.equal(solutionReads.length, 0, 'Smart Hint Stage 1 must never read hidden solution[]');
   assert.equal(stage1Hint.stage, 1, 'With no visible contradiction, Hint proceeds to Stage-1 Nudge (zero hidden-solution oracle)');
@@ -1346,26 +1355,28 @@ test('W6-S5-09: >9 digit over-count badge (+N), 9/9 retirement, and Pure Newspri
   assert.equal(padAt10.active, true);
   assert.equal(padAt10.conflictUnderline, true);
 
-  // Pure Newsprint suppresses 9/9 retirement, counts, domino-flow, and (when conflictFirst OFF) house sweeps!
-  const gamePN = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
-  gamePN.setPrefs({ pureNewsprint: true, conflictFirst: false });
-  gamePN.openDaily({ mode: 'classic', tier: 'easy' });
-  const pn0 = gamePN.getState();
-  const pnSol = solveMvr(pn0.givens, 'classic');
-  // Fill everything except 2 cells (entering <= 18 domino zone, completing multiple houses & 9/9 digits)
-  const pnEmpties = [];
-  for (let i = 0; i < 81; i++) if (pn0.givens[i] === 0) pnEmpties.push(i);
-  for (let i = 0; i < pnEmpties.length - 2; i++) {
-    const c = pnEmpties[i];
-    const r = gamePN.placeDigit(c, pnSol[c]);
-    assert.equal(r.events.some((e) => e.type === 'digit_retire'), false, 'Pure Newsprint suppresses digit_retire');
-    assert.equal(r.events.some((e) => e.type === 'domino_flow_enter'), false, 'Pure Newsprint suppresses domino_flow');
-    assert.equal(r.events.some((e) => e.type === 'house_sweep'), false, 'Pure Newsprint + Conflict-First OFF suppresses sweeps');
-  }
-  assert.equal(gamePN.getState().dominoFlowActive, false);
-  for (const key of gamePN.getState().digitPad) {
-    assert.equal(key.retired, false);
-    assert.equal(key.showCount, false);
+  // Pure Newsprint suppresses 9/9 retirement, counts, domino-flow, and house sweeps regardless of Conflict-First (W6-S3-07 / CD-WF6-32)!
+  for (const cfFlag of [true, false]) {
+    const gamePN = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+    gamePN.setPrefs({ pureNewsprint: true, conflictFirst: cfFlag });
+    gamePN.openDaily({ mode: 'classic', tier: 'easy' });
+    const pn0 = gamePN.getState();
+    const pnSol = solveMvr(pn0.givens, 'classic');
+    // Fill everything except 2 cells (entering <= 18 domino zone, completing multiple houses & 9/9 digits)
+    const pnEmpties = [];
+    for (let i = 0; i < 81; i++) if (pn0.givens[i] === 0) pnEmpties.push(i);
+    for (let i = 0; i < pnEmpties.length - 2; i++) {
+      const c = pnEmpties[i];
+      const r = gamePN.placeDigit(c, pnSol[c]);
+      assert.equal(r.events.some((e) => e.type === 'digit_retire'), false, 'Pure Newsprint suppresses digit_retire');
+      assert.equal(r.events.some((e) => e.type === 'domino_flow_enter'), false, 'Pure Newsprint suppresses domino_flow');
+      assert.equal(r.events.some((e) => e.type === 'house_sweep'), false, `Pure Newsprint (conflictFirst=${cfFlag}) suppresses sweeps`);
+    }
+    assert.equal(gamePN.getState().dominoFlowActive, false);
+    for (const key of gamePN.getState().digitPad) {
+      assert.equal(key.retired, false);
+      assert.equal(key.showCount, false);
+    }
   }
 
   // Relaxed mode also suppresses domino-flow (CD-WF4-12)
@@ -1516,21 +1527,48 @@ test('W6-S3-02 (CD-WF6-20): Standard Snyder leftover skips Stage-0B & Pure Newsp
   assert.equal(hStd.stage, 1, 'Standard Snyder visible===0 cell must NOT ambush Hint with Stage-0B stale_notes');
   assert.equal(hStd.hint.stage0Kind, 'ok');
 
-  // Part B: Pure Newsprint anti-exploit — jot peer-blocked digit in cell X, run Stage-0B Repair
-  // Stage-0B diagnosis stays free & zero-oracle, while explicit auto-pruning in Pure Newsprint
-  // stays strictly prune-only AND forfeits Clean Ink + Pure Newsprint seals (W6-S3-02 / CD-WF6-27).
+  // Part B: Pure Newsprint proof-scoped Stage-0B stale_notes (W6-S3-02 / CD-WF6-27 / CD-WF6-32)
+  // Unrelated stale notes outside s.proofCells U targetCells MUST NOT block Stage-1 Smart Hints;
+  // stale notes inside s.proofCells U targetCells trigger Stage-0B listing every affected cell without truncation
+  // and scoping seal-waiving repair strictly to those cells (zero 81-cell auto-prune!).
   const gamePN = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
   gamePN.setPrefs({ pureNewsprint: true });
   gamePN.openDaily({ mode: 'classic', tier: 'easy' });
   const stPN = gamePN.getState();
-  const emptyX = findFirstEmptyCell(stPN);
-  const peerGiven = PEERS_CLASSIC[emptyX].find((p) => stPN.givens[p] !== 0);
-  const blockedD = stPN.givens[peerGiven];
+  const nextStepPN = findNextStep(stPN.grid, 'classic');
+  assert.ok(nextStepPN !== null);
+  const scopeSetPN = new Set([
+    ...(nextStepPN.proofCells || []),
+    ...(nextStepPN.placements || []).map((p) => p.cell),
+    ...(nextStepPN.eliminations || []).map((e) => e.cell),
+  ]);
+  const emptyX = Array.from(scopeSetPN).find((c) => stPN.grid[c] === 0);
+  const outsideCell = stPN.grid.findIndex((v, i) => v === 0 && !scopeSetPN.has(i));
+  assert.ok(emptyX >= 0 && outsideCell >= 0);
+  const peerGivenX = PEERS_CLASSIC[emptyX].find((p) => stPN.givens[p] !== 0);
+  const blockedD = stPN.givens[peerGivenX];
+  const peerGivenOut = PEERS_CLASSIC[outsideCell].find((p) => stPN.givens[p] !== 0);
+  const blockedOutD = stPN.givens[peerGivenOut];
+
+  // Subcase B1: Unrelated stale note strictly OUTSIDE proofCells U targetCells does NOT block Stage-1 Smart Hints!
+  const gamePNUnrelated = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  gamePNUnrelated.setPrefs({ pureNewsprint: true });
+  gamePNUnrelated.openDaily({ mode: 'classic', tier: 'easy' });
+  assert.equal(gamePNUnrelated.toggleNote(outsideCell, blockedOutD).ok, true);
+  const hUnrelated = gamePNUnrelated.requestHint({ confirmed: true });
+  assert.equal(hUnrelated.ok, true);
+  assert.equal(hUnrelated.stage, 1, 'W6-S3-02: unrelated stale note outside proof/target scope must NOT block Stage-1 Hint');
+  assert.equal(hUnrelated.hint.stage0Kind, 'ok');
+
+  // Subcase B2: Seed BOTH outsideCell AND proof-scope emptyX -> Stage-0B flags & prunes ONLY emptyX!
+  assert.equal(gamePN.toggleNote(outsideCell, blockedOutD).ok, true);
   assert.equal(gamePN.toggleNote(emptyX, blockedD).ok, true);
   const hPN = gamePN.requestHint();
   assert.equal(hPN.ok, true);
   assert.equal(hPN.stage, 0);
   assert.equal(hPN.hint.stage0Kind, 'stale_notes');
+  assert.deepEqual(hPN.hint.cells, [emptyX], 'Stage-0B must scope repairs strictly to proof/target cells');
+  assert.doesNotMatch(hPN.hint.summary, /\(\+\d+ more\)/, 'Stage-0B summary must never truncate affected cells');
   assert.equal(hPN.hint.applyWaivesSeals, true);
   assert.match(hPN.hint.applyLabel, /Waives Seals/i);
   assert.match(hPN.hint.detail, /forfeits Clean Ink and Pure Newsprint/i);
@@ -1542,6 +1580,7 @@ test('W6-S3-02 (CD-WF6-20): Standard Snyder leftover skips Stage-0B & Pure Newsp
   assert.equal(ap.ok, true);
   assert.equal(ap.assisted, true);
   assert.equal(gamePN.getState().manualNotes[emptyX], 0, 'Stage-0B must prune to 0, NEVER auto-fill legal candidates');
+  assert.equal(gamePN.getState().manualNotes[outsideCell], DIGIT_BIT[blockedOutD], 'CD-WF6-27: scoped repair must NOT wipe unrelated board notes');
   assert.equal(gamePN.getState().cleanInkEligible, false, 'W6-S3-02: Pure Newsprint auto-prune forfeits Clean Ink');
   assert.equal(gamePN.getState().pureNewsprintEligible, false, 'W6-S3-02: Pure Newsprint auto-prune forfeits Pure Newsprint');
   assert.equal(gamePN.getState().attemptFlags[stPN.puzzleInstanceId].everAssisted, true);
@@ -1565,7 +1604,7 @@ test('W6-S3-03 (CD-WF6-20): Pure Newsprint Stage-3 elimination via state.applyAc
   game.openDaily({ mode: 'classic', tier: 'hard' });
   let elimHint = null;
   for (let i = 0; i < 60; i++) {
-    const h = game.requestHint();
+    const h = game.requestHint({ confirmed: i === 0 });
     if (!h.ok || h.stage !== 1) break;
     if (h.hint.kind === 'elimination') {
       elimHint = h.hint;
@@ -1901,7 +1940,14 @@ test('W6-S3-01 (CD-WF6-27): Assisted solves (Hint-Apply, Auto-Check, Proofread, 
   game.setPrefs({ pureNewsprint: true });
   game.openFreeIssue({ mode: 'classic', tier: 'expert', confirmed: true });
   const stExp = game.getState();
-  const cExp = findFirstEmptyCell(stExp);
+  const nextExp = findNextStep(stExp.grid, 'classic');
+  assert.ok(nextExp !== null);
+  const cExp = [
+    ...(nextExp.proofCells || []),
+    ...(nextExp.placements || []).map((p) => p.cell),
+    ...(nextExp.eliminations || []).map((e) => e.cell),
+  ].find((c) => stExp.grid[c] === 0);
+  assert.ok(cExp >= 0);
   const blkD = stExp.givens[PEERS_CLASSIC[cExp].find((p) => stExp.givens[p] !== 0)];
   game.toggleNote(cExp, blkD);
   assert.equal(game.requestHint().hint.stage0Kind, 'stale_notes');
@@ -2049,4 +2095,190 @@ test('W6-P-N02 (CD-WF6-26): syncAutoCheckErrors() maintains proofreadErrors acro
   game.resolveTabConflict('load_latest');
   assert.equal(game.getState().proofreadErrors[c0], 1, 'resolveTabConflict(load_latest) preserves first wrong caret');
   assert.equal(game.getState().proofreadErrors[c1], 1, 'resolveTabConflict(load_latest) hydrates remote wrong caret');
+});
+
+// ============================================================================
+// Wave-8 Regression Tests (W6-P-N01, W6-P-N03, W6-S3-03, W6-S3-07)
+// ============================================================================
+
+test('W6-P-N01 (CD-WF6-32): Expired Daily currentStreak resets live to 0 on reload, date rollover & Free/Primer solves without altering bestStreak', () => {
+  const storage = createMemoryStorage();
+  const g1 = createGameState({ storage, dateKey: '2026-12-01' });
+
+  // Solve both Classic Daily & Vein Daily on 2026-12-01 -> 1-day streak on both ledgers
+  g1.openDaily({ mode: 'classic', tier: 'easy' });
+  g1.solveActiveDirectlyForTest();
+  g1.openDaily({ mode: 'vein', tier: 'easy' });
+  g1.solveActiveDirectlyForTest();
+  assert.equal(g1.getState().ledgers.classic.currentStreak, 1);
+  assert.equal(g1.getState().ledgers.classic.bestStreak, 1);
+  assert.equal(g1.getState().ledgers.vein.currentStreak, 1);
+  assert.equal(g1.getState().ledgers.vein.bestStreak, 1);
+
+  // Next day (1-day gap: 2026-12-02) -> streak stays alive at 1
+  const gNextDay = createGameState({ storage, dateKey: '2026-12-02' });
+  assert.equal(gNextDay.getState().ledgers.classic.currentStreak, 1);
+  assert.equal(gNextDay.getState().ledgers.vein.currentStreak, 1);
+
+  // Skip >= 2 calendar days (reload on 2026-12-05) -> live currentStreak === 0 with 0 storage writes & preserved bestStreak
+  let reloadWrites = 0;
+  const spyStorage = {
+    getItem: (k) => storage.getItem(k),
+    setItem: (k, v) => { reloadWrites += 1; storage.setItem(k, v); },
+    removeItem: (k) => storage.removeItem(k),
+  };
+  const gSkipped = createGameState({ storage: spyStorage, dateKey: '2026-12-05' });
+  assert.equal(gSkipped.getState().ledgers.classic.currentStreak, 0, 'Expired Classic streak must report 0 on reload');
+  assert.equal(gSkipped.getState().ledgers.classic.bestStreak, 1, 'bestStreak must stay preserved');
+  assert.equal(gSkipped.getState().ledgers.vein.currentStreak, 0, 'Expired Vein streak must report 0 on reload');
+  assert.equal(gSkipped.getState().ledgers.vein.bestStreak, 1, 'Vein bestStreak must stay preserved');
+  assert.equal(reloadWrites, 0, 'Live streak sync on reload must perform 0 localStorage writes');
+
+  // Solving a Free Classic issue and Alpha Fault Primer (#513) after skip keeps currentStreak === 0 on both ledgers
+  const gFree = createGameState({ storage, dateKey: '2026-12-05' });
+  gFree.openFreeIssue({ mode: 'classic', tier: 'easy', confirmed: true });
+  gFree.solveActiveDirectlyForTest();
+  assert.equal(gFree.getState().ledgers.classic.currentStreak, 0, 'Free Classic solve must not revive expired Daily streak');
+  assert.equal(gFree.getState().ledgers.classic.bestStreak, 1);
+
+  gFree.openIntroAlpha({ confirmed: true });
+  gFree.solveActiveDirectlyForTest();
+  assert.equal(gFree.getState().ledgers.vein.currentStreak, 0, 'Primer #513 solve must not revive expired Daily streak');
+  assert.equal(gFree.getState().ledgers.vein.bestStreak, 1);
+
+  // Mid-session date rollover via setDateKey() immediately resets expired streak while keeping bestStreak
+  const gRoll = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-01' });
+  gRoll.openDaily({ mode: 'classic', tier: 'easy' });
+  gRoll.solveActiveDirectlyForTest();
+  assert.equal(gRoll.getState().ledgers.classic.currentStreak, 1);
+  gRoll.setDateKey('2026-12-03');
+  assert.equal(gRoll.getState().ledgers.classic.currentStreak, 0, 'Date rollover >=2d must reset live currentStreak');
+  assert.equal(gRoll.getState().ledgers.classic.bestStreak, 1, 'Date rollover must never alter bestStreak');
+});
+
+test('W6-P-N03 (CD-WF6-32): Toggling Pure Newsprint ON or Auto-Check OFF dismisses stale PROOFREAD_ERRORS dock and clearMarkedErrors recovers defensively', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  const c = findFirstEmptyCell(st0);
+  const wrongD = (sol[c] % 9) + 1;
+
+  // Subcase A: PROOFREAD_ERRORS open -> enable Pure Newsprint -> clears carets AND dismisses consultDock to IDLE
+  game.placeDigit(c, wrongD);
+  const pr1 = game.proofreadBoard({ confirmed: true });
+  assert.equal(pr1.ok, true);
+  assert.equal(game.getState().consultDock.kind, 'PROOFREAD_ERRORS');
+  assert.equal(game.getState().proofreadErrors[c], 1);
+
+  game.setPrefs({ pureNewsprint: true });
+  assert.ok(game.getState().proofreadErrors.every((v) => v === 0));
+  assert.equal(game.getState().consultDock.kind, 'IDLE', 'Enabling Pure Newsprint must dismiss stale PROOFREAD_ERRORS dock');
+
+  // Subcase B: PROOFREAD_ERRORS open -> disable Auto-Check -> clears carets AND dismisses consultDock to IDLE
+  game.setPrefs({ pureNewsprint: false, autoCheck: true });
+  game.proofreadBoard({ confirmed: true });
+  assert.equal(game.getState().consultDock.kind, 'PROOFREAD_ERRORS');
+  assert.equal(game.getState().proofreadErrors[c], 1);
+
+  game.setPrefs({ autoCheck: false });
+  assert.ok(game.getState().proofreadErrors.every((v) => v === 0));
+  assert.equal(game.getState().consultDock.kind, 'IDLE', 'Disabling Auto-Check must dismiss stale PROOFREAD_ERRORS dock');
+
+  // Subcase C: Defensive clearMarkedErrors() when PROOFREAD_ERRORS has 0 marked errors
+  game.proofreadBoard({ confirmed: true });
+  assert.equal(game.getState().consultDock.kind, 'PROOFREAD_ERRORS');
+  const cleared = game.clearMarkedErrors();
+  assert.equal(cleared.ok, true);
+  assert.equal(game.getState().consultDock.kind, 'IDLE');
+  const again = game.clearMarkedErrors();
+  assert.equal(again.ok, false);
+  assert.equal(again.reason, 'no_marked_errors');
+  assert.equal(game.getState().consultDock.kind, 'IDLE');
+});
+
+test('W6-S3-03 (CD-WF6-32): Move-0 Pure Newsprint requestHint requires inline confirmation before waiving seals or arming timer', () => {
+  let now = Date.UTC(2026, 11, 4, 22, 0, 0);
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04', nowFn: () => now });
+  game.setPrefs({ pureNewsprint: true });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const id = game.getState().puzzleInstanceId;
+
+  // Move-0 requestHint() pauses for inline confirmation without waiving seals or arming clock
+  const req = game.requestHint();
+  assert.equal(req.ok, false);
+  assert.equal(req.needsConfirmation, true);
+  assert.equal(req.confirmation.kind, 'hint_pure_newsprint');
+  assert.equal(req.confirmation.keepLabel, 'Keep Pure');
+  assert.equal(req.confirmation.confirmLabel, 'Show Hint');
+  assert.match(req.confirmation.message, /Smart Hint.*Pure Newsprint.*Clean Ink/i);
+
+  now += 5000;
+  assert.equal(game.getState().cleanInkEligible, true, 'Unconfirmed Hint must preserve Clean Ink');
+  assert.equal(game.getState().pureNewsprintEligible, true, 'Unconfirmed Hint must preserve Pure Newsprint');
+  assert.equal(game.getState().firstMoveArmed, false, 'Unconfirmed Move-0 Hint must not arm clock');
+  assert.equal(game.getState().elapsedMs, 0);
+  assert.equal(game.getState().nudgesUsed, 0);
+  assert.equal(game.getState().attemptFlags[id], undefined);
+
+  // Cancelling preserves all seals and clock
+  assert.equal(game.cancelPendingAction().cancelled, true);
+  assert.equal(game.getState().pendingConfirmation, null);
+  assert.equal(game.getState().cleanInkEligible, true);
+  assert.equal(game.getState().pureNewsprintEligible, true);
+
+  // Confirming opens Stage-1, arms clock, forfeits seals & latches everAssisted
+  assert.equal(game.requestHint().needsConfirmation, true);
+  const confirmed = game.confirmPendingAction();
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.stage, 1);
+  assert.equal(confirmed.cleanInkSafe, false);
+  assert.equal(game.getState().cleanInkEligible, false);
+  assert.equal(game.getState().pureNewsprintEligible, false);
+  assert.equal(game.getState().firstMoveArmed, true);
+  assert.equal(game.getState().nudgesUsed, 1);
+  assert.equal(game.getState().attemptFlags[id].everAssisted, true);
+  now += 2500;
+  assert.equal(game.getState().elapsedMs, 2500);
+
+  // Subsequent hints after already assisted do NOT re-prompt confirmation
+  game.dismissConsultDock();
+  const second = game.requestHint();
+  assert.equal(second.ok, true);
+  assert.equal(second.stage, 1);
+});
+
+test('W6-S3-07 (CD-WF6-32): Pure Newsprint with Conflict-First ON suppresses house_sweep and vein_sweep while keeping Conflict-First detection active', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.setPrefs({ pureNewsprint: true, conflictFirst: true });
+  assert.equal(game.getState().prefs.pureNewsprint, true);
+  assert.equal(game.getState().prefs.conflictFirst, true);
+
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'vein');
+
+  // Complete all empty M_alpha cells -> zero vein_sweep or house_sweep events!
+  const veinEmpties = M_ALPHA_CELLS_SORTED.filter((c) => st0.givens[c] === 0);
+  for (const c of veinEmpties) {
+    const r = game.placeDigit(c, sol[c]);
+    assert.equal(r.events.some((e) => e.type === 'vein_sweep' || e.type === 'house_sweep'), false, 'Pure Newsprint + Conflict-First ON must suppress house/vein sweeps');
+  }
+  assert.equal(game.getState().veinProgress, 9);
+
+  // Complete an entire Classic Row as well -> zero house_sweep events!
+  const row0Empties = Array.from(HOUSES[0].cells).filter((c) => game.getState().grid[c] === 0);
+  for (const c of row0Empties) {
+    const r = game.placeDigit(c, sol[c]);
+    assert.equal(r.events.some((e) => e.type === 'house_sweep' || e.type === 'vein_sweep'), false, 'Pure Newsprint + Conflict-First ON must suppress Classic house_sweep');
+  }
+
+  // Conflict-First duplicate detection stays active independently (OQ-WF1-03)
+  const dupTarget = game.getState().grid.findIndex((v) => v === 0);
+  assert.ok(dupTarget >= 0);
+  const peerWithDigit = PEERS_CLASSIC[dupTarget].find((p) => game.getState().grid[p] !== 0);
+  const dupD = game.getState().grid[peerWithDigit];
+  game.placeDigit(dupTarget, dupD);
+  assert.equal(game.getState().conflicts[dupTarget], 1, 'Conflict-First duplicate detection remains active inside Pure Newsprint');
+  assert.ok(game.getState().conflictPairs.length >= 1);
 });

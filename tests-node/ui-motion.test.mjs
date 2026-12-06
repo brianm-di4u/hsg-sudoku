@@ -244,3 +244,68 @@ test('W6-S4-09: Static CSS & HTML Closed-Door guardrails (CD-WF2-01, CD-WF5-02/0
   assert.match(css, /\.pica-slider::-moz-range-thumb\{/);
   assert.match(css, /@media \(forced-colors:active\)\{[\s\S]*\.pica-slider::-webkit-slider-thumb/);
 });
+
+test('W8-B01/B05/B06/B08: Single-driver pull-chain tug, applyTheme barrier ordering & Wave-8 CSS guardrails', () => {
+  const rig = createRigContext({ reducedMotion: false, animClockMs: 500 });
+  const fakeDoc = { documentElement: makeFakeEl() };
+  let waapiCalled = 0;
+  const lampIcon = { ...makeFakeEl(), animate() { waapiCalled += 1; return {}; } };
+  const scheduled = [];
+  const uim = createUiMotion({
+    rigContext: rig,
+    document: fakeDoc,
+    setTimeout: (fn, ms) => { const id = scheduled.length + 1; scheduled.push({ id, fn, ms, cleared: false }); return id; },
+    clearTimeout: (id) => { const s = scheduled.find((x) => x.id === id); if (s) s.cleared = true; },
+  });
+  uim.bindElements({ lampIcons: [lampIcon] });
+
+  // Single transform driver: pull-chain tug drives style.transform via scrubAt() without dual WAAPI
+  const tug = uim.triggerPullChainTug(500);
+  assert.equal(tug.tugged, true);
+  assert.equal(waapiCalled, 0, 'W6-S5-04: pull-chain tug uses single scrubAt() driver (0 dual WAAPI calls)');
+  assert.equal(uim.isIdle(), false, 'Pull-chain active at t=0ms');
+  assert.equal(uim.getState().pullChainActive, true);
+
+  uim.scrubAt(522);
+  assert.match(lampIcon.style.transform, /^translate3d\(0,2\.9\dpx,0\)|^translate3d\(0,3\.00px,0\)/);
+  assert.equal(uim.isIdle(), false);
+
+  uim.scrubAt(545);
+  assert.equal(lampIcon.style.transform, '', 'Transform clears cleanly at t=45ms');
+  assert.equal(uim.getState().pullChainActive, false);
+  assert.equal(uim.isIdle(), true, 'Returns to idle immediately on scrubAt(t+45ms)');
+  assert.equal(scheduled[0].cleared, true, 'Failsafe timer cleared upon scrub completion');
+
+  // Failsafe clears pullChainActive even if scrubAt is never polled
+  uim.triggerPullChainTug(600);
+  assert.equal(uim.isIdle(), false);
+  assert.ok(scheduled[1].ms <= UI_MOTION_TIMING.microFailsafeMs);
+  scheduled[1].fn();
+  assert.equal(uim.isIdle(), true);
+  assert.equal(lampIcon.style.transform, '');
+
+  // W6-S5-04: main.js applyTheme() runs runSystemBarrier('applyTheme') strictly BEFORE ui.applyThemeAttrs()
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  const applyThemeFn = mainJs.slice(mainJs.indexOf('function applyTheme('), mainJs.indexOf('function pickVisit1SingleCell('));
+  const barrierPos = applyThemeFn.indexOf("runSystemBarrier('applyTheme'");
+  const attrsPos = applyThemeFn.indexOf('ui.applyThemeAttrs(');
+  assert.ok(barrierPos > 0 && attrsPos > 0 && barrierPos < attrsPos, 'W6-S5-04: applyTheme barrier precedes tugLamp trigger');
+
+  // Wave-8 CSS guardrails (W6-P-N02, W6-S5-01, W6-P-N04, W6-S4-02, W6-S1-02, W6-S5-03, W6-S6-04, W6-S1-03, W6-S4-06)
+  const css = fs.readFileSync(path.join(ROOT, 'src/styles/broadsheet.css'), 'utf8');
+  assert.equal(/#261810/i.test(css), false, 'W6-S4-02: banned #261810 surround removed');
+  assert.equal(/max-height:98px/i.test(css), false, 'W6-S5-01: broken 98px hard dock clamp removed');
+  assert.equal(/\.consult-actions\{[^}]*flex-wrap:nowrap/i.test(css), false, 'W6-S5-01: zero flex-wrap:nowrap on .consult-actions');
+  assert.match(css, /\[data-theme="night_lamp"\][\s\S]*--akpi:url\(assets\/action-key-navy\.webp\)/, 'W6-S1-02: Night Lamp active Hint uses navy keycap');
+  assert.match(css, /--akdb:#C5B99E;--akdd:#7C6F5A;--akdc:#2E271E/, 'W6-S5-03: Daylight disabled tray keys recessed matte');
+  assert.match(css, /&:not\(\[data-zoom-tier="text_only"\]\) \.kbd-hint\{display:inline/, 'W6-S6-04: 200% zoom hides .kbd-hint');
+  assert.match(css, /\.keepsake-certificate\.is-compact\{[\s\S]*\.keepsake-ledger-dl dd\{text-align:left\}[\s\S]*border-right:1px solid var\(--rh\)/, 'W6-S1-03: compact Keepsake Gestalt alignment & hairline divider');
+  assert.match(css, /#keepsake-tray\{order:2;margin-block:auto\}/, 'W6-S1-03: tall-mobile Keepsake vertically centered');
+  assert.match(css, /\.desk-prop-img\{filter:brightness\(\.64\)/, 'W6-S4-06: Night Lamp outer desk prop falloff');
+  const mobilePortIdx = css.indexOf('@media (max-width:767px) and (min-height:740px)');
+  const mobileLandIdx = css.indexOf('[data-bp="mobile_landscape"]', mobilePortIdx);
+  const mobilePortSlice = css.slice(mobilePortIdx, mobileLandIdx);
+  assert.ok(mobilePortSlice.length > 100, 'Located mobile_portrait >=740px media block');
+  assert.equal(/desktop-masthead-band/.test(mobilePortSlice), false, 'W6-P-N02 / CD-WF5-04: zero .desktop-masthead-band on mobile_portrait');
+  assert.match(mobilePortSlice, /#consult-dock \.consult-body\{font-size:calc\(12\.5px\*var\(--fs\)\)/, 'W6-P-N04: mobile #consult-dock scales with var(--fs)');
+});

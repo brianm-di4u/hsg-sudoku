@@ -1119,3 +1119,56 @@ test('W6-S6-05: handleTabReturn/ret() keeps needsResume true whenever ctx.state 
     assert.equal(engine.getState().needsResume, false);
   }
 });
+
+test('W6-S5-08 (CD-WF6-35): 10 consecutive unchanged 1 Hz updateGameContext ticks emit 0 extra music_state traces & 0 redundant filter ramps', (t) => {
+  const { FakeAudioContext } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+  let clockMs = 1000;
+  const engine = createWebAudioEngine({
+    AudioContext: FakeAudioContext,
+    rigContext: createRigContext(),
+    nowMs: () => clockMs,
+  });
+  t.after(() => engine.dispose());
+  engine.unlock();
+  const g = engine.getGraph();
+
+  // Transition into S2_DEEP_FOCUS once
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', progress: 0.45, emptyCells: 40, conflicts: 0, hintActive: false, idleMs: 0 });
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S2_DEEP_FOCUS);
+
+  const countMusicState = () => engine.audioTrace().filter((e) => e.cueId === 'music_state').length;
+  const tracesBefore = countMusicState();
+  const gainOpsBefore = g.musicStateGain.gain.ops.length;
+  const freqOpsBefore = g.musicStateFilter.frequency.ops.length;
+
+  // 10 consecutive unchanged 1 Hz ticks (while idleMs advances toward 45s S2 idle thinning!)
+  for (let i = 1; i <= 10; i++) {
+    clockMs += 1000;
+    engine.updateGameContext({
+      phase: 'DESK_ACTIVE', progress: 0.45, emptyCells: 40, conflicts: 0, hintActive: false, idleMs: i === 10 ? 45000 : i * 1000,
+    });
+  }
+  assert.equal(countMusicState(), tracesBefore, '10 unchanged 1 Hz ticks must emit 0 extra music_state trace entries');
+  assert.equal(g.musicStateGain.gain.ops.length, gainOpsBefore, '10 unchanged 1 Hz ticks must schedule 0 redundant gain ramps');
+  assert.equal(g.musicStateFilter.frequency.ops.length, freqOpsBefore, '10 unchanged 1 Hz ticks must schedule 0 redundant LPF ramps');
+  assert.equal(engine.getState().idleMs, 45000, 'gIdleMs must still update every 1 Hz tick for 45s S2 idle thinning');
+
+  // Opening Hint applies -3 dB / 1600 Hz filter once; subsequent unchanged ticks with hintActive:true schedule 0 extra ramps/logs
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', progress: 0.45, emptyCells: 40, conflicts: 0, hintActive: true, idleMs: 46000 });
+  assert.equal(g.musicStateFilter.frequency.value, 1600);
+  const tracesWithHint = countMusicState();
+  const gainOpsHint = g.musicStateGain.gain.ops.length;
+  const freqOpsHint = g.musicStateFilter.frequency.ops.length;
+  for (let i = 0; i < 5; i++) {
+    clockMs += 1000;
+    engine.updateGameContext({ phase: 'DESK_ACTIVE', progress: 0.45, emptyCells: 40, conflicts: 0, hintActive: true, idleMs: 47000 + i * 1000 });
+  }
+  assert.equal(countMusicState(), tracesWithHint, 'Unchanged hintActive:true ticks emit 0 extra music_state traces');
+  assert.equal(g.musicStateGain.gain.ops.length, gainOpsHint, 'Unchanged hintActive:true ticks schedule 0 extra gain ramps');
+  assert.equal(g.musicStateFilter.frequency.ops.length, freqOpsHint, 'Unchanged hintActive:true ticks schedule 0 extra filter ramps');
+
+  // Closing Hint restores 0 dB / 20000 Hz filter cleanly once
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', progress: 0.45, emptyCells: 40, conflicts: 0, hintActive: false, idleMs: 52000 });
+  assert.equal(g.musicStateGain.gain.value, 1.0);
+  assert.equal(g.musicStateFilter.frequency.value, 20000);
+});

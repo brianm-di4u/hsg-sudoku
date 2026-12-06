@@ -500,6 +500,9 @@ const BRIDGE_LINE_CELLS = (() => {
 
 const BRIDGE_LINE_SET = new Set(BRIDGE_LINE_CELLS);
 
+// Strictly non-bridge M_alpha cells: (3,6)=33, (4,4)=40, (5,2)=47 (disjoint from r1, r7, c1, c7 bridges).
+const NON_BRIDGE_VEIN_CELLS = Object.freeze([cellIndex(3, 6), cellIndex(4, 4), cellIndex(5, 2)]);
+
 // Generate a complete random solved 9x9 grid (Classic or 10-house Thermal Vein M_alpha).
 function generateSolvedGrid(mode, rng) {
   const vein = isVeinMode(mode);
@@ -1144,7 +1147,24 @@ function tryRelaxCluesForLowerTiers(sol, minimal, mode, buckets, bucketGridsByTi
       if (grid[i] === 0 && !IS_VEIN_CELL[i] && BRIDGE_LINE_SET.has(i)) bridgeEmpties.push(i);
     }
   }
-  // Keep M_alpha and bridge lines sparse while adding outer clues so Medium Vein keeps Vein<->Line Locked Candidates!
+  // W6-S3-04: On 50-75% (~66%) of vein.medium seeds, allow restoring 1-2 strictly non-bridge M_alpha givens
+  // ((3,6)=33, (4,4)=40, (5,2)=47) while protecting the 4 symmetric bridge lines (r1, r7, c1, c7).
+  const wantNonBridgeVein = vein && needMed && (buckets.medium.length % 3 !== 0);
+  const targetNonBridge = wantNonBridgeVein ? (1 + (buckets.medium.length & 1)) : 0;
+  if (targetNonBridge > 0) {
+    let restoredVein = 0;
+    for (const vc of rng.shuffled(NON_BRIDGE_VEIN_CELLS)) {
+      if (restoredVein >= targetNonBridge) break;
+      if (grid[vc] !== 0) { restoredVein++; continue; }
+      grid[vc] = sol[vc];
+      if (countSolutionsMvr(grid, 'classic', 2) >= 2) {
+        restoredVein++;
+      } else {
+        grid[vc] = 0;
+      }
+    }
+  }
+  // Keep bridge M_alpha cells and bridge lines sparse while adding outer clues so Medium Vein keeps Vein<->Line Locked Candidates!
   const addOrder = [...rng.shuffled(empties), ...rng.shuffled(bridgeEmpties)];
 
   for (let step = 0; step < Math.min(22, addOrder.length); step++) {
@@ -1157,8 +1177,31 @@ function tryRelaxCluesForLowerTiers(sol, minimal, mode, buckets, bucketGridsByTi
     const res = solveHuman(grid, mode);
     if (!res.solved) continue;
     if (res.maxTier === 2 && buckets.medium.length < targetPerTier) {
-      if (!vein || (res.veinSteps >= 2 && res.maxVeinTier >= 2)) {
+      if (!vein || (res.veinSteps >= 2 && res.maxVeinTier >= 2 && res.turn1Singles >= 3)) {
         const paced = trimPostCruxAndPace(grid, sol, mode, res, rng);
+        if (wantNonBridgeVein) {
+          let curV = 0;
+          for (const vc of NON_BRIDGE_VEIN_CELLS) if (paced.grid[vc] !== 0) curV++;
+          if (curV < targetNonBridge) {
+            const g2 = Uint8Array.from(paced.grid);
+            let r2 = paced.res;
+            for (const vc of rng.shuffled(NON_BRIDGE_VEIN_CELLS)) {
+              if (curV >= targetNonBridge) break;
+              if (g2[vc] !== 0) continue;
+              g2[vc] = sol[vc];
+              if (countSolutionsMvr(g2, 'classic', 2) < 2) { g2[vc] = 0; continue; }
+              const nxt = solveHuman(g2, mode);
+              if (nxt.solved && nxt.maxTier === 2 && nxt.veinSteps >= 2 && nxt.maxVeinTier >= 2 && nxt.turn1Singles >= 3 && nxt.postCruxSingles <= 22) {
+                r2 = nxt;
+                curV++;
+              } else {
+                g2[vc] = 0;
+              }
+            }
+            paced.grid = g2;
+            paced.res = r2;
+          }
+        }
         const packed = tryAcceptSeed(paced.grid, mode, 'medium', paced.res, dedup, bucketGridsByTier.medium, rng, ladderStep);
         // W6-S6-08: strictly <= 1 seed per underlying solved grid — stop relaxing immediately on accept!
         if (packed) { buckets.medium.push(packed); return true; }

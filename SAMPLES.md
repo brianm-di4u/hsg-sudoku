@@ -18,7 +18,7 @@ All game source code, procedural graphics, solver logic, puzzle seeds, and WebAu
 
 ## Painted Art, 3D Hardware & Procedural Audio
 
-- **24-Asset Skeuomorphic WebP Suite (`assets/*.webp`, `1,280.8 KB <= 3,584 KB`, `OD-W5-01` + `OQ-WF6-R3-01`, reproducible via `npm run pack:art`)**:
+- **24-Asset Skeuomorphic WebP Suite (`assets/*.webp`, `1,208.1 KB <= 3,584 KB`, `OD-W5-01` + `OQ-WF6-R3-01` + `OQ-WF6-R5-01`, reproducible via `npm run pack:art`)**:
   - **11 Painted Plates & Engravings**: Original Bathhouse Row cover panorama, sun-washed slate-sage veranda planks (`veranda-table.webp`), emerald-lamp oiled walnut study desk (`table-walnut-night.webp`), cotton-rag Day/Night paper tiles, Day & hot-foil gold-leaf Night masthead engravings (`opaquePaperInteriorPx === 0`), and 4 full-color 1920s editorial Scrapbook Beat plates (incl. HABS drab-gray Maurice Display Spring `clip-geology.webp`, `orangeSharePct=0%` / `turquoiseSharePct=0%`) created with AI image tools from prompts kept in [`art-src/PROMPTS.md`](art-src/PROMPTS.md) (Owner Decisions 4, 51, 136).
   - **13 Procedural 3D Hardware Renders (`art-src/blender/press_hardware.py`)**: Original MIT-licensed Blender 5.2 Cycles procedural models (`typewriter-key-{ivory,ebony,active}`, 9-slice `action-key-{ivory,ebony,gold,navy}`, 9-slice `tray-frame-brass`, `broadsheet-clasp`, `prop-cedar-pencil`, `prop-bevel-eraser`, `prop-brass-loupe`, and `seal-wax-brass`).
 - **In-Game Colophon Credit (Owner Decisions 4, 51, 136 — verified verbatim in `src/index.html`)**:

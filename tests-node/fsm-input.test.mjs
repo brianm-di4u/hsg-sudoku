@@ -1058,4 +1058,106 @@ test('W6-P-N04: openHintInspect({ stage: 0 }) stays neutral Stage 0 (no false es
   fsm.dispose();
 });
 
+// ============================================================================
+// Wave-8 Track B Regressions: W6-S3-07 (Pure Newsprint Sweeps) &
+//                             W6-S5-02 (Mouse Stationary Re-Click Deselect Parity)
+// ============================================================================
+
+test('W6-S3-07 (CD-WF6-32): Pure Newsprint suppresses house & Vein sweeps strictly independent of conflictFirst', () => {
+  const rig = createRigContext({ animClockMs: 100, pureNewsprint: true });
+  const spies = createSpies();
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  // With pureNewsprint:true and default conflictFirst:true (OQ-WF1-03 independent!), sweeps MUST stay suppressed!
+  const rDefault = fsm.triggerHouseSweeps([{ houseIndex: 0, type: 'house_sweep' }]);
+  const rCfTrue = fsm.triggerHouseSweeps([{ houseIndex: 1, type: 'house_sweep' }], { conflictFirst: true });
+  const rVein = fsm.triggerHouseSweeps([{ houseIndex: VEIN_HOUSE_INDEX, type: 'vein_sweep' }], { conflictFirst: true });
+  assert.equal(rDefault.suppressed, true);
+  assert.equal(rDefault.fired, 0);
+  assert.equal(rCfTrue.suppressed, true);
+  assert.equal(rCfTrue.fired, 0);
+  assert.equal(rVein.suppressed, true);
+  assert.equal(rVein.fired, 0);
+  assert.equal(spies.events.some((e) => e.op === 'triggerSweep'), false);
+  assert.equal(spies.events.some((e) => e.cueId === 'sfx_house_complete' || e.cueId === 'sfx_vein_complete'), false);
+
+  // Standard mode (pureNewsprint: false) fires sweeps normally
+  updateRigContext({ pureNewsprint: false }, rig);
+  const rStd = fsm.triggerHouseSweeps([{ houseIndex: 0, type: 'house_sweep' }]);
+  assert.equal(rStd.suppressed, undefined);
+  assert.equal(rStd.fired, 1);
+  assert.equal(spies.events.some((e) => e.op === 'triggerSweep' && e.houseIndex === 0), true);
+  assert.equal(spies.events.some((e) => e.cueId === 'sfx_house_complete'), true);
+  fsm.dispose();
+});
+
+test('W6-S5-02 (CD-WF6-34): Stationary mouse re-click toggles deselect (1:1 touch parity) while preserving 0 ms first-click & drag-glide', () => {
+  const rig = createRigContext({ animClockMs: 100 });
+  const spies = createSpies();
+  const metrics = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  const fsm = createMotionFsm({
+    rigContext: rig,
+    canvas: spies.canvas,
+    audio: spies.audio,
+    initialPhase: DESK_PHASES.DESK_ACTIVE,
+  });
+
+  const c10 = metrics.cellRect[10];
+  const c12 = metrics.cellRect[12];
+
+  // 1. First mouse click on unselected cell 10 commits at 0 ms on pointerdown and stays selected on pointerup
+  const d1 = fsm.boardPointerDown({ pointerId: 1, x: c10.x + 10, y: c10.y + 10, pointerType: 'mouse', metrics });
+  assert.equal(d1.selectRes.selectedCell, 10, '0 ms desktop selection latency on pointerdown');
+  assert.equal(fsm.getSnapshot().selectedCell, 10);
+  const u1 = fsm.boardPointerUp({ pointerId: 1, x: c10.x + 10, y: c10.y + 10, metrics });
+  assert.equal(u1.selectedCell, 10);
+  assert.equal(u1.committedOnDown, true);
+
+  // 2. Stationary mouse re-click on already user-selected cell 10 deselects cleanly on pointerup (Myst 0 ms Digit-First parity!)
+  const d2 = fsm.boardPointerDown({ pointerId: 2, x: c10.x + 10, y: c10.y + 10, pointerType: 'mouse', metrics });
+  assert.equal(d2.selectRes, null, 'Re-click waits for stationary pointerup so drag-glide stays uninterrupted');
+  assert.equal(fsm.getSnapshot().selectedCell, 10);
+  const u2 = fsm.boardPointerUp({ pointerId: 2, x: c10.x + 10, y: c10.y + 10, metrics });
+  assert.equal(u2.deselected, true, 'CD-WF6-34: Stationary mouse re-click on selected cell deselects');
+  assert.equal(u2.selectedCell, -1);
+  assert.equal(fsm.getSnapshot().selectedCell, -1);
+
+  // Single-clicking digit 6 immediately locks Digit-First with 0 ms hold
+  const lock6 = fsm.tapDigitPad(6);
+  assert.equal(lock6.action, 'lock_digit');
+  assert.equal(lock6.lockedBy, 'unselected_tap');
+  assert.equal(fsm.getSnapshot().digitFirstLocked, 6);
+  fsm.setDigitFirstLock(0, 'reset');
+
+  // 3. Mouse drag-glide starting from an already user-selected cell stays uninterrupted (does NOT deselect!)
+  fsm.selectCell(10, { source: SELECTION_SOURCES.USER, toggleDeselect: false });
+  fsm.boardPointerDown({ pointerId: 3, x: c10.x + 10, y: c10.y + 10, pointerType: 'mouse', metrics });
+  const mv = fsm.boardPointerMove({ pointerId: 3, x: c12.x + 10, y: c12.y + 10, metrics });
+  assert.equal(mv.gliding, true);
+  assert.equal(mv.cell, 12);
+  const uGlide = fsm.boardPointerUp({ pointerId: 3, x: c12.x + 10, y: c12.y + 10, metrics });
+  assert.equal(uGlide.glidedToCell, 12);
+  assert.equal(uGlide.inscribed, false);
+  assert.equal(fsm.getSnapshot().selectedCell, 12);
+
+  // 4. Auto-focus (Visit-1) first mouse click promotes to USER without deselecting; second stationary click deselects!
+  fsm.setAutoFocus(14);
+  const ad = fsm.boardPointerDown({ pointerId: 4, cell: 14, pointerType: 'mouse' });
+  assert.equal(ad.selectRes.promotedFromAuto, true);
+  const au = fsm.boardPointerUp({ pointerId: 4, cell: 14 });
+  assert.equal(au.selectedCell, 14);
+  assert.equal(au.committedOnDown, true);
+  fsm.boardPointerDown({ pointerId: 5, cell: 14, pointerType: 'mouse' });
+  const au2 = fsm.boardPointerUp({ pointerId: 5, cell: 14 });
+  assert.equal(au2.deselected, true);
+  assert.equal(au2.selectedCell, -1);
+
+  fsm.dispose();
+});
+
 

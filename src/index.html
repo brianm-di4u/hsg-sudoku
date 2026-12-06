@@ -312,10 +312,10 @@
 <button id="qs-lamp-toggle" type="button" class="keycap quick-toggle-btn full-width-btn" role="switch" aria-checked="false" aria-label="Night Lamp theme" data-act="toggleTheme"><svg class="icon lamp-icon" aria-hidden="true"><use href="#ic-lamp"/></svg><span class="qs-lamp-full">Night Lamp (Warm Evening Study)</span><span class="qs-lamp-short" aria-hidden="true">Night</span><span class="sw-state">OFF</span></button>
 </div>
 
-<div class="pressroom-tabs" role="tablist" aria-label="Pressroom sections">
-<button id="tab-settings" type="button" class="keycap tab-btn" role="tab" aria-selected="true" aria-controls="panel-settings" data-act="setTab" data-arg="settings">Desk Settings</button>
-<button id="tab-scrapbook" type="button" class="keycap tab-btn" role="tab" aria-selected="false" aria-controls="panel-scrapbook" data-act="setTab" data-arg="scrapbook">Press Clippings</button>
-<button id="tab-colophon" type="button" class="keycap tab-btn" role="tab" aria-selected="false" aria-controls="panel-colophon" data-act="setTab" data-arg="colophon">How to Play</button>
+<div id="pressroom-tabs" class="pressroom-tabs" role="tablist" aria-label="Pressroom sections">
+<button id="tab-settings" type="button" class="keycap tab-btn" role="tab" aria-selected="true" aria-controls="panel-settings" tabindex="0" data-act="setTab" data-arg="settings">Desk Settings</button>
+<button id="tab-scrapbook" type="button" class="keycap tab-btn" role="tab" aria-selected="false" aria-controls="panel-scrapbook" tabindex="-1" data-act="setTab" data-arg="scrapbook">Press Clippings</button>
+<button id="tab-colophon" type="button" class="keycap tab-btn" role="tab" aria-selected="false" aria-controls="panel-colophon" tabindex="-1" data-act="setTab" data-arg="colophon">How to Play</button>
 </div>
 
 <div class="drawer-body">
@@ -324,7 +324,7 @@
 <div id="panel-scrapbook" class="tab-panel" role="tabpanel" aria-labelledby="tab-scrapbook" hidden>
 <div id="scrapbook-back-row" hidden><button id="btn-back-solved" type="button" class="keycap full-width-btn" data-act="closeDrawer">← Back to Solved Board</button></div>
 <section class="drawer-section">
-<div class="scrapbook-head-row"><h3 class="section-heading">Press Clippings</h3><span id="scrapbook-count-badge" class="tabular section-count">0 / 28</span></div>
+<div class="scrapbook-head-row"><h3 class="section-heading">Press Clippings</h3><div class="scrapbook-head-right"><span id="scrapbook-count-badge" class="tabular section-count">0 / 28</span><button id="btn-jump-ledgers" type="button" class="keycap keycap-sm scrapbook-ledger-jump" data-act="jumpLedgers">Jump to Edition Ledgers</button></div></div>
 <div id="scrapbook-filters" class="chip-filter-row" role="tablist" aria-label="Press Clippings beats">
 <button id="sb-tab-all" type="button" class="keycap chip-filter" role="tab" data-beat="all" aria-selected="true" aria-controls="scrapbook-panel" tabindex="0">All 28</button>
 <button id="sb-tab-1" type="button" class="keycap chip-filter" role="tab" data-beat="1" aria-selected="false" aria-controls="scrapbook-panel" tabindex="-1">Waters</button>
@@ -338,7 +338,7 @@
 <div id="scrapbook-grid" class="scrapbook-grid"></div>
 </div>
 </section>
-<section class="drawer-section">
+<section id="scrapbook-ledgers-section" class="drawer-section">
 <h3 class="section-heading">Separated Edition Ledgers</h3>
 <div class="ledgers-split">
 <div class="ledger-card"><h4 class="ledger-card-title">Classic Editions</h4><dl class="ledger-stats" id="ledger-classic-stats"></dl></div>
