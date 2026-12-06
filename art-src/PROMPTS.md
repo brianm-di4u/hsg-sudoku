@@ -2,21 +2,22 @@
 
 - **Title**: Central Avenue Sudoku (*The Central Avenue Press · Est. 1924 · Heritage Print Edition*)
 - **Generator**: AI painted editorial plates (`image-generator`) + physically raytraced **Blender 5.2 Cycles AgX** procedural hardware (`art-src/blender/press_hardware.py`)
-- **Date**: 2026-12-05 (Wave 7 — `OD-W5-01` + `OQ-WF6-R3-01` + `OQ-WF6-R5-01` + `CD-WF6-28..30`)
+- **Date**: 2026-12-05 (Wave 9 — `OD-W5-01` + `OQ-WF6-R3-01` + `OQ-WF6-R5-01` + `OQ-WF6-R7-01` + `CD-WF6-28..40`)
 - **Historical & Style References**: `research/visual-style-guide.md`, `research/geography-lakes-mountains.md`, `wf-3/CONTRACT.md` (§2C, §3A, §4C, `CD-WF3-04`, `CD-WF3-05`), `wf-6/CONTRACT.md` (`CD-WF6-05`, `CD-WF6-22`, `CD-WF6-24`, `CD-WF6-28`, `CD-WF6-30`)
-- **Provenance Policy (Decisions 4, 51, 136)**: Raw master files live strictly in gitignored `art-src/painted/` and `art-src/blender/renders/` (never staged or committed). The in-game Colophon displays a single plain vendor-neutral credit line (*"Original woodcut and desk illustrations were created with AI image tools."*).
+- **Provenance Policy (Decisions 4, 51, 136)**: Raw master files live strictly in gitignored `art-src/painted/` and `art-src/blender/renders/` (never staged or committed). The in-game Colophon displays a single plain vendor-neutral credit line (*"Original woodcut, gouache, and desk illustrations were created with AI image tools."*).
 - **Matte, Polarity & Reproducibility Contract (`CD-WF6-05`, `CD-WF6-24`, `OQ-WF6-R3-01`, `W6-S1-01`)**:
   - Transparent woodcut engravings (`masthead-engraving.webp` generated on pure `#FFFFFF` studio white + `masthead-engraving-night.webp` hot-foil antique gold-leaf on transparent alpha) are packed and audited by `npm run pack:art` (`shared/test-harness/art-pack.mjs`) with global luminance keying (`keyPaperLuma: { yClear: 200, yRampStart: 172, maxChroma: 60 }`) + pre-halving RGB ink defringing and MUST pass `opaquePaperInteriorPx === 0`.
-  - Opaque full-bleed 1920s gouache editorial plates (`cover-hero`, `veranda-table`, `table-walnut-night`, `paper-newsprint`, `paper-newsprint-night`, `clip-geology`, `clip-landmarks`, `clip-civic`, `clip-legends`) ship as dedicated Daylight & Night Lamp WebPs (`24` total active WebPs = `1,208.1 KB` / `1.18 MB <= 3.50 MB` ceiling under `OD-W5-01`). All four Scrapbook Beat plates pass an automated Chromium saturation floor (`meanSat >= 0.16`, preventing monochrome linework drift), and `clip-geology.webp` additionally passes the HABS drab-gray tufa hue guard (`orangeSharePct: 0% < 1.0%`, `turquoiseSharePct: 0% < 1.0%`, `meanSat: 0.165`; `CD-WF3-05`).
+  - Opaque full-bleed 1920s gouache editorial plates (`cover-hero`, `cover-hero-night`, `veranda-table`, `table-walnut-night`, `paper-newsprint`, `paper-newsprint-night`, `clip-geology`, `clip-landmarks`, `clip-civic`, `clip-legends`) ship as dedicated Daylight & Night Lamp WebPs (`25` total active WebPs <= `3.50 MB` ceiling under `OD-W5-01`). All four Scrapbook Beat plates pass an automated Chromium saturation floor (`meanSat >= 0.16`, preventing monochrome linework drift), and `clip-geology.webp` additionally passes the HABS drab-gray tufa hue guard (`orangeSharePct: 0% < 1.0%`, `turquoiseSharePct: 0% < 1.0%`, `meanSat: 0.165`; `CD-WF3-05`).
   - Orphaned `typewriter-key-gold.webp` (`12.8 KB`, `0` code references) was deleted in Wave 6 (`W6-S6-01`).
 
 ---
 
-## Shipped 24-Asset Inventory (`OD-W5-01` + `OQ-WF6-R3-01` + `W6-S1-01`)
+## Shipped 25-Asset Inventory (`OD-W5-01` + `OQ-WF6-R3-01` + `OQ-WF6-R7-01`)
 
 | Asset (`assets/`) | Dimensions | Source | Role & Visual Spec |
 |---|---:|---|---|
-| `cover-hero.webp` | `1440x810` | Painted plate | Full-bleed golden-hour Bathhouse Row & 1924 Third Arlington veranda panorama |
+| `cover-hero.webp` | `1440x810` | Painted plate | Full-bleed golden-hour Bathhouse Row & 1924 Third Arlington veranda panorama (HABS Ozark Bathhouse + Arlington hillside, preserved untouched per `CD-WF6-40`) |
+| `cover-hero-night.webp` | `1440x810` | Painted plate | Full-bleed twilight Bathhouse Row & Third Arlington veranda backdrop w/ lit 5-globe streetlamps, warm parlor windows, rising thermal steam, emerald banker's-lamp veranda warmth & pure forested Ouachita ridge (`W6-S1-02`) |
 | `veranda-table.webp` | `1440x810` | Painted plate | Sun-washed painted slate-sage 1920s veranda planks (`OQ-WF6-R3-01` Option A, Daylight desktop `>= 768px`) |
 | `table-walnut-night.webp` | `1440x810` | Painted plate | Oiled dark American walnut study desk w/ warm 2800 K tungsten falloff & subtle emerald-glass banker's-lamp rim cast (`OQ-WF6-R3-01` Option A, Night desktop `>= 768px`) |
 | `paper-newsprint.webp` | `512x512` | Painted plate | Seamless warm cotton-rag newsprint tile (Daylight sheet stock) |
@@ -43,10 +44,13 @@
 
 ---
 
-## Painted Plate Prompts (`11` Plates)
+## Painted Plate Prompts (`12` Plates)
 
-### 1. `cover-hero` (`1440x810`, `art-src/painted/cover-hero.jpg`)
-> Full-bleed 16:9 golden-hour 1920s American editorial gouache and linen-postcard panoramic illustration of Hot Springs, Arkansas Central Avenue and Bathhouse Row seen from a sunlit veranda overlooking the 1924 twin-towered Third Arlington Hotel, Hale, Fordyce, and Quapaw domed bathhouses, Southern magnolias, and misty Ouachita pine ridges under warm amber morning sky. Crisp painterly brushwork, museum-grade depth, zero text, zero watermarks, zero borders.
+### 1. `cover-hero` (`1440x810`, `art-src/painted/cover-hero.jpg` — untouched per `CD-WF6-40`)
+> Full-bleed 16:9 golden-hour 1920s American editorial gouache and linen-postcard panoramic illustration of Hot Springs, Arkansas Central Avenue and Bathhouse Row seen from a sunlit veranda overlooking the 1924 twin-towered Third Arlington Hotel, Hale, Fordyce, Quapaw domed bathhouse, Ozark Bathhouse twin stepped caps, Southern magnolias, and misty Ouachita pine ridges under warm amber morning sky. Crisp painterly brushwork, museum-grade depth, zero text, zero watermarks, zero borders.
+
+### 1b. `cover-hero-night` (`1440x810`, `art-src/painted/cover-hero-night.jpg` — `W6-S1-02`)
+> Full-bleed 16:9 1920s American editorial gouache panoramic twilight view of Hot Springs, Arkansas Central Avenue and Bathhouse Row from a sheltered dark stone veranda balustrade with flowering Southern magnolias and subtle emerald-glass banker's-lamp rim warmth on the left, overlooking lit five-globe dark-green cast-iron streetlamps, warm glowing arched hotel and bathhouse windows, drifting translucent thermal steam, the twin-towered 1924 Third Arlington Hotel on the left hillside, and Bathhouse Row (Hale, Fordyce, Quapaw single chevron dome, Ozark twin low pyramidal caps) beneath an unbroken, tower-free forested Ouachita pine ridge and calm midnight-indigo/twilight-violet evening sky. Strictly zero 1983 Mountain Tower, zero text, zero watermarks, zero borders.
 
 ### 2. `veranda-table` (`1440x810`, `art-src/painted/veranda-table.jpg` — `OQ-WF6-R3-01` Option A)
 > Full-bleed 16:9 strict top-down flat-lay texture of wide sun-washed painted wooden 1920s Hot Springs veranda table planks in muted historic slate-sage porch paint (`#5C6E63`–`#7B8D81`), subtle natural wood grain beneath matte paint, crisp dark horizontal plank seams with gentle bevel patina, soft warm morning veranda light and subtle corner vignetting. Zero objects, zero papers, zero text, zero borders.
@@ -57,8 +61,8 @@
 ### 4. `paper-newsprint` & 5. `paper-newsprint-night` (`512x512`, `art-src/painted/paper-newsprint.{jpg,webp}`)
 > Seamless tileable 1:1 macro scan of vintage 1920s cotton-rag broadsheet newsprint paper stock (`paper-newsprint`: warm cream parchment `#F3E9D2` with faint cellulose fibers and soft press tooth; `paper-newsprint-night`: warm dark espresso rag paper `#1E1A16` derived for Night Lamp low-glare reading). Zero stains, zero text, zero borders.
 
-### 6. `masthead-engraving` & 7. `masthead-engraving-night` (`1120x306`, `art-src/painted/masthead-engraving.{jpg,webp}`)
-> Slim ~3.65:1 horizontal panoramic 1924–1930 American broadsheet steel-plate architectural engraving of Hot Springs, Arkansas Central Avenue on flat pure `#FFFFFF` studio white (zero cream tint, zero border box): left-to-right HABS-accurate 1924 Third Arlington Hotel twin bell-domed towers, Hale Bathhouse hip roof + low Mission gable, Fordyce Bathhouse twin hipped pavilions + flat parapet, Quapaw Bathhouse octagonal drum + chevron half-ellipse dome + lantern, flat-crowned stepped Art Deco Medical Arts Building, Southern magnolias, cast-iron globe street lamps along engraved baseline rule, and crosshatched Ouachita hills. `masthead-engraving` keyed via `keyPaperLuma` (`opaquePaperInteriorPx: 0`); `masthead-engraving-night` rendered as transparent hot-foil antique gold-leaf engraving (`opaquePaperInteriorPx: 0`) for Night Lamp Cover.
+### 6. `masthead-engraving` & 7. `masthead-engraving-night` (`1120x306`, `art-src/painted/masthead-engraving.{jpg,webp}` — `W6-S1-01`, `CD-WF3-05`)
+> Slim horizontal panoramic 1924–1930 American broadsheet steel-plate architectural engraving of Hot Springs, Arkansas Central Avenue & Bathhouse Row on flat pure `#FFFFFF` studio white (zero cream tint, zero border box, zero text): pure softly forested Ouachita pine-and-oak ridgeline with strictly NO 1983 Mountain Tower, NO observation tower, NO lattice tower, and NO ridge spire (`CD-WF3-05`); left-to-right HABS-accurate 1924 Third Arlington Hotel twin bell-domed towers, Hale Bathhouse low Mission hip roof, Fordyce Bathhouse twin hipped pavilions + flat parapet, Quapaw Bathhouse single octagonal drum + chevron half-ellipse dome + single low lantern (zero double-stacked dome), 1929–1930 Medical Arts Building tall stepped Art Deco limestone skyscraper with strictly flat horizontal stepped Art Deco crown (zero cupola, zero belvedere, zero pitched roof, zero spire), modest Ozark Bathhouse low twin stepped pyramidal caps, Southern magnolias, and five-globe cast-iron streetlamps along a crisp engraved baseline rule. `masthead-engraving` keyed via `keyPaperLuma` (`opaquePaperInteriorPx: 0`); `masthead-engraving-night` derived deterministically from its exact alpha channel as transparent hot-foil antique gold-leaf engraving (`opaquePaperInteriorPx: 0`) for Night Lamp Cover.
 
 ### 8. `clip-geology` (`768x432`, `art-src/painted/clip-geology.jpg` — `W6-S1-01`, `CD-WF3-05`)
 > Full-bleed 16:9 1920s editorial gouache illustration matching Beats 2–4's painterly brushwork, depicting Hot Springs National Park's Maurice Historic Display Spring: weathered circular pale-gray limestone spring basin fitted with a dark cast-iron viewing grate over dark reflective slate-charcoal thermal water, soft translucent cream-white steam rising toward a misty Ozark pine-and-oak hillside under pale mist-gray sky, cool slate-gray and charcoal-gray terraced rock ledges with muted olive-green moss and ferns. Strictly ZERO golden-orange Yellowstone travertine, ZERO turquoise/cyan water, ZERO borders, ZERO text, ZERO people. Verified via `hueAudit` (`orangeSharePct: 0%`, `turquoiseSharePct: 0%`, `meanSat: 0.165`).

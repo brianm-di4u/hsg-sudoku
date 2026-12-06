@@ -38,8 +38,8 @@
     "file": "masthead-engraving.webp",
     "w": 1120,
     "h": 306,
-    "bytes": 172210,
-    "sha256": "6920e46948b9e625",
+    "bytes": 130696,
+    "sha256": "47f7cc15a87267fe",
     "opaquePaperInteriorPx": 0
   },
   "clip-geology": {
@@ -189,8 +189,8 @@
     "file": "masthead-engraving-night.webp",
     "w": 1120,
     "h": 306,
-    "bytes": 183558,
-    "sha256": "90ba29293c3c8e49",
+    "bytes": 111666,
+    "sha256": "d7cff9a94aac299b",
     "opaquePaperInteriorPx": 0
   },
   "bundledFonts": [
@@ -201,5 +201,12 @@
     "Libre Caslon Text 700",
     "Josefin Sans 600",
     "Josefin Sans 700"
-  ]
+  ],
+  "cover-hero-night": {
+    "file": "cover-hero-night.webp",
+    "w": 1440,
+    "h": 810,
+    "bytes": 80948,
+    "sha256": "330b5b0e7a785fe0"
+  }
 }

@@ -32,6 +32,8 @@ export const SLOT_FREE_OR_INTRO = 2;
 
 const TIER_DISP = Object.freeze({ easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' });
 const BOOL_PREFS = ['conflictFirst', 'notesToggledEver', 'highContrast', 'largePrint', 'singleKeyShortcuts', 'sfxEnabled', 'musicEnabled', 'openDirectToDesk'];
+const DESK_PENDING_KINDS = ['rewind_clean', 'hint_pure_newsprint', 'proofread_pure_newsprint'];
+const PURE_PENDING_KINDS = ['hint_pure_newsprint', 'proofread_pure_newsprint'];
 const IDLE_DOCK = { kind: 'IDLE' };
 
 // Deterministic clipping unlock cadence: #01 on Solve #1, #02 on First Vein solve, then balanced Beat 1..4 rotation.
@@ -291,6 +293,7 @@ export function createGameState(options = {}) {
         for (let i = 0; i < N; i++) if (cf.cells[i]) cIds.push(i);
         const n = cf.count, noun = n === 1 ? 'clash remains' : 'clashes remain';
         ui.activeHint = null;
+        cancelPendingAction(DESK_PENDING_KINDS);
         ui.consultDock = {
           kind: 'BOARD_FULL_CONFLICT', conflictCount: n, conflictCells: cIds, firstClashCell: cIds[0],
           message: `All 81 squares filled — ${n} visible ${noun}.`,
@@ -308,6 +311,7 @@ export function createGameState(options = {}) {
 
   function clearConsult() {
     ui.activeHint = null;
+    cancelPendingAction(DESK_PENDING_KINDS);
     if (['HINT_A', 'HINT_B', 'PROOFREAD_CLEAN', 'PROOFREAD_ERRORS'].includes(ui.consultDock?.kind)) {
       ui.consultDock = { ...IDLE_DOCK };
     }
@@ -570,10 +574,15 @@ export function createGameState(options = {}) {
     return fn ? fn({ ...pl.args, confirmed: true }) : { ok: false, reason: 'unknown_pending' };
   }
 
-  function cancelPendingAction() {
-    const cancelled = ui.pendingConfirmation !== null;
+  function cancelPendingAction(kinds = null) {
+    const cur = ui.pendingConfirmation;
+    if (!cur) return { ok: true, cancelled: false };
+    if (kinds !== null && kinds !== undefined) {
+      const hit = Array.isArray(kinds) ? kinds.includes(cur.kind) : cur.kind === kinds;
+      if (!hit) return { ok: true, cancelled: false };
+    }
     ui.pendingConfirmation = null; ui.pendingActionPayload = null;
-    return { ok: true, cancelled };
+    return { ok: true, cancelled: true };
   }
 
   function clearElimMask(s) {
@@ -593,6 +602,7 @@ export function createGameState(options = {}) {
     const now = nowFn();
     s.solved = true; s.updatedAt = now;
     ui.screen = 'solved'; ui.consultDock = { ...IDLE_DOCK }; ui.activeHint = null; ui.proofreadErrors.fill(0);
+    cancelPendingAction();
 
     const f = getFlag(s.puzzleInstanceId);
     const everR = Boolean(f.everRestarted || s.restarted);
@@ -610,6 +620,7 @@ export function createGameState(options = {}) {
     if (!practiceReplay) {
       ledger.totalSolves += 1;
       if (s.mode === 'vein') ledger.veinSolves = ledger.totalSolves;
+      (ledger.solvedTiers ||= { easy: false, medium: false, hard: false, expert: false })[s.tier] = true;
       if (cleanInk) ledger.cleanInkSolves += 1;
       if (pureNewsprint) ledger.pureNewsprintSolves += 1;
       if (cleanInk && !relaxed && !everR && !s.isIntroSeed && s.elapsedMs > 0) {
@@ -762,9 +773,10 @@ export function createGameState(options = {}) {
     flushWallClockTimer();
     const hint = getSmartHint({
       grid: s.grid, manualNotes: s.manualNotes, hintEliminatedMask: s.hintEliminatedMask,
-      mode: s.mode, pureNewsprint: save.prefs.pureNewsprint,
+      mode: s.mode, pureNewsprint: save.prefs.pureNewsprint, isIntroSeed: Boolean(s.isIntroSeed),
     });
     if (hint.kind === 'stage0') {
+      cancelPendingAction(DESK_PENDING_KINDS);
       ui.activeHint = { stage: 0, hint, countedExplain: false };
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint, suggestProofread: hint.stage0Kind === 'no_logical_step' };
       return { ok: true, stage: 0, cleanInkSafe: true, hint };
@@ -777,6 +789,7 @@ export function createGameState(options = {}) {
         confirmLabel: 'Show Hint',
       }, 'requestHint', {});
     }
+    cancelPendingAction(DESK_PENDING_KINDS);
     if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); }
     markAssisted(s);
     s.nudgesUsed += 1; s.updatedAt = nowFn();
@@ -823,16 +836,18 @@ export function createGameState(options = {}) {
     const assisted = hint.stage0Kind === 'ok' || addedUnseen || (hint.stage0Kind === 'stale_notes' && Boolean(save.prefs.pureNewsprint));
     if (assisted) {
       markAssisted(s);
+      if (!ui.activeHint.countedExplain) { s.hintsUsed += 1; ui.activeHint.countedExplain = true; }
       if (hint.stage0Kind === 'ok') {
-        if (!ui.activeHint.countedExplain) { s.hintsUsed += 1; ui.activeHint.countedExplain = true; }
         for (const ch of delta.gridChanges) { s.boxEvents[BC[ch.cell]] = 2; ui.proofreadErrors[ch.cell] = 0; }
         for (const ch of delta.elimMaskChanges) s.boxEvents[BC[ch.cell]] = 2;
         if (!s.firstMoveArmed && delta.gridChanges.length) { s.firstMoveArmed = true; startTimer(); }
+      } else {
+        for (const ch of delta.noteChanges) s.boxEvents[BC[ch.cell]] = 2;
       }
     }
     s.moveCount += 1; s.updatedAt = nowFn();
     pushUndo(s, { k: 'h', g: delta.gridChanges, n: delta.noteChanges, e: delta.elimMaskChanges, pb: prevBox, nb: s.boxEvents.slice() });
-    ui.activeHint = null; ui.consultDock = { ...IDLE_DOCK };
+    ui.activeHint = null; cancelPendingAction(DESK_PENDING_KINDS); ui.consultDock = { ...IDLE_DOCK };
     refreshClean(s);
     syncAutoCheckErrors(s, save.activeSlotIndex);
     const post = evalPost(s, pre, delta.gridChanges.length > 0);
@@ -840,7 +855,16 @@ export function createGameState(options = {}) {
     return { ok: true, delta, assisted, targetNotesWereEmpty: Boolean(delta.targetNotesWereEmpty), completion: post.completion, events: post.events };
   }
 
-  function dismissConsultDock() { ui.activeHint = null; ui.consultDock = { ...IDLE_DOCK }; return { ok: true }; }
+  function dismissConsultDock() { ui.activeHint = null; cancelPendingAction(DESK_PENDING_KINDS); ui.consultDock = { ...IDLE_DOCK }; return { ok: true }; }
+
+  function countCleanDiff(s, dec) {
+    if (!s || !dec) return 0;
+    let diff = 0;
+    for (let i = 0; i < N; i++) {
+      if ((s.grid[i] | 0) !== (dec.grid[i] | 0) || (s.manualNotes[i] & M) !== (dec.manualNotes[i] & M)) diff++;
+    }
+    return s.moveCount > dec.moveCount ? Math.max(1, diff) : diff;
+  }
 
   function proofreadBoard({ confirmed = false } = {}) {
     const s = getActiveSlot();
@@ -852,6 +876,7 @@ export function createGameState(options = {}) {
         confirmLabel: 'Check Board Now', cancelLabel: 'Keep Solving',
       }, 'proofreadBoard', {});
     }
+    cancelPendingAction(DESK_PENDING_KINDS);
     armOrFlush(s);
     const rt = ensureRt(save.activeSlotIndex), sol = readSol(save.activeSlotIndex, 'proofread');
     markAssisted(s);
@@ -862,7 +887,7 @@ export function createGameState(options = {}) {
       ui.proofreadErrors[i] = 1; wrongCells.push(i); s.boxEvents[BC[i]] = 2;
     }
     const dec = decodeCleanSnapshot(s.lastCleanBoardSnapshot);
-    const rewindDeltaMoves = dec ? Math.max(0, s.moveCount - dec.moveCount) : 0;
+    const rewindDeltaMoves = countCleanDiff(s, dec);
     ui.activeHint = null;
     ui.consultDock = wrongCells.length ? { kind: 'PROOFREAD_ERRORS', wrongCells, rewindDeltaMoves } : { kind: 'PROOFREAD_CLEAN', wrongCells: [] };
     persistNow();
@@ -881,12 +906,14 @@ export function createGameState(options = {}) {
       s.grid[i] = 0; s.smudges[i] = 1; ui.proofreadErrors[i] = 0;
     }
     if (!gCh.length) {
+      cancelPendingAction(DESK_PENDING_KINDS);
       if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') ui.consultDock = { ...IDLE_DOCK };
       return { ok: false, reason: 'no_marked_errors' };
     }
     const eCh = clearElimMask(s);
     s.moveCount += 1; s.updatedAt = nowFn();
     pushUndo(s, { k: 'c', g: gCh, s: sCh, e: eCh });
+    cancelPendingAction(DESK_PENDING_KINDS);
     ui.consultDock = { ...IDLE_DOCK };
     refreshClean(s);
     persistNow();
@@ -898,7 +925,7 @@ export function createGameState(options = {}) {
     if (!s || s.solved) return { ok: false, reason: 'inactive' };
     const dec = decodeCleanSnapshot(s.lastCleanBoardSnapshot);
     if (!dec) return { ok: false, reason: 'no_clean_snapshot' };
-    const movesDelta = Math.max(0, s.moveCount - dec.moveCount);
+    const movesDelta = countCleanDiff(s, dec);
     if (!confirmed) {
       return setPending({
         kind: 'rewind_clean', movesDelta,
@@ -911,7 +938,7 @@ export function createGameState(options = {}) {
     s.grid = Array.from(dec.grid); s.manualNotes = Array.from(dec.manualNotes);
     s.hintEliminatedMask = Array.from(dec.hintEliminatedMask); s.smudges = Array.from(dec.smudges);
     s.moveCount = dec.moveCount; s.updatedAt = nowFn();
-    ui.proofreadErrors.fill(0); ui.activeHint = null; ui.consultDock = { ...IDLE_DOCK };
+    ui.proofreadErrors.fill(0); ui.activeHint = null; cancelPendingAction(DESK_PENDING_KINDS); ui.consultDock = { ...IDLE_DOCK };
     markAssisted(s);
     pushUndo(s, { k: 'w', p: pSnap, n: nSnap });
     persistNow();
@@ -1003,6 +1030,8 @@ export function createGameState(options = {}) {
         p.autoCheck = false;
         ui.proofreadErrors.fill(0);
         if (ui.consultDock?.kind === 'PROOFREAD_ERRORS') clearConsult();
+      } else {
+        cancelPendingAction(PURE_PENDING_KINDS);
       }
       if (s && !s.solved) {
         if (!prevPN && nextPN) {
@@ -1047,6 +1076,7 @@ export function createGameState(options = {}) {
   function enterDesk() {
     const s = getActiveSlot();
     ui.paused = false; ui.drawerAutoPaused = false;
+    cancelPendingAction();
     ui.screen = s?.solved ? 'solved' : 'desk';
     syncAutoCheckErrors(s, save.activeSlotIndex);
     startTimer();
@@ -1054,7 +1084,7 @@ export function createGameState(options = {}) {
   }
 
   function leaveDesk() {
-    stopTimer(); ui.paused = false; ui.drawerAutoPaused = false; ui.screen = 'cover';
+    stopTimer(); ui.paused = false; ui.drawerAutoPaused = false; cancelPendingAction(); ui.screen = 'cover';
     return { ok: true, screen: 'cover', timerRunning: false };
   }
 
@@ -1064,7 +1094,7 @@ export function createGameState(options = {}) {
     return { ok: true, drawerAutoPaused: ui.drawerAutoPaused, timerRunning: ui.timerRunning };
   }
 
-  function pause() { stopTimer(); ui.paused = true; ui.screen = 'paused'; persistNow(); }
+  function pause() { stopTimer(); ui.paused = true; ui.screen = 'paused'; if (getActiveSlot()) persistNow(); }
 
   function resume() {
     ui.paused = false; ui.drawerAutoPaused = false;
@@ -1074,8 +1104,21 @@ export function createGameState(options = {}) {
 
   function setDateKey(dk) { overrideDateKey = dk; syncLiveStreaks(); }
 
+  function resetClearedDoc(doc) {
+    stopTimer();
+    save = doc; rtCache[0] = rtCache[1] = rtCache[2] = null;
+    ui.screen = 'cover'; ui.selectedCell = -1; ui.selectionSource = 'user';
+    ui.digitFirstLocked = 0; ui.pencilMode = false; ui.drawerOpen = null;
+    resetUi(true, true);
+    syncLiveStreaks(); syncRig();
+  }
+
   function handleStorageEvent(ev) {
     const res = saveManager.handleStorageEvent(ev, save, todayKey());
+    if (res?.action === 'cleared_remotely' || res?.kind === 'cleared_remotely') {
+      resetClearedDoc(res.doc || res.save);
+      return res;
+    }
     if (res?.doc) {
       save = res.doc; syncLiveStreaks(); syncRig();
       syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
@@ -1107,11 +1150,7 @@ export function createGameState(options = {}) {
     stopTimer();
     const res = saveManager.clearAllData();
     if (!res?.cleared) return { ok: false, ...res };
-    save = res.doc; rtCache[0] = rtCache[1] = rtCache[2] = null;
-    ui.screen = 'cover'; ui.selectedCell = -1; ui.selectionSource = 'user';
-    ui.digitFirstLocked = 0; ui.pencilMode = false; ui.drawerOpen = null;
-    resetUi(true, true);
-    syncRig();
+    resetClearedDoc(res.doc);
     return { ok: true, cleared: true };
   }
 

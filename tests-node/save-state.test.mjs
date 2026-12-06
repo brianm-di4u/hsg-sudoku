@@ -10,6 +10,7 @@ import {
   diffDateKeysUtc,
   drawFromFreeShuffleBag,
   formatDatelineShort,
+  getAlmanacIssueMeta,
   getDailySeedIndex,
   getFeaturedTierForDate,
   getLocalDateKey,
@@ -21,6 +22,7 @@ import {
 import {
   APP_SCHEMA_VERSION,
   CORRUPTED_SAVE_BANNER,
+  QUOTA_EXCEEDED_BANNER,
   SAVE_KEY,
   STORAGE_UNAVAILABLE_BANNER,
   TAB_CONFLICT_MESSAGE,
@@ -42,10 +44,11 @@ import {
   isHouseVisiblyComplete,
   pickNextClippingId,
 } from '../src/core/state.js';
-import { HOUSES, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC, VEIN_HOUSE_INDEX } from '../src/core/houses.js';
+import { CELL_BOX, HOUSES, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC, VEIN_HOUSE_INDEX } from '../src/core/houses.js';
 import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask, detectObservableContradictions, findNextStep } from '../src/core/human-solver.js';
 import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
+import { buildOfflineShareCard } from '../src/ui/broadsheet-ui.js';
 
 function createMemoryStorage(opts = {}) {
   const map = new Map();
@@ -1021,10 +1024,11 @@ test('W6-S3-02: dedicated ~250 B lastCleanBoardSnapshot survives >200 undo moves
 
   // Reload from storage to prove lastCleanBoardSnapshot persisted cleanly
   const reloaded = createGameState({ storage, dateKey: '2026-12-04' });
+  assert.ok(reloaded.getState().moveCount > 200, 'moveCount exceeds 200-step undo ring buffer');
   const rw = reloaded.rewindToLastClean({ confirmed: true });
   assert.equal(rw.ok, true);
   assert.equal(rw.restoredMoveCount, 2);
-  assert.ok(rw.movesDelta > 200);
+  assert.equal(rw.movesDelta, 2, 'W6-S3-06: movesDelta reports exact changed cell count (cWrong + cToggle)');
   assert.deepEqual(reloaded.getState().grid, cleanGridAtMove2, 'Rewind Clean restored exact pre-mistake board beyond 200 moves');
 
   // Rewind Clean itself is 1 atomic undo frame!
@@ -2281,4 +2285,308 @@ test('W6-S3-07 (CD-WF6-32): Pure Newsprint with Conflict-First ON suppresses hou
   game.placeDigit(dupTarget, dupD);
   assert.equal(game.getState().conflicts[dupTarget], 1, 'Conflict-First duplicate detection remains active inside Pure Newsprint');
   assert.ok(game.getState().conflictPairs.length >= 1);
+});
+
+// ============================================================================
+// Wave-9 Regression Tests (W6-S3-01, W6-S3-03, W6-S3-06, W6-S3-02, W6-S2-06,
+//                          W6-S1-06, W6-S6-04)
+// ============================================================================
+
+test('W6-S3-01 (CD-WF6-37): Atomic ui.pendingConfirmation cleanup across gameplay, Hint/Proofread, Pure toggle, selective cancel & solve', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  const empties = [];
+  for (let i = 0; i < 81; i++) if (st0.givens[i] === 0) empties.push(i);
+  const [c0, c1] = empties;
+
+  // Case 1: rewindToLastClean({ confirmed: false }) -> placeDigit -> requestHint must NOT stay wedged on rewind_clean
+  game.placeDigit(c0, (sol[c0] % 9) + 1);
+  const rwReq = game.rewindToLastClean({ confirmed: false });
+  assert.equal(rwReq.needsConfirmation, true);
+  assert.equal(game.getState().pendingConfirmation?.kind, 'rewind_clean');
+
+  // Selective cancelPendingAction(['overwrite_slot', 'restart_issue']) must NOT clear desk-scoped rewind_clean
+  assert.equal(game.cancelPendingAction(['overwrite_slot', 'restart_issue']).cancelled, false);
+  assert.equal(game.getState().pendingConfirmation?.kind, 'rewind_clean');
+
+  // Continuing to play clears rewind_clean via clearConsult(), and requestHint opens live HINT_A unmasked
+  game.placeDigit(c1, sol[c1]);
+  assert.equal(game.getState().pendingConfirmation, null, 'placeDigit must clear desk-scoped rewind_clean');
+  const hRes = game.requestHint();
+  assert.equal(hRes.ok, true);
+  assert.equal(game.getState().consultDock.kind, 'HINT_A');
+  assert.equal(game.getState().pendingConfirmation, null);
+
+  // Direct requestHint() / proofreadBoard() / dismissConsultDock() also clear stale rewind_clean without prior placeDigit
+  game.rewindToLastClean({ confirmed: false });
+  assert.equal(game.getState().pendingConfirmation?.kind, 'rewind_clean');
+  assert.equal(game.requestHint().ok, true);
+  assert.equal(game.getState().pendingConfirmation, null, 'non-pending requestHint must clear rewind_clean');
+
+  game.rewindToLastClean({ confirmed: false });
+  assert.equal(game.getState().pendingConfirmation?.kind, 'rewind_clean');
+  assert.equal(game.proofreadBoard({ confirmed: true }).ok, true);
+  assert.equal(game.getState().pendingConfirmation, null, 'non-pending proofreadBoard must clear rewind_clean');
+
+  game.rewindToLastClean({ confirmed: false });
+  assert.equal(game.getState().pendingConfirmation?.kind, 'rewind_clean');
+  game.dismissConsultDock();
+  assert.equal(game.getState().pendingConfirmation, null, 'dismissConsultDock must clear rewind_clean');
+
+  // Case 2: openDaily overwrite confirm -> solveActiveDirectlyForTest clears overwrite_slot on solved Keepsake
+  const ov = game.openDaily({ mode: 'classic', tier: 'medium' });
+  assert.equal(ov.needsConfirmation, true);
+  assert.equal(game.getState().pendingConfirmation?.kind, 'overwrite_slot');
+  assert.equal(game.cancelPendingAction(['overwrite_slot', 'restart_issue']).cancelled, true);
+  assert.equal(game.getState().pendingConfirmation, null);
+
+  // Trigger overwrite_slot again and solve directly -> finalizeCompletion clears ALL pendingConfirmation
+  assert.equal(game.openDaily({ mode: 'classic', tier: 'medium' }).needsConfirmation, true);
+  assert.equal(game.getState().pendingConfirmation?.kind, 'overwrite_slot');
+  const comp = game.solveActiveDirectlyForTest();
+  assert.ok(comp !== null);
+  assert.equal(game.getState().solved, true);
+  assert.equal(game.getState().pendingConfirmation, null, 'finalizeCompletion must clear stale overwrite_slot on solved Keepsake');
+
+  // Case 3: setPrefs({ pureNewsprint: false }) clears hint_pure_newsprint & proofread_pure_newsprint
+  const gPure = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  gPure.setPrefs({ pureNewsprint: true });
+  gPure.openDaily({ mode: 'classic', tier: 'easy' });
+  assert.equal(gPure.requestHint().confirmation?.kind, 'hint_pure_newsprint');
+  gPure.setPrefs({ pureNewsprint: false });
+  assert.equal(gPure.getState().pendingConfirmation, null, 'Disabling Pure Newsprint clears hint_pure_newsprint');
+
+  gPure.openFreeIssue({ mode: 'classic', tier: 'easy', confirmed: true });
+  gPure.setPrefs({ pureNewsprint: true });
+  assert.equal(gPure.proofreadBoard().confirmation?.kind, 'proofread_pure_newsprint');
+  gPure.setPrefs({ pureNewsprint: false });
+  assert.equal(gPure.getState().pendingConfirmation, null, 'Disabling Pure Newsprint clears proofread_pure_newsprint');
+});
+
+test('W6-S3-03: Pure Newsprint Stage-0B Auto-Prune marks affected boxEvents=2, increments hintsUsed, and matches Share Card', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.setPrefs({ pureNewsprint: true });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st = game.getState();
+  const nextStep = findNextStep(st.grid, 'classic');
+  assert.ok(nextStep !== null);
+  const scopeCell = [
+    ...(nextStep.proofCells || []),
+    ...(nextStep.placements || []).map((p) => p.cell),
+    ...(nextStep.eliminations || []).map((e) => e.cell),
+  ].find((c) => st.grid[c] === 0);
+  assert.ok(scopeCell >= 0);
+  const peerGiven = PEERS_CLASSIC[scopeCell].find((p) => st.givens[p] !== 0);
+  const blockedD = st.givens[peerGiven];
+
+  assert.equal(game.toggleNote(scopeCell, blockedD).ok, true);
+  const h = game.requestHint();
+  assert.equal(h.stage, 0);
+  assert.equal(h.hint.stage0Kind, 'stale_notes');
+
+  const ap = game.applyActiveHint();
+  assert.equal(ap.ok, true);
+  assert.equal(ap.assisted, true);
+  assert.equal(game.getState().hintsUsed, 1, 'Pure Newsprint Auto-Prune must record hintsUsed >= 1');
+  assert.equal(game.getState().boxEvents[CELL_BOX[scopeCell]], 2, 'Affected box must be marked Assisted (2)');
+
+  // Undo reverses boxEvents cleanly; Redo restores Assisted (2)
+  game.undo();
+  assert.equal(game.getState().boxEvents[CELL_BOX[scopeCell]], 0);
+  game.redo();
+  assert.equal(game.getState().boxEvents[CELL_BOX[scopeCell]], 2);
+
+  // Completing the puzzle produces a truthful Share Card: 'Assisted · Hints: 1' with >=1 '◪' box (never 9/9 Clean)
+  game.solveActiveDirectlyForTest();
+  const card = buildOfflineShareCard(game.getState());
+  assert.match(card, /Assisted/);
+  assert.match(card, /Hints: 1/);
+  assert.ok(card.includes('◪'), `Share card must mark pruned box with ◪ Assisted square:\n${card}`);
+});
+
+test('W6-S3-06: rewindToLastClean() computes actual changed cell count (1 clean + 1 wrong + 5 edit/undo cycles -> movesDelta === 1)', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const st0 = game.getState();
+  const sol = solveMvr(st0.givens, 'classic');
+  const empties = [];
+  for (let i = 0; i < 81; i++) if (st0.givens[i] === 0) empties.push(i);
+  const [cClean, cWrong, cExplore] = empties;
+
+  // 1 clean move -> clean snapshot at moveCount 1
+  game.placeDigit(cClean, sol[cClean]);
+  // 1 wrong move -> clean snapshot freezes at moveCount 1
+  game.placeDigit(cWrong, (sol[cWrong] % 9) + 1);
+  // 5 exploratory edit + Undo cycles on cExplore (inflates monotonic moveCount by +5 while leaving cExplore unchanged!)
+  for (let k = 0; k < 5; k++) {
+    game.placeDigit(cExplore, ((k % 9) + 1));
+    assert.equal(game.undo().ok, true);
+  }
+  assert.equal(game.getState().moveCount, 7, 'Monotonic moveCount advanced across exploratory edits');
+
+  const pr = game.proofreadBoard({ confirmed: true });
+  assert.equal(pr.rewindDeltaMoves, 1, 'proofreadBoard rewindDeltaMoves reports 1 changed cell (not 6)');
+
+  const req = game.rewindToLastClean({ confirmed: false });
+  assert.equal(req.needsConfirmation, true);
+  assert.equal(req.confirmation.movesDelta, 1, 'W6-S3-06: movesDelta must be 1, not 6');
+  assert.match(req.confirmation.message, /^Rewind 1 move back to your last error-free board state\?$/);
+
+  const done = game.confirmPendingAction();
+  assert.equal(done.ok, true);
+  assert.equal(done.movesDelta, 1);
+  assert.equal(game.getState().grid[cClean], sol[cClean]);
+  assert.equal(game.getState().grid[cWrong], 0);
+});
+
+test('W6-S3-02: Alpha Fault Primer #513 Move-0 state.requestHint() surfaces (4,4) full_house_vein immediately', () => {
+  const game = createGameState({ storage: createMemoryStorage(), dateKey: '2026-12-04' });
+  game.openIntroAlpha();
+  assert.equal(game.getState().isIntroSeed, true);
+  assert.equal(game.getState().selectedCell, M_ALPHA_CENTER_CELL);
+  const h = game.requestHint();
+  assert.equal(h.ok, true);
+  assert.equal(h.stage, 1);
+  assert.equal(h.hint.technique, 'full_house_vein');
+  assert.equal(h.hint.placements[0].cell, M_ALPHA_CENTER_CELL);
+});
+
+test('W6-S2-06: Monotonic ledger.solvedTiers persists Relaxed/Assisted Free Medium+ solves across Slot-3 rotation, reload, legacy migration & two-tab union', () => {
+  const storage = createMemoryStorage();
+  const game = createGameState({ storage, dateKey: '2026-12-04' });
+
+  // 1. Relaxed Free Classic Medium solve -> solvedTiers.medium=true while bestTimesMs.medium stays null (CD-WF6-27)
+  game.setPrefs({ relaxedDefault: true });
+  game.openFreeIssue({ mode: 'classic', tier: 'medium' });
+  const cMed = game.solveActiveDirectlyForTest();
+  assert.equal(cMed.relaxed, true);
+  assert.equal(game.getState().ledgers.classic.solvedTiers.medium, true);
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.medium, null, 'CD-WF6-27: Relaxed solve must not record bestTimesMs');
+
+  // 2. Rotate Slot 3 to Assisted Free Vein Hard solve -> solvedTiers.hard=true while Classic Medium stays remembered!
+  game.setPrefs({ relaxedDefault: false });
+  game.openFreeIssue({ mode: 'vein', tier: 'hard', confirmed: true });
+  game.requestHint();
+  game.solveActiveDirectlyForTest();
+  assert.equal(game.getState().ledgers.vein.solvedTiers.hard, true);
+  assert.equal(game.getState().ledgers.vein.bestTimesMs.hard, null, 'CD-WF6-27: Assisted solve must not record bestTimesMs');
+
+  // 3. Rotate Slot 3 again to Alpha Fault Primer (#513) & reload from storage -> both solvedTiers survive!
+  game.openIntroAlpha({ confirmed: true });
+  const reloaded = createGameState({ storage, dateKey: '2026-12-04' });
+  assert.equal(reloaded.getState().ledgers.classic.solvedTiers.medium, true, 'Classic Medium solvedTier survives Slot-3 rotation & reload');
+  assert.equal(reloaded.getState().ledgers.vein.solvedTiers.hard, true, 'Vein Hard solvedTier survives Slot-3 rotation & reload');
+  assert.equal(reloaded.getState().ledgers.classic.solvedTiers.hard, false);
+
+  // 4. Two-tab union merge ORs solvedTiers monotonically across tabs
+  const docA = createEmptySave('tab-a', 1000);
+  docA.ledgers.classic.solvedTiers.medium = true;
+  const docB = createEmptySave('tab-b', 2000);
+  docB.ledgers.vein.solvedTiers.expert = true;
+  const merged = unionMergeSaves(docA, docB);
+  assert.equal(merged.ledgers.classic.solvedTiers.medium, true);
+  assert.equal(merged.ledgers.vein.solvedTiers.expert, true);
+
+  // 5. Legacy save missing solvedTiers back-derives from bestTimesMs, dailyCompleted & solved Slot-3
+  const legacyStore = createMemoryStorage();
+  const legacy = createEmptySave('legacy-tab', 1700000000000);
+  delete legacy.ledgers.classic.solvedTiers;
+  delete legacy.ledgers.vein.solvedTiers;
+  legacy.ledgers.classic.bestTimesMs.hard = 180000;
+  legacy.ledgers.vein.dailyCompleted['2026-12-04'] = { expert: { completedAt: 1700000000000, elapsedMs: null } };
+  legacy.slots[SLOT_FREE_OR_INTRO] = makeFakeSlot({
+    puzzleInstanceId: 'free:classic:medium:1', mode: 'classic', tier: 'medium', dateKey: null, solved: true,
+  });
+  legacyStore.setItem(SAVE_KEY, JSON.stringify(legacy));
+  const migrated = createGameState({ storage: legacyStore, dateKey: '2026-12-04' });
+  assert.equal(migrated.getState().ledgers.classic.solvedTiers.hard, true);
+  assert.equal(migrated.getState().ledgers.classic.solvedTiers.medium, true);
+  assert.equal(migrated.getState().ledgers.vein.solvedTiers.expert, true);
+});
+
+test('W6-S1-06: Founding-year Almanac Volume uses inclusive offset (1924 = VOL. I, 2026 = VOL. CIII)', () => {
+  const vol1 = getAlmanacIssueMeta('1924-01-01');
+  assert.equal(vol1.volumeNumber, 1);
+  assert.equal(vol1.volume, 'VOL. I');
+  const vol2026 = getAlmanacIssueMeta('2026-12-04');
+  assert.equal(vol2026.volumeNumber, 103);
+  assert.equal(vol2026.volume, 'VOL. CIII');
+  assert.match(vol2026.earLine, /Est\. 1924 · VOL\. CIII · NO\. 338 · Dec 4/);
+});
+
+test('W6-S6-04 (CD-WF6-40): QuotaExceededError surfaces persistent banner & cross-tab Clear All Data (newValue === null) clears without resurrection', () => {
+  // Part A1: QuotaExceededError exhausted on active slot -> sets quotaExceeded & persistent bannerMessage
+  const quotaStore = createMemoryStorage({ maxBytes: 10 });
+  const gQuota = createGameState({ storage: quotaStore, dateKey: '2026-12-04' });
+  gQuota.openDaily({ mode: 'classic', tier: 'easy' });
+  assert.equal(gQuota.getState().saveStatus.quotaExceeded, true);
+  assert.equal(gQuota.getState().saveStatus.bannerMessage, QUOTA_EXCEEDED_BANNER);
+
+  // Freeing storage & saving again clears quotaExceeded & bannerMessage
+  quotaStore.setMaxBytes(Infinity);
+  const cQ = findFirstEmptyCell(gQuota.getState());
+  gQuota.placeDigit(cQ, 1);
+  assert.equal(gQuota.getState().saveStatus.quotaExceeded, false);
+  assert.equal(gQuota.getState().saveStatus.bannerMessage, null);
+
+  // Part A2: 0-byte QuotaExceededError on Cover (no active slot -> Tier 3 exhausted) still reports quota_exceeded & banner
+  const coverQuotaStore = createMemoryStorage({ maxBytes: 0 });
+  const mgrCoverQuota = createSaveManager({ storage: coverQuotaStore });
+  const bootCover = mgrCoverQuota.load();
+  const qRes = mgrCoverQuota.saveNow(bootCover.doc);
+  assert.equal(qRes.saved, false);
+  assert.equal(qRes.reason, 'quota_exceeded');
+  assert.equal(mgrCoverQuota.getStatus().quotaExceeded, true);
+  assert.equal(mgrCoverQuota.getStatus().bannerMessage, QUOTA_EXCEEDED_BANNER);
+
+  // Part A3: Write-only SecurityError (getItem succeeds, setItem throws SecurityError) sets read-only & banner
+  const secWriteStore = createMemoryStorage({ throwSecurityOnSet: true });
+  const gSec = createGameState({ storage: secWriteStore, dateKey: '2026-12-04' });
+  gSec.setPrefs({ theme: 'night_lamp' });
+  assert.equal(gSec.getState().saveReadOnly, true);
+  assert.equal(gSec.getState().saveStatus.bannerMessage, STORAGE_UNAVAILABLE_BANNER);
+
+  // Part B: Cross-tab Clear All Data (newValue === null) clears Tab A cleanly with ZERO storage resurrection
+  const shared = createMemoryStorage();
+  const tabA = createGameState({ storage: shared, tabId: 'tab-A', dateKey: '2026-12-04' });
+  tabA.openDaily({ mode: 'classic', tier: 'easy' });
+  const cA = findFirstEmptyCell(tabA.getState());
+  tabA.placeDigit(cA, 4);
+  tabA.openDaily({ mode: 'vein', tier: 'easy' });
+  tabA.solveActiveDirectlyForTest();
+  tabA.switchToSlot(SLOT_CLASSIC_DAILY);
+  assert.ok(shared.getItem(SAVE_KEY) !== null);
+  assert.equal(tabA.getState().unlockedClippings.length, 1);
+  assert.equal(tabA.getState().grid[cA], 4);
+
+  // Tab B clears all device data -> removes SAVE_KEY from shared storage
+  const tabB = createGameState({ storage: shared, tabId: 'tab-B', dateKey: '2026-12-04' });
+  assert.equal(tabB.clearAllData().cleared, true);
+  assert.equal(shared.getItem(SAVE_KEY), null);
+
+  // Tab A receives browser StorageEvent { key: SAVE_KEY, newValue: null }
+  const evRes = tabA.handleStorageEvent({ key: SAVE_KEY, newValue: null });
+  assert.equal(evRes.action, 'cleared_remotely');
+  assert.equal(evRes.kind, 'cleared_remotely');
+  assert.equal(tabA.getState().puzzleInstanceId, null);
+  assert.equal(tabA.getState().screen, 'cover');
+  assert.equal(tabA.getState().timerRunning, false);
+  assert.equal(tabA.getState().unlockedClippings.length, 0);
+  assert.equal(tabA.getState().ledgers.vein.totalSolves, 0);
+  assert.deepEqual(tabA.getState().slots, [null, null, null]);
+  assert.equal(shared.getItem(SAVE_KEY), null, 'handleStorageEvent(newValue:null) must NOT write back to localStorage');
+
+  // Simulating pagehide pause() in Tab A must NEVER resurrect cleared user data
+  tabA.pause();
+  assert.equal(shared.getItem(SAVE_KEY), null, 'pagehide/pause after remote clear must NOT resurrect cleared data');
+
+  // Also verify localStorage.clear() broadcast { key: null, newValue: null } clears remotely
+  tabA.openDaily({ mode: 'classic', tier: 'easy' });
+  shared.removeItem(SAVE_KEY);
+  const clearAllEv = tabA.handleStorageEvent({ key: null, newValue: null });
+  assert.equal(clearAllEv.action, 'cleared_remotely');
+  assert.equal(tabA.getState().puzzleInstanceId, null);
+  assert.equal(shared.getItem(SAVE_KEY), null);
 });

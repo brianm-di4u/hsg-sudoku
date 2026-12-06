@@ -95,33 +95,46 @@ function skipQuoted(code, start) {
 }
 
 function blankCommentsAndStrings(code, keepStrings = false) {
-  let out = '';
-  for (let i = 0; i < code.length;) {
-    const ch = code[i];
-    if (ch === '"' || ch === "'" || ch === '`') {
+  const chunks = [];
+  const len = code.length;
+  let seg = 0;
+  for (let i = 0; i < len;) {
+    const cc = code.charCodeAt(i);
+    if (cc === 34 || cc === 39 || cc === 96) {
       const end = skipQuoted(code, i);
-      out += keepStrings ? code.slice(i, end) : code.slice(i, end).replace(/[^\n]/g, ' ');
+      if (!keepStrings) {
+        if (i > seg) chunks.push(code.slice(seg, i));
+        chunks.push(code.slice(i, end).replace(/[^\n]/g, ' '));
+        seg = end;
+      }
       i = end;
       continue;
     }
-    if (ch === '/' && code[i + 1] === '/') {
-      const nl = code.indexOf('\n', i);
-      const end = nl < 0 ? code.length : nl;
-      out += code.slice(i, end).replace(/[^\n]/g, ' ');
-      i = end;
-      continue;
+    if (cc === 47) {
+      const nc = code.charCodeAt(i + 1);
+      if (nc === 47) {
+        if (i > seg) chunks.push(code.slice(seg, i));
+        const nl = code.indexOf('\n', i + 2);
+        const end = nl < 0 ? len : nl;
+        chunks.push(' '.repeat(end - i));
+        seg = end;
+        i = end;
+        continue;
+      }
+      if (nc === 42) {
+        if (i > seg) chunks.push(code.slice(seg, i));
+        const close = code.indexOf('*/', i + 2);
+        const end = close < 0 ? len : close + 2;
+        chunks.push(code.slice(i, end).replace(/[^\n]/g, ' '));
+        seg = end;
+        i = end;
+        continue;
+      }
     }
-    if (ch === '/' && code[i + 1] === '*') {
-      const close = code.indexOf('*/', i + 2);
-      const end = close < 0 ? code.length : close + 2;
-      out += code.slice(i, end).replace(/[^\n]/g, ' ');
-      i = end;
-      continue;
-    }
-    out += ch;
     i++;
   }
-  return out;
+  if (seg < len) chunks.push(code.slice(seg));
+  return chunks.join('');
 }
 
 function skipRegex(code, i) {
@@ -156,7 +169,9 @@ const NO_ASI_BEFORE = new Set([')', ']', '}', ',', ';', ':', '?', '&&', '||', '?
 const BLOCK_CONT_KEYWORDS = new Set(['else', 'catch', 'finally']);
 
 function compactJsExact(code) {
-  let out = '';
+  const chunks = [];
+  let hasOut = false;
+  let endsNl = false;
   let prevKind = 'punct';
   let prevVal = '';
   let hadNewline = false;
@@ -164,83 +179,102 @@ function compactJsExact(code) {
   let lastWasCtrlKw = false;
 
   const needSpace = (nextKind, nextVal) => {
-    if (!out || out.endsWith('\n')) return false;
+    if (!hasOut || endsNl) return false;
     if ((prevKind === 'word' || prevKind === 'num') && (nextKind === 'word' || nextKind === 'num')) return true;
-    if (prevVal === '+' && nextVal.startsWith('+')) return true;
-    if (prevVal === '-' && nextVal.startsWith('-')) return true;
-    if (prevKind === 'incdec' && (nextVal.startsWith('+') || nextVal.startsWith('-'))) return true;
-    if (prevVal === '/' && (nextVal.startsWith('/') || nextVal.startsWith('*'))) return true;
+    if (prevVal === '+' && nextVal.charCodeAt(0) === 43) return true;
+    if (prevVal === '-' && nextVal.charCodeAt(0) === 45) return true;
+    if (prevKind === 'incdec' && (nextVal.charCodeAt(0) === 43 || nextVal.charCodeAt(0) === 45)) return true;
+    if (prevVal === '/' && (nextVal.charCodeAt(0) === 47 || nextVal.charCodeAt(0) === 42)) return true;
     if (prevKind === 'word' && nextKind === 'regex') return true;
     return false;
   };
   const emit = (kind, val) => {
-    if ((prevVal === ',' || prevVal === ';') && val === '}') out = out.slice(0, -1);
-    let emittedNl = false;
-    if (hadNewline && out && !out.endsWith('\n')) {
-      const skipNl = NO_ASI_AFTER.has(prevVal) || NO_ASI_BEFORE.has(val) || (prevVal === '}' && BLOCK_CONT_KEYWORDS.has(val));
-      if (!skipNl) { out += '\n'; emittedNl = true; }
+    if ((prevVal === ',' || prevVal === ';') && val === '}') {
+      const last = chunks.pop();
+      if (last && last.length > 1) chunks.push(last.slice(0, -1));
+      hasOut = chunks.length > 0;
+      endsNl = hasOut && chunks[chunks.length - 1].endsWith('\n');
     }
-    if (!emittedNl && needSpace(kind, val)) out += ' ';
-    out += val;
+    let emittedNl = false;
+    if (hadNewline && hasOut && !endsNl) {
+      const skipNl = NO_ASI_AFTER.has(prevVal) || NO_ASI_BEFORE.has(val) || (prevVal === '}' && BLOCK_CONT_KEYWORDS.has(val));
+      if (!skipNl) { chunks.push('\n'); endsNl = true; emittedNl = true; }
+    }
+    if (!emittedNl && needSpace(kind, val)) chunks.push(' ');
+    chunks.push(val);
+    hasOut = true;
+    endsNl = val.charCodeAt(val.length - 1) === 10;
     prevKind = kind;
     prevVal = val;
     hadNewline = false;
   };
-  const canStartRegex = () => !out || (prevKind === 'word' ? REGEX_PRECEDING_KEYWORDS.has(prevVal) : (prevKind === 'closeCtrlParen' || prevKind === 'punct'));
+  const canStartRegex = () => !hasOut || (prevKind === 'word' ? REGEX_PRECEDING_KEYWORDS.has(prevVal) : (prevKind === 'closeCtrlParen' || prevKind === 'punct'));
 
-  for (let i = 0; i < code.length;) {
-    const c = code[i];
-    if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
-    if (c === '\n') { hadNewline = true; i++; continue; }
-    if (c === '/' && code[i + 1] === '/') {
-      const nl = code.indexOf('\n', i + 2);
-      if (nl < 0) break;
-      hadNewline = true; i = nl + 1; continue;
+  const isIdentStart = (cc) => (cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || cc === 95 || cc === 36;
+  const isIdentPart = (cc) => isIdentStart(cc) || (cc >= 48 && cc <= 57);
+  const TWO_PUNCT = new Set(['==', '!=', '<=', '>=', '&&', '||', '??', '=>', '?.', '**', '<<', '>>', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=']);
+  const THREE_PUNCT = new Set(['===', '!==', '>>>', '...', '??=', '&&=', '||=', '**=']);
+
+  const len = code.length;
+  for (let i = 0; i < len;) {
+    const cc = code.charCodeAt(i);
+    if (cc === 32 || cc === 9 || cc === 13) { i++; continue; }
+    if (cc === 10) { hadNewline = true; i++; continue; }
+    if (cc === 47) {
+      const nc = code.charCodeAt(i + 1);
+      if (nc === 47) {
+        const nl = code.indexOf('\n', i + 2);
+        if (nl < 0) break;
+        hadNewline = true; i = nl + 1; continue;
+      }
+      if (nc === 42) {
+        const end = code.indexOf('*/', i + 2);
+        if (end < 0) break;
+        if (code.indexOf('\n', i + 2) >= 0 && code.indexOf('\n', i + 2) < end) hadNewline = true;
+        i = end + 2; continue;
+      }
+      if (canStartRegex()) {
+        const end = skipRegex(code, i);
+        emit('regex', code.slice(i, end)); lastWasCtrlKw = false; i = end; continue;
+      }
     }
-    if (c === '/' && code[i + 1] === '*') {
-      const end = code.indexOf('*/', i + 2);
-      if (end < 0) break;
-      if (code.slice(i + 2, end).includes('\n')) hadNewline = true;
-      i = end + 2; continue;
-    }
-    if (c === '"' || c === "'" || c === '`') {
+    if (cc === 34 || cc === 39 || cc === 96) {
       const end = skipQuoted(code, i);
       emit('str', code.slice(i, end)); lastWasCtrlKw = false; i = end; continue;
     }
-    if (c === '/' && canStartRegex()) {
-      const end = skipRegex(code, i);
-      emit('regex', code.slice(i, end)); lastWasCtrlKw = false; i = end; continue;
-    }
-    if (/[A-Za-z_$]/.test(c)) {
+    if (isIdentStart(cc)) {
       let j = i + 1;
-      while (j < code.length && IDENT_CHAR.test(code[j])) j++;
+      while (j < len && isIdentPart(code.charCodeAt(j))) j++;
       const word = code.slice(i, j);
       emit('word', word); lastWasCtrlKw = CTRL_PAREN_KEYWORDS.has(word); i = j; continue;
     }
-    if ((c >= '0' && c <= '9') || (c === '.' && code[i + 1] >= '0' && code[i + 1] <= '9')) {
+    if ((cc >= 48 && cc <= 57) || (cc === 46 && code.charCodeAt(i + 1) >= 48 && code.charCodeAt(i + 1) <= 57)) {
       let j = i + 1;
-      while (j < code.length && /[\w.$]/.test(code[j])) {
-        if ((code[j] === 'e' || code[j] === 'E') && (code[j + 1] === '+' || code[j + 1] === '-')) j += 2;
+      while (j < len) {
+        const jc = code.charCodeAt(j);
+        if (!isIdentPart(jc) && jc !== 46) break;
+        if ((jc === 101 || jc === 69) && (code.charCodeAt(j + 1) === 43 || code.charCodeAt(j + 1) === 45)) j += 2;
         else j++;
       }
       emit('num', code.slice(i, j)); lastWasCtrlKw = false; i = j; continue;
     }
-    const two = code.slice(i, i + 2);
-    const three = code.slice(i, i + 3);
-    if (three === '===' || three === '!==' || three === '>>>' || three === '...' || three === '??=' || three === '&&=' || three === '||=' || three === '**=') {
-      emit('punct', three); lastWasCtrlKw = false; i += 3; continue;
+    if (i + 2 < len) {
+      const three = code.slice(i, i + 3);
+      if (THREE_PUNCT.has(three)) { emit('punct', three); lastWasCtrlKw = false; i += 3; continue; }
     }
-    if (two === '++' || two === '--') { emit('incdec', two); lastWasCtrlKw = false; i += 2; continue; }
-    if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||' || two === '??' || two === '=>' || two === '?.' || two === '**' || two === '<<' || two === '>>' || two === '+=' || two === '-=' || two === '*=' || two === '/=' || two === '%=' || two === '&=' || two === '|=' || two === '^=') {
-      emit('punct', two); lastWasCtrlKw = false; i += 2; continue;
+    if (i + 1 < len) {
+      const two = code.slice(i, i + 2);
+      if (two === '++' || two === '--') { emit('incdec', two); lastWasCtrlKw = false; i += 2; continue; }
+      if (TWO_PUNCT.has(two)) { emit('punct', two); lastWasCtrlKw = false; i += 2; continue; }
     }
-    if (c === '(') { parenStack.push(lastWasCtrlKw); emit('punct', c); lastWasCtrlKw = false; }
-    else if (c === ')') { emit(parenStack.pop() ? 'closeCtrlParen' : 'closeParen', c); lastWasCtrlKw = false; }
-    else if (c === ']') { emit('closeBracket', c); lastWasCtrlKw = false; }
+    const c = code[i];
+    if (cc === 40) { parenStack.push(lastWasCtrlKw); emit('punct', c); lastWasCtrlKw = false; }
+    else if (cc === 41) { emit(parenStack.pop() ? 'closeCtrlParen' : 'closeParen', c); lastWasCtrlKw = false; }
+    else if (cc === 93) { emit('closeBracket', c); lastWasCtrlKw = false; }
     else { emit('punct', c); lastWasCtrlKw = false; }
     i++;
   }
-  return out;
+  return chunks.join('');
 }
 
 function compactCssApprox(css) {
@@ -291,57 +325,67 @@ function declaredExportNames(code, i) {
 function treeShakeModuleExact(code, keptExports) {
   let out = code;
   for (let pass = 0; pass < 64; pass++) {
-    let changed = false;
     const blanked = blankCommentsAndStrings(out, false);
+    const idCounts = new Map();
+    const idRe = /\b[\w$]+\b/g;
+    let im;
+    while ((im = idRe.exec(out)) !== null) idCounts.set(im[0], (idCounts.get(im[0]) || 0) + 1);
     let depth = 0;
     const lineDepths = new Map();
     for (let i = 0; i < blanked.length; i++) {
       if (i === 0 || blanked[i - 1] === '\n') lineDepths.set(i, depth);
-      if (blanked[i] === '{') depth++;
-      else if (blanked[i] === '}') depth--;
+      const ch = blanked.charCodeAt(i);
+      if (ch === 123) depth++;
+      else if (ch === 125) depth--;
     }
+    const cuts = [];
     const re = /^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\(/gm;
     let m;
     while ((m = re.exec(blanked)) !== null) {
       if (lineDepths.get(m.index) !== 0) continue;
       const name = m[1];
-      if (keptExports.has(name)) continue;
-      const refs = out.match(new RegExp(`\\b${name}\\b`, 'g'));
-      if (!refs || refs.length !== 1) continue;
+      if (keptExports.has(name) || idCounts.get(name) !== 1) continue;
       let pDepth = 1, pIdx = m.index + m[0].length;
       while (pIdx < blanked.length && pDepth > 0) {
-        if (blanked[pIdx] === '(') pDepth++;
-        else if (blanked[pIdx] === ')') pDepth--;
+        const pc = blanked.charCodeAt(pIdx);
+        if (pc === 40) pDepth++;
+        else if (pc === 41) pDepth--;
         pIdx++;
       }
       const braceOpen = blanked.indexOf('{', pIdx);
       if (braceOpen < 0) continue;
       let d = 0, end = -1;
       for (let i = braceOpen; i < blanked.length; i++) {
-        if (blanked[i] === '{') d++;
-        else if (blanked[i] === '}') { d--; if (d === 0) { end = i + 1; break; } }
+        const bc = blanked.charCodeAt(i);
+        if (bc === 123) d++;
+        else if (bc === 125) { d--; if (d === 0) { end = i + 1; break; } }
       }
-      if (end > m.index) { out = out.slice(0, m.index) + out.slice(end); changed = true; break; }
+      if (end > m.index) cuts.push([m.index, end]);
     }
-    if (changed) continue;
     const cRe = /^const\s+([\w$]+)\s*=\s*(?:Object\.freeze\(|deepFreeze\(|new Set\(|[\[{'"\d-])/gm;
     while ((m = cRe.exec(blanked)) !== null) {
       if (lineDepths.get(m.index) !== 0) continue;
       const name = m[1];
-      if (keptExports.has(name)) continue;
-      const refs = out.match(new RegExp(`\\b${name}\\b`, 'g'));
-      if (!refs || refs.length !== 1) continue;
+      if (keptExports.has(name) || idCounts.get(name) !== 1) continue;
       let dP = 0, dB = 0, dK = 0, end = -1;
       for (let i = m.index; i < blanked.length; i++) {
-        const ch = blanked[i];
-        if (ch === '(') dP++; else if (ch === ')') dP--;
-        else if (ch === '{') dB++; else if (ch === '}') dB--;
-        else if (ch === '[') dK++; else if (ch === ']') dK--;
-        else if (ch === ';' && dP === 0 && dB === 0 && dK === 0) { end = i + 1; break; }
+        const cc = blanked.charCodeAt(i);
+        if (cc === 40) dP++; else if (cc === 41) dP--;
+        else if (cc === 123) dB++; else if (cc === 125) dB--;
+        else if (cc === 91) dK++; else if (cc === 93) dK--;
+        else if (cc === 59 && dP === 0 && dB === 0 && dK === 0) { end = i + 1; break; }
       }
-      if (end > m.index) { out = out.slice(0, m.index) + out.slice(end); changed = true; break; }
+      if (end > m.index) cuts.push([m.index, end]);
     }
-    if (!changed) break;
+    if (!cuts.length) break;
+    cuts.sort((a, b) => a[0] - b[0]);
+    let nextOut = '', pos = 0;
+    for (const [s, e] of cuts) {
+      if (s < pos) continue;
+      nextOut += out.slice(pos, s);
+      pos = e;
+    }
+    out = nextOut + out.slice(pos);
   }
   return out;
 }
@@ -940,6 +984,18 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
               failures.push(`W6-S1-09: painted plate "${item.name}" in art-src/art.json is missing from art-src/PROMPTS.md`);
             }
           }
+          // W6-S1-01 / CD-WF3-05 / CD-WF6-40: PROMPTS.md masthead-engraving negative constraints
+          const mastheadPromptIdx = promptsText.indexOf('### 6. `masthead-engraving`');
+          const mastheadSection = mastheadPromptIdx >= 0 ? promptsText.slice(mastheadPromptIdx, mastheadPromptIdx + 1800) : promptsText;
+          if (!/(?:no|zero)\s+1983\s+Mountain\s+Tower/i.test(mastheadSection)) {
+            failures.push('CD-WF3-05 violation: art-src/PROMPTS.md masthead-engraving prompt must explicitly ban the 1983 Mountain Tower');
+          }
+          if (!/flat[\s\w-]*Art\s+Deco[\s\w-]*Medical\s+Arts|Medical\s+Arts[\s\S]{0,120}flat/i.test(mastheadSection)) {
+            failures.push('CD-WF3-05 violation: art-src/PROMPTS.md masthead-engraving prompt must enforce flat-crowned Art Deco Medical Arts');
+          }
+          if (!/zero\s+double-stacked\s+dome|single\s+octagonal\s+drum/i.test(mastheadSection)) {
+            failures.push('CD-WF3-05 violation: art-src/PROMPTS.md masthead-engraving prompt must enforce single Quapaw dome');
+          }
         }
       }
     }
@@ -997,6 +1053,78 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
         if (size > budgets.fontWoff2HardBytes) {
           failures.push(`art-src/fonts/${entry.name} ${(size / 1024).toFixed(2)} KB exceeds 35 KB subset budget`);
         }
+      }
+    }
+    // W6-S6-01: Exact art-src/fonts/bundle.json -> vendor/masthead-font.css + vendor/OFL.txt parity check
+    const bundleJsonPath = path.join(artFontsDir, 'bundle.json');
+    if (fs.existsSync(bundleJsonPath) && fs.existsSync(path.join(vendorDir, 'masthead-font.css'))) {
+      try {
+        const bSpec = JSON.parse(fs.readFileSync(bundleJsonPath, 'utf8'));
+        const faces = Array.isArray(bSpec.faces) ? bSpec.faces : [];
+        const cssDisk = fs.readFileSync(path.join(vendorDir, 'masthead-font.css'), 'utf8');
+        const oflDisk = fs.existsSync(path.join(vendorDir, 'OFL.txt')) ? fs.readFileSync(path.join(vendorDir, 'OFL.txt'), 'utf8') : '';
+        const expectedLines = [
+          '/* Central Avenue Sudoku (hsg-sudoku) — Bundled SIL OFL 1.1 Editorial Font Suite',
+          ` * Decision: ${bSpec.decision || 'OQ-WF6-R3-02'} | Families: ${[...new Set(faces.map((f) => f.family))].join(', ')}`,
+          ' * Built deterministically by tools/build-font.mjs from art-src/fonts/bundle.json (0 external URLs).',
+          ' */',
+        ];
+        if (bSpec.fallback) {
+          const fb = bSpec.fallback;
+          const localSrc = (fb.local || []).map((n) => `local('${n}')`).join(', ');
+          expectedLines.push(
+            '@font-face {',
+            `  font-family: '${fb.family || 'CentralPressMastheadFallback'}';`,
+            `  src: ${localSrc};`,
+            `  font-weight: ${fb.weight || 700};`,
+            `  font-style: ${fb.style || 'normal'};`,
+            `  size-adjust: ${fb.sizeAdjust || '92.2%'};`,
+            `  ascent-override: ${fb.ascentOverride || '104.5%'};`,
+            `  descent-override: ${fb.descentOverride || '27.8%'};`,
+            `  line-gap-override: ${fb.lineGapOverride || '0%'};`,
+            '}',
+          );
+        }
+        for (const face of faces) {
+          const wp = path.join(artFontsDir, face.file);
+          if (!fs.existsSync(wp)) {
+            failures.push(`W6-S6-01: art-src/fonts/bundle.json references missing font file ${face.file}`);
+            continue;
+          }
+          const buf = fs.readFileSync(wp);
+          if (buf.length < 4 || buf.subarray(0, 4).toString('ascii') !== 'wOF2') {
+            failures.push(`W6-S6-01: art-src/fonts/${face.file} is not a valid WOFF2 binary`);
+            continue;
+          }
+          expectedLines.push(
+            '@font-face {',
+            `  font-family: '${face.family}';`,
+            `  font-style: ${face.style || 'normal'};`,
+            `  font-weight: ${face.weight || 400};`,
+            `  font-display: ${face.display || 'swap'};`,
+            `  src: url(data:font/woff2;base64,${buf.toString('base64')}) format('woff2');`,
+            '}',
+          );
+        }
+        const expectedCss = `${expectedLines.join('\n')}\n`;
+        if (cssDisk.replace(/\r\n?/g, '\n') !== expectedCss) {
+          failures.push('W6-S6-01: vendor/masthead-font.css is out of sync with art-src/fonts/bundle.json (run npm run build:fonts)');
+        }
+        const licChunks = [];
+        for (const lic of bSpec.licenses || []) {
+          const lp = path.join(artFontsDir, lic.file);
+          if (!fs.existsSync(lp)) {
+            failures.push(`W6-S6-01: art-src/fonts/bundle.json references missing license file ${lic.file}`);
+            continue;
+          }
+          const body = fs.readFileSync(lp, 'utf8').replace(/\r\n?/g, '\n').trim();
+          licChunks.push(`========================================================================\n${lic.family} — SIL Open Font License 1.1\n========================================================================\n\n${body}`);
+        }
+        if (licChunks.length > 0 && oflDisk.replace(/\r\n?/g, '\n') !== `${licChunks.join('\n\n')}\n`) {
+          failures.push('W6-S6-01: vendor/OFL.txt is out of sync with art-src/fonts/bundle.json licenses (run npm run build:fonts)');
+        }
+      } catch (err) {
+        failures.push(`W6-S6-01: art-src/fonts/bundle.json invalid JSON: ${err.message}`);
       }
     }
   }

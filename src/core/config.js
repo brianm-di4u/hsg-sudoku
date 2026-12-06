@@ -145,7 +145,7 @@ export const PALETTES = deepFreeze({
     themeColor: '#1C1815',
     surfaces: {
       cell_bg: '#231F1B',
-      cell_hint_spot: '#2B2620',
+      cell_hint_spot: '#362E27',
       cell_vein: '#1E2A23',
       cell_peer: '#362E27',
       cell_vein_peer: '#25362C',

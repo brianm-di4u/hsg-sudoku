@@ -24,14 +24,28 @@ export const STORAGE_UNAVAILABLE_BANNER =
 export const CORRUPTED_SAVE_BANNER =
   'Your saved broadsheet data was damaged and has been safely repaired so you can keep playing.';
 
+export const QUOTA_EXCEEDED_BANNER =
+  'Browser storage is full — progress is kept for this session only.';
+
 export const TAB_CONFLICT_MESSAGE = 'Updated in Another Tab';
 
 export function formatForwardSchemaBanner(foreignVersion) {
   return `This browser holds a save from a newer edition (schema v${foreignVersion}). To protect your saved progress, this visit is read-only and will not overwrite storage.`;
 }
 
+const PREF_BOOLS = ['highContrast', 'largePrint', 'singleKeyShortcuts', 'sfxEnabled', 'musicEnabled', 'pureNewsprint', 'conflictFirst', 'relaxedDefault', 'openDirectToDesk', 'notesToggledEver'];
+const PREF_ENUMS = {
+  theme: ['daylight', 'night_lamp'],
+  motionPref: ['system', 'reduced', 'full'],
+  inputStyle: ['smart', 'digit_first', 'cell_first'],
+  keyboardPreset: ['standard', 'wasd', 'arrows_numpad'],
+  deskHandedness: ['right', 'left'],
+};
 const VALID_MODES = new Set(['classic', 'vein']);
 const VALID_TIERS = new Set(['easy', 'medium', 'hard', 'expert']);
+const posInt = (v) => Math.max(0, Number(v) | 0);
+const finNum = (v, fb = 0) => (Number.isFinite(Number(v)) ? Number(v) : fb);
+const validDk = (v) => (typeof v === 'string' && isValidDateKey(v) ? v : null);
 
 let tabSeq = 0;
 export function createTabId(nowFn = () => Date.now()) {
@@ -85,6 +99,7 @@ export function createEmptyLedger(isVein = false) {
     cleanInkSolves: 0,
     pureNewsprintSolves: 0,
     bestTimesMs: { easy: null, medium: null, hard: null, expert: null },
+    solvedTiers: { easy: false, medium: false, hard: false, expert: false },
     dailyCompleted: {},
     dailyFirstFinishLock: {},
   };
@@ -135,66 +150,35 @@ function sanitizeIntArray(arr, len, maxVal) {
   return out;
 }
 
+function parseSparseMask(sp, arr) {
+  const out = new Array(81).fill(0);
+  if (Array.isArray(sp)) {
+    for (let i = 0; i < sp.length; i++) {
+      const p = sp[i];
+      if (Array.isArray(p) && p.length >= 2) { const idx = p[0] | 0; if (idx >= 0 && idx < 81) out[idx] = p[1] & 0x1ff; }
+    }
+  } else if (Array.isArray(arr)) {
+    for (let i = 0; i < Math.min(81, arr.length); i++) out[i] = arr[i] & 0x1ff;
+  }
+  return out;
+}
+
 function sanitizeCleanSnapshot(raw) {
   if (!raw || typeof raw !== 'object') return null;
   // Supports compact string/sparse encoding (~250 B) or raw 81-element arrays
   let grid;
   if (typeof raw.g === 'string' && raw.g.length === 81) {
-    grid = new Array(81);
-    for (let i = 0; i < 81; i++) {
-      const d = raw.g.charCodeAt(i) - 48;
-      grid[i] = d >= 0 && d <= 9 ? d : 0;
-    }
-  } else if (Array.isArray(raw.grid)) {
-    grid = sanitizeIntArray(raw.grid, 81, 9);
-  } else {
-    return null;
-  }
-
-  let smudges;
-  if (typeof raw.s === 'string' && raw.s.length === 81) {
-    smudges = new Array(81);
-    for (let i = 0; i < 81; i++) smudges[i] = raw.s.charCodeAt(i) === 49 ? 1 : 0;
-  } else {
-    smudges = sanitizeIntArray(raw.smudges, 81, 1);
-  }
-
-  const manualNotes = new Array(81).fill(0);
-  if (Array.isArray(raw.n)) {
-    for (let i = 0; i < raw.n.length; i++) {
-      const pair = raw.n[i];
-      if (Array.isArray(pair) && pair.length >= 2) {
-        const idx = pair[0] | 0;
-        if (idx >= 0 && idx < 81) manualNotes[idx] = pair[1] & 0x1ff;
-      }
-    }
-  } else if (Array.isArray(raw.manualNotes)) {
-    for (let i = 0; i < Math.min(81, raw.manualNotes.length); i++) {
-      manualNotes[i] = raw.manualNotes[i] & 0x1ff;
-    }
-  }
-
-  const hintEliminatedMask = new Array(81).fill(0);
-  if (Array.isArray(raw.e)) {
-    for (let i = 0; i < raw.e.length; i++) {
-      const pair = raw.e[i];
-      if (Array.isArray(pair) && pair.length >= 2) {
-        const idx = pair[0] | 0;
-        if (idx >= 0 && idx < 81) hintEliminatedMask[idx] = pair[1] & 0x1ff;
-      }
-    }
-  } else if (Array.isArray(raw.hintEliminatedMask)) {
-    for (let i = 0; i < Math.min(81, raw.hintEliminatedMask.length); i++) {
-      hintEliminatedMask[i] = raw.hintEliminatedMask[i] & 0x1ff;
-    }
-  }
-
+    grid = Array.from({ length: 81 }, (_, i) => { const d = raw.g.charCodeAt(i) - 48; return d >= 0 && d <= 9 ? d : 0; });
+  } else if (Array.isArray(raw.grid)) grid = sanitizeIntArray(raw.grid, 81, 9);
+  else return null;
+  const smudges = (typeof raw.s === 'string' && raw.s.length === 81)
+    ? Array.from({ length: 81 }, (_, i) => (raw.s.charCodeAt(i) === 49 ? 1 : 0))
+    : sanitizeIntArray(raw.smudges, 81, 1);
   return encodeCleanSnapshot({
-    grid,
-    manualNotes,
-    hintEliminatedMask,
-    smudges,
-    moveCount: Math.max(0, Number(raw.m ?? raw.moveCount) | 0),
+    grid, smudges,
+    manualNotes: parseSparseMask(raw.n, raw.manualNotes),
+    hintEliminatedMask: parseSparseMask(raw.e, raw.hintEliminatedMask),
+    moveCount: posInt(raw.m ?? raw.moveCount),
   });
 }
 
@@ -238,90 +222,78 @@ export function decodeCleanSnapshot(compact) {
 }
 
 function sanitizeSlot(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  if (typeof raw.puzzleInstanceId !== 'string' || !raw.puzzleInstanceId) return null;
-  const mode = VALID_MODES.has(raw.mode) ? raw.mode : 'classic';
-  const tier = VALID_TIERS.has(raw.tier) ? raw.tier : 'easy';
-  const undoStack = Array.isArray(raw.undoStack)
-    ? raw.undoStack.slice(-BUDGETS.undoStackLimit)
-    : [];
-  const redoStack = Array.isArray(raw.redoStack)
-    ? raw.redoStack.slice(-BUDGETS.undoStackLimit)
-    : [];
-  const rawClip = raw.newlyUnlockedClippingId !== undefined
-    ? raw.newlyUnlockedClippingId
-    : (raw.newlyUnlockedClipping !== undefined ? raw.newlyUnlockedClipping : null);
-  const newlyUnlockedClippingId = (typeof rawClip === 'number' && Number.isFinite(rawClip))
-    ? (rawClip | 0)
-    : (typeof rawClip === 'string' && rawClip ? rawClip : null);
+  if (!raw || typeof raw !== 'object' || typeof raw.puzzleInstanceId !== 'string' || !raw.puzzleInstanceId) return null;
+  const lim = BUDGETS.undoStackLimit;
+  const rc = raw.newlyUnlockedClippingId !== undefined ? raw.newlyUnlockedClippingId : (raw.newlyUnlockedClipping ?? null);
   return {
     puzzleInstanceId: raw.puzzleInstanceId,
     seedIdx: Number.isInteger(raw.seedIdx) ? raw.seedIdx : 0,
-    transformSeed: Number.isFinite(Number(raw.transformSeed)) ? (Number(raw.transformSeed) >>> 0) : 0,
-    mode,
-    tier,
-    dateKey: typeof raw.dateKey === 'string' && isValidDateKey(raw.dateKey) ? raw.dateKey : null,
+    transformSeed: finNum(raw.transformSeed) >>> 0,
+    mode: VALID_MODES.has(raw.mode) ? raw.mode : 'classic',
+    tier: VALID_TIERS.has(raw.tier) ? raw.tier : 'easy',
+    dateKey: validDk(raw.dateKey),
     isIntroSeed: Boolean(raw.isIntroSeed),
     grid: sanitizeIntArray(raw.grid, 81, 9),
     manualNotes: sanitizeIntArray(raw.manualNotes, 81, 0x1ff),
     hintEliminatedMask: sanitizeIntArray(raw.hintEliminatedMask, 81, 0x1ff),
     smudges: sanitizeIntArray(raw.smudges, 81, 1),
-    undoStack,
-    redoStack,
+    undoStack: Array.isArray(raw.undoStack) ? raw.undoStack.slice(-lim) : [],
+    redoStack: Array.isArray(raw.redoStack) ? raw.redoStack.slice(-lim) : [],
     lastCleanBoardSnapshot: sanitizeCleanSnapshot(raw.lastCleanBoardSnapshot),
-    elapsedMs: Math.max(0, Number.isFinite(Number(raw.elapsedMs)) ? Math.floor(Number(raw.elapsedMs)) : 0),
+    elapsedMs: Math.max(0, Math.floor(finNum(raw.elapsedMs))),
     firstMoveArmed: Boolean(raw.firstMoveArmed),
     cleanInkEligible: raw.cleanInkEligible !== false,
     pureNewsprintEligible: Boolean(raw.pureNewsprintEligible),
     relaxedTouched: Boolean(raw.relaxedTouched),
     restarted: Boolean(raw.restarted),
-    hintsUsed: Math.max(0, Number(raw.hintsUsed) | 0),
-    nudgesUsed: Math.max(0, Number(raw.nudgesUsed) | 0),
-    proofreadCount: Math.max(0, Number(raw.proofreadCount) | 0),
+    hintsUsed: posInt(raw.hintsUsed),
+    nudgesUsed: posInt(raw.nudgesUsed),
+    proofreadCount: posInt(raw.proofreadCount),
     boxEvents: sanitizeIntArray(raw.boxEvents, 9, 2),
     solved: Boolean(raw.solved),
     practiceReplay: Boolean(raw.practiceReplay),
-    newlyUnlockedClippingId,
-    moveCount: Math.max(0, Number(raw.moveCount) | 0),
-    updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
+    newlyUnlockedClippingId: (typeof rc === 'number' && Number.isFinite(rc)) ? (rc | 0) : (typeof rc === 'string' && rc ? rc : null),
+    moveCount: posInt(raw.moveCount),
+    updatedAt: finNum(raw.updatedAt),
   };
 }
 
 function sanitizeLedger(raw, isVein) {
   const out = createEmptyLedger(isVein);
   if (!raw || typeof raw !== 'object') return out;
-  out.currentStreak = Math.max(0, Number(raw.currentStreak) | 0);
-  out.bestStreak = Math.max(0, Number(raw.bestStreak) | 0);
-  out.lastCompletedDateKey = typeof raw.lastCompletedDateKey === 'string' && isValidDateKey(raw.lastCompletedDateKey)
-    ? raw.lastCompletedDateKey
-    : null;
-  out.totalSolves = Math.max(0, Number(raw.totalSolves) | 0);
-  out.cleanInkSolves = Math.max(0, Number(raw.cleanInkSolves) | 0);
-  out.pureNewsprintSolves = Math.max(0, Number(raw.pureNewsprintSolves) | 0);
-  if (isVein) {
-    out.veinSolves = Math.max(out.totalSolves, Number(raw.veinSolves) | 0);
-    out.totalSolves = out.veinSolves;
-  }
+  out.currentStreak = posInt(raw.currentStreak);
+  out.bestStreak = posInt(raw.bestStreak);
+  out.lastCompletedDateKey = validDk(raw.lastCompletedDateKey);
+  out.totalSolves = posInt(raw.totalSolves);
+  out.cleanInkSolves = posInt(raw.cleanInkSolves);
+  out.pureNewsprintSolves = posInt(raw.pureNewsprintSolves);
+  if (isVein) { out.veinSolves = Math.max(out.totalSolves, posInt(raw.veinSolves)); out.totalSolves = out.veinSolves; }
   if (raw.bestTimesMs && typeof raw.bestTimesMs === 'object') {
     for (const t of VALID_TIERS) {
       const v = Number(raw.bestTimesMs[t]);
       out.bestTimesMs[t] = Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+      if (out.bestTimesMs[t] !== null) out.solvedTiers[t] = true;
     }
   }
+  if (raw.solvedTiers && typeof raw.solvedTiers === 'object') {
+    for (const t of VALID_TIERS) if (raw.solvedTiers[t]) out.solvedTiers[t] = true;
+  }
   if (raw.dailyCompleted && typeof raw.dailyCompleted === 'object') {
-    for (const [dk, tiersObj] of Object.entries(raw.dailyCompleted)) {
-      if (!isValidDateKey(dk) || !tiersObj || typeof tiersObj !== 'object') continue;
-      const cleanTiers = {};
-      for (const [t, rec] of Object.entries(tiersObj)) {
-        if (VALID_TIERS.has(t) && rec && typeof rec === 'object') cleanTiers[t] = { ...rec };
+    for (const [dk, to] of Object.entries(raw.dailyCompleted)) {
+      if (!isValidDateKey(dk) || !to || typeof to !== 'object') continue;
+      const ct = {};
+      for (const [t, rec] of Object.entries(to)) {
+        if (VALID_TIERS.has(t) && rec && typeof rec === 'object') { ct[t] = { ...rec }; out.solvedTiers[t] = true; }
       }
-      if (Object.keys(cleanTiers).length > 0) out.dailyCompleted[dk] = cleanTiers;
+      if (Object.keys(ct).length) out.dailyCompleted[dk] = ct;
     }
   }
   if (raw.dailyFirstFinishLock && typeof raw.dailyFirstFinishLock === 'object') {
-    for (const [lockKey, rec] of Object.entries(raw.dailyFirstFinishLock)) {
-      if (typeof lockKey !== 'string' || !rec || typeof rec !== 'object') continue;
-      out.dailyFirstFinishLock[lockKey] = { ...rec };
+    for (const [lk, rec] of Object.entries(raw.dailyFirstFinishLock)) {
+      if (typeof lk !== 'string' || !rec || typeof rec !== 'object') continue;
+      out.dailyFirstFinishLock[lk] = { ...rec };
+      const lt = lk.split('|')[1];
+      if (VALID_TIERS.has(lt)) out.solvedTiers[lt] = true;
     }
   }
   return out;
@@ -333,66 +305,26 @@ function sanitizeAttemptFlags(raw) {
   for (const [id, fl] of Object.entries(raw)) {
     if (typeof id !== 'string' || !id || !fl || typeof fl !== 'object') continue;
     out[id] = {
-      everAssisted: Boolean(fl.everAssisted),
-      everRestarted: Boolean(fl.everRestarted),
-      everSolved: Boolean(fl.everSolved),
-      clippingClaimed: Boolean(fl.clippingClaimed),
-      updatedAt: Number.isFinite(Number(fl.updatedAt)) ? Number(fl.updatedAt) : 0,
+      everAssisted: Boolean(fl.everAssisted), everRestarted: Boolean(fl.everRestarted),
+      everSolved: Boolean(fl.everSolved), clippingClaimed: Boolean(fl.clippingClaimed), updatedAt: finNum(fl.updatedAt),
     };
   }
   return out;
 }
 
 function sanitizeClippings(raw) {
-  const toUniqueInts = (arr) => {
-    if (!Array.isArray(arr)) return [];
-    const s = new Set();
-    for (const v of arr) {
-      const n = Number(v) | 0;
-      if (n >= 1 && n <= 28) s.add(n);
-    }
-    return Array.from(s).sort((a, b) => a - b);
-  };
-  const toUniqueStrings = (arr) => {
-    if (!Array.isArray(arr)) return [];
-    const s = new Set();
-    for (const v of arr) if (typeof v === 'string' && v) s.add(v);
-    return Array.from(s);
-  };
-  return {
-    unlocked: toUniqueInts(raw && raw.unlocked),
-    read: toUniqueInts(raw && raw.read),
-    claimedInstanceIds: toUniqueStrings(raw && raw.claimedInstanceIds),
-  };
+  const uInt = (a) => (Array.isArray(a) ? Array.from(new Set(a.map((v) => Number(v) | 0).filter((n) => n >= 1 && n <= 28))).sort((x, y) => x - y) : []);
+  const uStr = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => typeof v === 'string' && v))) : []);
+  return { unlocked: uInt(raw?.unlocked), read: uInt(raw?.read), claimedInstanceIds: uStr(raw?.claimedInstanceIds) };
 }
 
 function sanitizePrefs(raw) {
   const out = createDefaultPrefs();
   if (!raw || typeof raw !== 'object') return out;
-  if (raw.theme === 'daylight' || raw.theme === 'night_lamp') out.theme = raw.theme;
-  if ('highContrast' in raw) out.highContrast = Boolean(raw.highContrast);
-  if ('largePrint' in raw) out.largePrint = Boolean(raw.largePrint);
-  if (raw.motionPref === 'system' || raw.motionPref === 'reduced' || raw.motionPref === 'full') {
-    out.motionPref = raw.motionPref;
-  }
-  if (raw.inputStyle === 'smart' || raw.inputStyle === 'digit_first' || raw.inputStyle === 'cell_first') {
-    out.inputStyle = raw.inputStyle;
-  }
-  if (raw.keyboardPreset === 'standard' || raw.keyboardPreset === 'wasd' || raw.keyboardPreset === 'arrows_numpad') {
-    out.keyboardPreset = raw.keyboardPreset;
-  }
-  if ('singleKeyShortcuts' in raw) out.singleKeyShortcuts = Boolean(raw.singleKeyShortcuts);
-  if ('sfxEnabled' in raw) out.sfxEnabled = Boolean(raw.sfxEnabled);
-  if (Number.isFinite(Number(raw.sfxVolume))) out.sfxVolume = Math.min(1, Math.max(0, Number(raw.sfxVolume)));
-  if ('musicEnabled' in raw) out.musicEnabled = Boolean(raw.musicEnabled);
-  if (Number.isFinite(Number(raw.musicVolume))) out.musicVolume = Math.min(1, Math.max(0, Number(raw.musicVolume)));
-  if ('pureNewsprint' in raw) out.pureNewsprint = Boolean(raw.pureNewsprint);
-  if ('conflictFirst' in raw) out.conflictFirst = Boolean(raw.conflictFirst);
-  if ('relaxedDefault' in raw) out.relaxedDefault = Boolean(raw.relaxedDefault);
-  if ('openDirectToDesk' in raw) out.openDirectToDesk = Boolean(raw.openDirectToDesk);
-  if (raw.deskHandedness === 'right' || raw.deskHandedness === 'left') out.deskHandedness = raw.deskHandedness;
+  for (const [k, vals] of Object.entries(PREF_ENUMS)) if (vals.includes(raw[k])) out[k] = raw[k];
+  for (const k of PREF_BOOLS) if (k in raw) out[k] = Boolean(raw[k]);
+  for (const k of ['sfxVolume', 'musicVolume']) if (Number.isFinite(Number(raw[k]))) out[k] = Math.min(1, Math.max(0, Number(raw[k])));
   if ('autoCheck' in raw) out.autoCheck = out.pureNewsprint ? false : Boolean(raw.autoCheck);
-  if ('notesToggledEver' in raw) out.notesToggledEver = Boolean(raw.notesToggledEver);
   return out;
 }
 
@@ -412,6 +344,9 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
     classic: sanitizeLedger(raw.ledgers && raw.ledgers.classic, false),
     vein: sanitizeLedger(raw.ledgers && raw.ledgers.vein, true),
   };
+  for (const s of base.slots) {
+    if (s && s.solved && VALID_TIERS.has(s.tier)) base.ledgers[s.mode].solvedTiers[s.tier] = true;
+  }
   base.clippings = sanitizeClippings(raw.clippings);
   if (raw.freeShuffleBags && typeof raw.freeShuffleBags === 'object') {
     for (const [k, v] of Object.entries(raw.freeShuffleBags)) {
@@ -494,6 +429,18 @@ function unionLedger(localL, diskL, isVein, referenceDateKey = null) {
       localL.bestTimesMs && localL.bestTimesMs[t],
       diskL.bestTimesMs && diskL.bestTimesMs[t],
     );
+    out.solvedTiers[t] = Boolean(
+      (localL.solvedTiers && localL.solvedTiers[t])
+      || (diskL.solvedTiers && diskL.solvedTiers[t])
+      || out.bestTimesMs[t] !== null,
+    );
+  }
+  for (const tiersObj of Object.values(dailyCompleted)) {
+    for (const t of VALID_TIERS) if (tiersObj[t]) out.solvedTiers[t] = true;
+  }
+  for (const lockKey of Object.keys(locks)) {
+    const t = lockKey.split('|')[1];
+    if (VALID_TIERS.has(t)) out.solvedTiers[t] = true;
   }
   return out;
 }
@@ -583,10 +530,6 @@ function slotsDiffer(aSlots, bSlots) {
   return false;
 }
 
-function cloneForCompaction(doc) {
-  return JSON.parse(JSON.stringify(doc));
-}
-
 function pruneOldEntries(doc, nowMs) {
   const activeIds = new Set();
   for (let i = 0; i < 3; i++) {
@@ -615,80 +558,38 @@ function pruneOldEntries(doc, nowMs) {
 
 // Tiered QuotaExceededError compaction preserving active boards, streaks, bestTimes, and unlocked clippings.
 export function writeWithCompaction(storage, doc, nowMs = Date.now()) {
-  const attemptWrite = (candidate) => {
-    const json = JSON.stringify(candidate);
-    storage.setItem(SAVE_KEY, json);
-    return json.length;
+  let lastErr = null;
+  const tryTier = (cand, tier) => {
+    try {
+      const json = JSON.stringify(cand);
+      storage.setItem(SAVE_KEY, json);
+      return { saved: true, compactedTier: tier, doc: cand, bytes: json.length, error: null };
+    } catch (err) {
+      lastErr = err;
+      return isQuotaExceededError(err) ? null : { saved: false, compactedTier: tier, doc: cand, bytes: 0, error: err };
+    }
   };
-
-  try {
-    const bytes = attemptWrite(doc);
-    return { saved: true, compactedTier: 0, doc, bytes, error: null };
-  } catch (err) {
-    if (!isQuotaExceededError(err)) {
-      return { saved: false, compactedTier: 0, doc, bytes: 0, error: err };
-    }
+  let res = tryTier(doc, 0);
+  if (res) return res;
+  const work = JSON.parse(JSON.stringify(doc)), ai = work.activeSlotIndex;
+  const trim = (s, n) => { s.undoStack = n ? (s.undoStack || []).slice(-n) : []; s.redoStack = n ? (s.redoStack || []).slice(-n) : []; };
+  // Tier 1 & 2: trim inactive slots' undo/redo 200 -> 50 -> 0
+  for (const [tier, n] of [[1, 50], [2, 0]]) {
+    for (let i = 0; i < 3; i++) if (i !== ai && work.slots[i]) trim(work.slots[i], n);
+    if ((res = tryTier(work, tier))) return res;
   }
-
-  const work = cloneForCompaction(doc);
-  const activeIdx = work.activeSlotIndex;
-
-  // Tier 1: trim inactive slots' undoStack/redoStack 200 -> 50
-  for (let i = 0; i < 3; i++) {
-    if (i === activeIdx || !work.slots[i]) continue;
-    work.slots[i].undoStack = (work.slots[i].undoStack || []).slice(-50);
-    work.slots[i].redoStack = (work.slots[i].redoStack || []).slice(-50);
-  }
-  try {
-    const bytes = attemptWrite(work);
-    return { saved: true, compactedTier: 1, doc: work, bytes, error: null };
-  } catch (err) {
-    if (!isQuotaExceededError(err)) return { saved: false, compactedTier: 1, doc: work, bytes: 0, error: err };
-  }
-
-  // Tier 2: trim inactive slots' undoStack/redoStack 50 -> 0
-  for (let i = 0; i < 3; i++) {
-    if (i === activeIdx || !work.slots[i]) continue;
-    work.slots[i].undoStack = [];
-    work.slots[i].redoStack = [];
-  }
-  try {
-    const bytes = attemptWrite(work);
-    return { saved: true, compactedTier: 2, doc: work, bytes, error: null };
-  } catch (err) {
-    if (!isQuotaExceededError(err)) return { saved: false, compactedTier: 2, doc: work, bytes: 0, error: err };
-  }
-
-  // Tier 3: prune attemptFlags > 30d (outside active slots) and dailyCompleted logs > 400d
+  // Tier 3: prune >30d attemptFlags & >400d daily logs
   pruneOldEntries(work, nowMs);
-  try {
-    const bytes = attemptWrite(work);
-    return { saved: true, compactedTier: 3, doc: work, bytes, error: null };
-  } catch (err) {
-    if (!isQuotaExceededError(err)) return { saved: false, compactedTier: 3, doc: work, bytes: 0, error: err };
-  }
-
-  // Tier 4: trim active slot undoStack/redoStack 200 -> 50 -> 0 (NEVER drops active grid, lastCleanBoardSnapshot, streaks, or clippings)
-  if (work.slots[activeIdx]) {
-    work.slots[activeIdx].undoStack = (work.slots[activeIdx].undoStack || []).slice(-50);
-    work.slots[activeIdx].redoStack = (work.slots[activeIdx].redoStack || []).slice(-50);
-    try {
-      const bytes = attemptWrite(work);
-      return { saved: true, compactedTier: 4, doc: work, bytes, error: null };
-    } catch (err) {
-      if (!isQuotaExceededError(err)) return { saved: false, compactedTier: 4, doc: work, bytes: 0, error: err };
+  if ((res = tryTier(work, 3))) return res;
+  // Tier 4 & 5: trim active slot undo/redo 200 -> 50 -> 0
+  if (work.slots[ai]) {
+    for (const [tier, n] of [[4, 50], [5, 0]]) {
+      trim(work.slots[ai], n);
+      if ((res = tryTier(work, tier))) return res;
     }
-    work.slots[activeIdx].undoStack = [];
-    work.slots[activeIdx].redoStack = [];
-    try {
-      const bytes = attemptWrite(work);
-      return { saved: true, compactedTier: 5, doc: work, bytes, error: null };
-    } catch (err) {
-      return { saved: false, compactedTier: 5, doc: work, bytes: 0, error: err };
-    }
+    return { saved: false, compactedTier: 5, doc: work, bytes: 0, error: lastErr };
   }
-
-  return { saved: false, compactedTier: 3, doc: work, bytes: 0, error: new Error('QuotaExceededError') };
+  return { saved: false, compactedTier: 3, doc: work, bytes: 0, error: lastErr || Object.assign(new Error('QuotaExceededError'), { name: 'QuotaExceededError', code: 22 }) };
 }
 
 function readDiskRecord(storage) {
@@ -731,51 +632,37 @@ export function createSaveManager(options = {}) {
     readOnlyReason: storageProbe.available ? null : 'storage_unavailable',
     foreignSchemaVersion: null,
     repaired: false,
+    quotaExceeded: false,
     bannerMessage: storageProbe.available ? null : STORAGE_UNAVAILABLE_BANNER,
     lastSyncedRevision: 0,
     tabConflict: null,
     lastCompactedTier: 0,
   };
 
+  function markUnavailable() {
+    status.storageAvailable = false; status.saveReadOnly = true;
+    status.readOnlyReason = 'storage_unavailable'; status.bannerMessage = STORAGE_UNAVAILABLE_BANNER;
+  }
+
+  function clearQuotaFlag() {
+    status.quotaExceeded = false;
+    if (status.bannerMessage === QUOTA_EXCEEDED_BANNER) status.bannerMessage = null;
+  }
+
   function enterForwardSchemaLock(foreignVersion) {
-    status.saveReadOnly = true;
-    status.readOnlyReason = 'forward_schema';
-    status.foreignSchemaVersion = foreignVersion;
-    status.bannerMessage = formatForwardSchemaBanner(foreignVersion);
-    if (typeof options.onForwardSchema === 'function') {
-      options.onForwardSchema(foreignVersion, status.bannerMessage);
-    }
+    status.saveReadOnly = true; status.readOnlyReason = 'forward_schema';
+    status.foreignSchemaVersion = foreignVersion; status.bannerMessage = formatForwardSchemaBanner(foreignVersion);
+    if (typeof options.onForwardSchema === 'function') options.onForwardSchema(foreignVersion, status.bannerMessage);
   }
 
   function load() {
-    if (!storage) {
-      return {
-        doc: createEmptySave(tabId, nowFn()),
-        status: { ...status },
-      };
-    }
+    const empty = () => ({ doc: createEmptySave(tabId, nowFn()), status: { ...status } });
+    if (!storage) return empty();
     const rec = readDiskRecord(storage);
-    if (rec.kind === 'access_error') {
-      status.storageAvailable = false;
-      status.saveReadOnly = true;
-      status.readOnlyReason = 'storage_unavailable';
-      status.bannerMessage = STORAGE_UNAVAILABLE_BANNER;
-      return { doc: createEmptySave(tabId, nowFn()), status: { ...status } };
-    }
-    if (rec.kind === 'forward_schema') {
-      enterForwardSchemaLock(rec.schemaVersion);
-      return { doc: createEmptySave(tabId, nowFn()), status: { ...status } };
-    }
-    if (rec.kind === 'corrupt') {
-      status.repaired = true;
-      status.bannerMessage = CORRUPTED_SAVE_BANNER;
-      status.lastSyncedRevision = 0;
-      return { doc: createEmptySave(tabId, nowFn()), status: { ...status } };
-    }
-    if (rec.kind === 'empty') {
-      status.lastSyncedRevision = 0;
-      return { doc: createEmptySave(tabId, nowFn()), status: { ...status } };
-    }
+    if (rec.kind === 'access_error') { markUnavailable(); return empty(); }
+    if (rec.kind === 'forward_schema') { enterForwardSchemaLock(rec.schemaVersion); return empty(); }
+    if (rec.kind === 'corrupt') { status.repaired = true; status.bannerMessage = CORRUPTED_SAVE_BANNER; status.lastSyncedRevision = 0; return empty(); }
+    if (rec.kind === 'empty') { status.lastSyncedRevision = 0; return empty(); }
     const normalized = normalizeSave(rec.raw, tabId, nowFn());
     status.lastSyncedRevision = normalized.revision;
     return { doc: normalized, status: { ...status } };
@@ -784,112 +671,56 @@ export function createSaveManager(options = {}) {
   function saveNow(doc, opts = {}) {
     const nowMs = nowFn();
     if (!storage || status.saveReadOnly) {
-      return {
-        saved: false,
-        readOnly: true,
-        reason: status.readOnlyReason || 'storage_unavailable',
-        foreignSchemaVersion: status.foreignSchemaVersion,
-        conflictDetected: false,
-        compactedTier: 0,
-        doc,
-      };
+      return { saved: false, readOnly: true, reason: status.readOnlyReason || 'storage_unavailable', foreignSchemaVersion: status.foreignSchemaVersion, conflictDetected: false, compactedTier: 0, doc };
     }
-
-    // Pre-write disk read: enforces OD1 forward-schema lock AND detects concurrent tab writes (WF-6 Section 2.7).
     const diskRec = readDiskRecord(storage);
     if (diskRec.kind === 'access_error') {
-      status.storageAvailable = false;
-      status.saveReadOnly = true;
-      status.readOnlyReason = 'storage_unavailable';
-      status.bannerMessage = STORAGE_UNAVAILABLE_BANNER;
+      markUnavailable();
       return { saved: false, readOnly: true, reason: 'storage_unavailable', conflictDetected: false, compactedTier: 0, doc };
     }
     if (diskRec.kind === 'forward_schema') {
       enterForwardSchemaLock(diskRec.schemaVersion);
-      return {
-        saved: false,
-        readOnly: true,
-        reason: 'forward_schema',
-        foreignSchemaVersion: diskRec.schemaVersion,
-        conflictDetected: false,
-        compactedTier: 0,
-        doc,
-      };
+      return { saved: false, readOnly: true, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion, conflictDetected: false, compactedTier: 0, doc };
     }
 
-    let toWrite = doc;
-    let conflictDetected = false;
+    let toWrite = doc, conflictDetected = false;
     if (diskRec.kind === 'ok') {
       const diskDoc = normalizeSave(diskRec.raw, diskRec.raw.tabId || 'remote', nowMs);
       if (diskDoc.revision > status.lastSyncedRevision && diskDoc.tabId !== tabId) {
-        // Concurrent write from another tab: union-merge monotonic fields and surface non-blocking slip
         toWrite = unionMergeSaves(doc, diskDoc, opts.referenceDateKey || null);
         conflictDetected = true;
         if (slotsDiffer(doc.slots, diskDoc.slots)) {
-          status.tabConflict = {
-            detectedAt: nowMs,
-            message: TAB_CONFLICT_MESSAGE,
-            diskRevision: diskDoc.revision,
-            diskTabId: diskDoc.tabId,
-            diskDoc,
-            actions: ['load_latest', 'keep_local'],
-          };
-          if (typeof options.onTabConflict === 'function') {
-            options.onTabConflict(status.tabConflict, toWrite);
-          }
+          status.tabConflict = { detectedAt: nowMs, message: TAB_CONFLICT_MESSAGE, diskRevision: diskDoc.revision, diskTabId: diskDoc.tabId, diskDoc, actions: ['load_latest', 'keep_local'] };
+          if (typeof options.onTabConflict === 'function') options.onTabConflict(status.tabConflict, toWrite);
         }
       }
     }
 
     const nextRev = Math.max(toWrite.revision || 0, status.lastSyncedRevision) + 1;
-    toWrite.schemaVersion = APP_SCHEMA_VERSION;
-    toWrite.revision = nextRev;
-    toWrite.tabId = tabId;
-    toWrite.updatedAt = nowMs;
+    toWrite.schemaVersion = APP_SCHEMA_VERSION; toWrite.revision = nextRev; toWrite.tabId = tabId; toWrite.updatedAt = nowMs;
 
     const writeRes = writeWithCompaction(storage, toWrite, nowMs);
     if (!writeRes.saved) {
-      if (isSecurityError(writeRes.error)) {
-        status.storageAvailable = false;
-        status.saveReadOnly = true;
-        status.readOnlyReason = 'storage_unavailable';
-        status.bannerMessage = STORAGE_UNAVAILABLE_BANNER;
-      }
-      return {
-        saved: false,
-        readOnly: status.saveReadOnly,
-        reason: isQuotaExceededError(writeRes.error) ? 'quota_exceeded' : 'write_error',
-        conflictDetected,
-        compactedTier: writeRes.compactedTier,
-        doc: writeRes.doc,
-        error: writeRes.error,
-      };
+      const isQuota = isQuotaExceededError(writeRes.error);
+      if (isSecurityError(writeRes.error)) markUnavailable();
+      else if (isQuota) { status.quotaExceeded = true; status.bannerMessage = QUOTA_EXCEEDED_BANNER; }
+      return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: writeRes.doc, error: writeRes.error };
     }
-
-    status.lastSyncedRevision = nextRev;
-    status.lastCompactedTier = writeRes.compactedTier;
-    return {
-      saved: true,
-      readOnly: false,
-      reason: 'ok',
-      conflictDetected,
-      compactedTier: writeRes.compactedTier,
-      bytes: writeRes.bytes,
-      doc: writeRes.doc,
-      tabConflict: status.tabConflict,
-    };
+    status.lastSyncedRevision = nextRev; status.lastCompactedTier = writeRes.compactedTier;
+    if (status.quotaExceeded) clearQuotaFlag();
+    return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: writeRes.doc, tabConflict: status.tabConflict };
   }
 
   // Handle cross-tab window 'storage' event without clobbering active board work.
   function handleStorageEvent(event, currentDoc, referenceDateKey = null) {
     if (!event || (event.key !== null && event.key !== SAVE_KEY)) return null;
-    if (!event.newValue) return null;
-    let parsed;
-    try {
-      parsed = JSON.parse(event.newValue);
-    } catch {
-      return null;
+    if (event.newValue === null || event.newValue === undefined || event.newValue === '') {
+      const fresh = createEmptySave(tabId, nowFn());
+      status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
+      return { kind: 'cleared_remotely', action: 'cleared_remotely', doc: fresh, save: fresh };
     }
+    let parsed;
+    try { parsed = JSON.parse(event.newValue); } catch { return null; }
     if (!parsed || typeof parsed !== 'object') return null;
     const ver = Number(parsed.schemaVersion);
     if (Number.isFinite(ver) && ver > APP_SCHEMA_VERSION) {
@@ -902,23 +733,10 @@ export function createSaveManager(options = {}) {
     status.lastSyncedRevision = Math.max(status.lastSyncedRevision, diskDoc.revision);
     const hasBoardDiff = slotsDiffer(currentDoc.slots, diskDoc.slots);
     if (hasBoardDiff) {
-      status.tabConflict = {
-        detectedAt: nowFn(),
-        message: TAB_CONFLICT_MESSAGE,
-        diskRevision: diskDoc.revision,
-        diskTabId: diskDoc.tabId,
-        diskDoc,
-        actions: ['load_latest', 'keep_local'],
-      };
-      if (typeof options.onTabConflict === 'function') {
-        options.onTabConflict(status.tabConflict, merged);
-      }
+      status.tabConflict = { detectedAt: nowFn(), message: TAB_CONFLICT_MESSAGE, diskRevision: diskDoc.revision, diskTabId: diskDoc.tabId, diskDoc, actions: ['load_latest', 'keep_local'] };
+      if (typeof options.onTabConflict === 'function') options.onTabConflict(status.tabConflict, merged);
     }
-    return {
-      kind: hasBoardDiff ? 'tab_conflict' : 'monotonic_sync',
-      doc: merged,
-      tabConflict: status.tabConflict,
-    };
+    return { kind: hasBoardDiff ? 'tab_conflict' : 'monotonic_sync', doc: merged, tabConflict: status.tabConflict };
   }
 
   function resolveTabConflict(choice, currentDoc, referenceDateKey = null) {
@@ -933,7 +751,6 @@ export function createSaveManager(options = {}) {
       saveNow(merged, { referenceDateKey });
       return merged;
     }
-    // 'keep_local': keep local board work with already-merged monotonic ledgers/clippings/attemptFlags
     const kept = unionMergeSaves(currentDoc, conflict.diskDoc, referenceDateKey);
     saveNow(kept, { referenceDateKey });
     return kept;
@@ -941,38 +758,18 @@ export function createSaveManager(options = {}) {
 
   function clearAllData() {
     if (status.saveReadOnly && status.readOnlyReason === 'forward_schema') {
-      return {
-        cleared: false,
-        reason: 'forward_schema',
-        foreignSchemaVersion: status.foreignSchemaVersion,
-      };
+      return { cleared: false, reason: 'forward_schema', foreignSchemaVersion: status.foreignSchemaVersion };
     }
     if (storage) {
-      // Pre-delete disk read: enforces OD1 forward-schema lock even if another tab upgraded after load().
       const diskRec = readDiskRecord(storage);
-      if (diskRec.kind === 'access_error') {
-        status.storageAvailable = false;
-        status.saveReadOnly = true;
-        status.readOnlyReason = 'storage_unavailable';
-        status.bannerMessage = STORAGE_UNAVAILABLE_BANNER;
-        return { cleared: false, reason: 'storage_unavailable' };
-      }
+      if (diskRec.kind === 'access_error') { markUnavailable(); return { cleared: false, reason: 'storage_unavailable' }; }
       if (diskRec.kind === 'forward_schema') {
         enterForwardSchemaLock(diskRec.schemaVersion);
-        return {
-          cleared: false,
-          reason: 'forward_schema',
-          foreignSchemaVersion: diskRec.schemaVersion,
-        };
+        return { cleared: false, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion };
       }
-      try {
-        storage.removeItem(SAVE_KEY);
-      } catch {
-        // Ignore storage errors in restricted environments
-      }
+      try { storage.removeItem(SAVE_KEY); } catch {}
     }
-    status.lastSyncedRevision = 0;
-    status.tabConflict = null;
+    status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
     return { cleared: true, doc: createEmptySave(tabId, nowFn()) };
   }
 

@@ -40,6 +40,7 @@ import {
   rampParam,
   resolveRenderLevels,
   resolveScaleMidi,
+  scheduleMusicPiece,
   synthCue,
 } from '../src/audio/webaudio-engine.js';
 
@@ -292,11 +293,19 @@ test('W6-S5-01: Sample-rate-agnostic buildAudioGraph (44.1/48/22.05 kHz), 4-tap 
     assert.equal(graph.musicPolarityLpf.frequency.value, 2600);
   }
 
-  // Shared ACTIVE_KEY_REGISTRY Daylight D Major <-> Night Lamp G Major
+  // Shared ACTIVE_KEY_REGISTRY Daylight D Major / B Aeolian <-> Night Lamp G Major / E Aeolian (CD-WF6-36)
   assert.equal(ACTIVE_KEY_REGISTRY.daylight.rootMidi, 62);
   assert.equal(ACTIVE_KEY_REGISTRY.night_lamp.rootMidi, 67);
+  assert.equal(ACTIVE_KEY_REGISTRY.daylight.name, 'D Major / B Aeolian');
+  assert.equal(ACTIVE_KEY_REGISTRY.night_lamp.name, 'G Major / E Aeolian');
+  assert.deepEqual([...ACTIVE_KEY_REGISTRY.daylight.aeolian], [0, 2, 3, 5, 7, 8, 10]);
+  assert.deepEqual([...ACTIVE_KEY_REGISTRY.night_lamp.aeolian], [0, 2, 3, 5, 7, 8, 10]);
+  assert.equal('dorian' in ACTIVE_KEY_REGISTRY.daylight, false, 'Non-relative Dorian permanently retired');
+  assert.equal('dorian' in ACTIVE_KEY_REGISTRY.night_lamp, false, 'Non-relative Dorian permanently retired');
   assert.equal(resolveScaleMidi('daylight', 0), 62);
   assert.equal(resolveScaleMidi('night_lamp', 0), 67);
+  assert.equal(resolveScaleMidi('daylight', 0, 0, 'aeolian'), 59);
+  assert.equal(resolveScaleMidi('night_lamp', 0, 0, 'aeolian'), 64);
   assert.ok(Math.abs(midiToHz(69) - 440) < 1e-9);
   assert.equal(computeColumnPan(0), -0.28);
   assert.equal(computeColumnPan(4), 0);
@@ -1171,4 +1180,255 @@ test('W6-S5-08 (CD-WF6-35): 10 consecutive unchanged 1 Hz updateGameContext tick
   engine.updateGameContext({ phase: 'DESK_ACTIVE', progress: 0.45, emptyCells: 40, conflicts: 0, hintActive: false, idleMs: 52000 });
   assert.equal(g.musicStateGain.gain.value, 1.0);
   assert.equal(g.musicStateFilter.frequency.value, 20000);
+});
+
+// ============================================================================
+// Wave-9 Track B Regressions: W6-S5-01 (Relative Aeolian & Mode-Derived Bass)
+//                             & W6-P-N02 (Zero 120 Hz Sine & Ambience Isolation)
+// ============================================================================
+
+test('W6-S5-01 (CD-WF6-36): 100% single-key diatonic pitch-class lock across all 16 Markov cells, 4 tracks, live states & melodic SFX (0 chromatic clashes)', (t) => {
+  const DIATONIC_PCS = {
+    daylight: new Set([2, 4, 6, 7, 9, 11, 1]),   // D Major / B Aeolian: {D, E, F#, G, A, B, C#}
+    night_lamp: new Set([7, 9, 11, 0, 2, 4, 6]), // G Major / E Aeolian: {G, A, B, C, D, E, F#}
+  };
+  const hzToMidi = (f) => 69 + 12 * Math.log2(f / 440);
+  const pcOf = (m) => ((Math.round(m) % 12) + 12) % 12;
+
+  // 1. Scale resolver lock across degrees -7..21 in both Major and relative Aeolian
+  for (const theme of ['daylight', 'night_lamp']) {
+    const allowed = DIATONIC_PCS[theme];
+    for (const mode of ['major', 'aeolian']) {
+      for (let d = -7; d <= 21; d++) {
+        for (const oct of [-2, -1, 0, 1]) {
+          const m = resolveScaleMidi(theme, d, oct, mode);
+          assert.ok(allowed.has(pcOf(m)), `${theme}/${mode} d=${d} oct=${oct} midi=${m} (pc=${pcOf(m)}) outside diatonic set`);
+        }
+      }
+    }
+  }
+
+  // Extract fundamental pitched notes from scheduled FakeAudioContext nodes:
+  // - Skip unpitched swept percussion (frequency has expRamp, e.g. vBass 140->75 Hz finger thud & stamp sub thump)
+  // - Skip 2nd/3rd harmonic overtone sines wired to the same parent gain as a fundamental at f/2 or f/3
+  const extractFundamentalMidis = (nodes) => {
+    const oscs = nodes.filter((n) => n.kind === 'oscillator');
+    const byStart = new Map();
+    for (const o of oscs) {
+      if (o.frequency.value < 20 || o.frequency.ops.some((op) => op.op === 'expRamp')) continue; // skip sub-audible breeze LFOs & swept percussion thuds
+      const key = `${Math.round((o.startedAt || 0) * 10000)}`;
+      if (!byStart.has(key)) byStart.set(key, []);
+      byStart.get(key).push(o);
+    }
+    const notes = [];
+    for (const group of byStart.values()) {
+      const freqs = group.map((o) => o.frequency.value);
+      for (const o of group) {
+        const f = o.frequency.value;
+        // Skip physical harmonic overtone sine (2x in vPiano, 3x in vGuitar/vBell) when fundamental is co-scheduled
+        const isOvertone = o.type === 'sine' && freqs.some((other) => other < f * 0.6 && (Math.abs(f / other - 2) < 0.02 || Math.abs(f / other - 3) < 0.02));
+        if (isOvertone) continue;
+        const m = hzToMidi(f);
+        assert.ok(Math.abs(m - Math.round(m)) < 0.02, `non-tempered oscillator frequency ${f} Hz (midi=${m.toFixed(3)})`);
+        notes.push({ midi: Math.round(m), pc: pcOf(m), t: o.startedAt || 0, type: o.type, freq: f });
+      }
+    }
+    return notes;
+  };
+
+  // 2. Audit all 4 64-second pieces (veranda_day, study_night, crux_focus, victory_suite) across multiple seeds
+  let totalMusicNotesChecked = 0;
+  for (const track of MUSIC_TRACK_IDS) {
+    const expectedTheme = track === 'study_night' ? 'night_lamp' : 'daylight';
+    const allowed = DIATONIC_PCS[expectedTheme];
+    for (const seed of [0x1924A1, 0x202609, 0xCAFEBABE]) {
+      const { FakeAudioContext } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+      const ctx = new FakeAudioContext();
+      const g = buildAudioGraph(ctx, { sfx: 0.75, music: 0.40 }, { theme: expectedTheme, seed });
+      const built = scheduleMusicPiece(g, track, 64, seed);
+      assert.ok(built.distinctBars >= 16, `${track} seed=${seed}: distinctBars=${built.distinctBars} < 16`);
+      const notes = extractFundamentalMidis(ctx.nodes);
+      assert.ok(notes.length >= 100, `${track}: expected >=100 scheduled fundamental notes, got ${notes.length}`);
+      for (const nt of notes) {
+        assert.ok(allowed.has(nt.pc), `${track} (${expectedTheme}) midi=${nt.midi} pc=${nt.pc} breaks single-key diatonic lock`);
+        if (expectedTheme === 'night_lamp') {
+          assert.notEqual(nt.pc, 1, `${track}: forbidden C# chromatic clash detected (midi=${nt.midi})`);
+        }
+        totalMusicNotesChecked++;
+      }
+      // Verify every beat-1/beat-3 bass note doubles an exact chord tone 2 octaves below (root on beat 1, diatonic 5th on beat 3) —
+      // proving zero wrong-root inversions and zero C3-vs-C#5 minor-9th clashes across all 16 Markov cells!
+      const bassNotes = notes.filter((n) => n.midi < 56 && n.type === 'sine');
+      assert.ok(bassNotes.length >= 10, `${track}: expected bass notes`);
+      let checkedCoincidentChords = 0;
+      for (const bNote of bassNotes) {
+        // Chord strum spans [c0 - 0.012 .. c0 + 0.040] across k=0..2
+        const chordAt = notes.filter((n) => n.midi >= 58 && n.t >= bNote.t - 0.015 && n.t <= bNote.t + 0.045);
+        const chordMidis = new Set(chordAt.map((n) => n.midi));
+        if (chordMidis.size >= 3) {
+          checkedCoincidentChords++;
+          assert.ok(chordMidis.has(bNote.midi + 24), `${track} t=${bNote.t.toFixed(2)}: bass midi=${bNote.midi} (+24=${bNote.midi + 24}) must exactly double a chord tone in [${[...chordMidis]}]`);
+        }
+      }
+      assert.ok(checkedCoincidentChords >= 10, `${track}: expected >=10 bass+chord beat coincidences`);
+    }
+  }
+  assert.ok(totalMusicNotesChecked >= 1000);
+
+  // 3. Audit live adaptive states (S1, S2, S3, S4, S5b, S5c) in BOTH Daylight and Night Lamp across 24 bars each
+  for (const theme of ['daylight', 'night_lamp']) {
+    const allowed = DIATONIC_PCS[theme];
+    const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+    const timers = [];
+    const engine = createWebAudioEngine({
+      AudioContext: FakeAudioContext,
+      theme,
+      mode: 'vein',
+      musicEnabled: true,
+      musicVolume: 0.4,
+      seed: 0x9911,
+      setTimeout: (fn, ms) => { const id = { fn, ms, cleared: false }; timers.push(id); return id; },
+      clearTimeout: (id) => { if (id) id.cleared = true; },
+    });
+    t.after(() => engine.dispose());
+    engine.unlock();
+    const ctx = instances[0];
+
+    const stateDrivers = [
+      () => engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'vein', progress: 0.10, emptyCells: 72, conflicts: 0 }), // S1
+      () => engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'vein', progress: 0.50, emptyCells: 40, conflicts: 0 }), // S2
+      () => engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'vein', progress: 0.85, emptyCells: 12, conflicts: 0 }), // S3
+      () => engine.enterAudioAudition(), // S5b
+      () => engine.enterScrapbookReprise(), // S5c
+      () => engine.updateGameContext({ phase: 'VICTORY_ANTICIPATE', mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
+    ];
+    const startIdx = ctx.nodes.length;
+    for (const drive of stateDrivers) {
+      drive();
+      for (let step = 0; step < 24; step++) {
+        ctx.currentTime += 1.8;
+        const nextTimer = timers.findLast((tm) => !tm.cleared);
+        if (nextTimer) { nextTimer.cleared = true; nextTimer.fn(); }
+      }
+    }
+    const liveNotes = extractFundamentalMidis(ctx.nodes.slice(startIdx));
+    assert.ok(liveNotes.length >= 200, `${theme} live states must schedule >=200 fundamental notes`);
+    for (const nt of liveNotes) {
+      assert.ok(allowed.has(nt.pc), `${theme} live music midi=${nt.midi} pc=${nt.pc} outside diatonic key`);
+    }
+  }
+
+  // 4. Audit ALL melodic SFX cues in BOTH Daylight and Night Lamp (100% shared key with music)
+  const melodicSfxIds = [
+    'sfx_proofread_clean', 'sfx_vein_focus_hum', 'sfx_digit_retire',
+    'sfx_house_complete', 'sfx_vein_complete', 'sfx_hint_nudge',
+    'sfx_hint_explain', 'sfx_stamp_victory',
+  ];
+  for (const theme of ['daylight', 'night_lamp']) {
+    const allowed = DIATONIC_PCS[theme];
+    const { FakeAudioContext } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+    const ctx = new FakeAudioContext();
+    const g = buildAudioGraph(ctx, { sfx: 0.75, music: 0.40 }, { theme });
+    for (const cueId of melodicSfxIds) {
+      const before = ctx.nodes.length;
+      synthCue(g, cueId, 1.0, { theme, col: 4, jitter: { bp: 1, gain: 1, offset: 0.1 } });
+      const notes = extractFundamentalMidis(ctx.nodes.slice(before));
+      assert.ok(notes.length >= 1, `${theme} ${cueId} must schedule pitched melodic note(s)`);
+      for (const nt of notes) {
+        assert.ok(allowed.has(nt.pc), `${theme} ${cueId} midi=${nt.midi} pc=${nt.pc} clashes with active key`);
+      }
+    }
+  }
+});
+
+test('W6-P-N02 (CD-WF6-36, CD-WF4-12): Zero 120 Hz sine oscillator in lamp_hum & strict ambience silence in S0, S4 & S5a', async (t) => {
+  // 1. Live ambience graph inspection: lamp_hum spawns ZERO sine oscillators (<= 160 Hz) & high-passes >= 160 Hz
+  const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 44100, initialState: 'running' });
+  const timers = [];
+  const engine = createWebAudioEngine({
+    AudioContext: FakeAudioContext,
+    theme: 'night_lamp',
+    musicEnabled: true,
+    musicVolume: 0.4,
+    setTimeout: (fn, ms) => { const id = { fn, ms, cleared: false }; timers.push(id); return id; },
+    clearTimeout: (id) => { if (id) id.cleared = true; },
+  });
+  t.after(() => engine.dispose());
+  engine.unlock();
+  const ctx = instances[0];
+
+  // S0_COVER_STILLNESS: ambience MUST stay completely inactive even with musicEnabled=true & running context!
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S0_COVER_STILLNESS);
+  assert.equal(engine.getState().ambienceActive, false, 'S0_COVER_STILLNESS must have ambienceActive === false');
+  assert.equal(engine.getState().ambienceBed, null);
+  engine.applyTheme('daylight');
+  assert.equal(engine.getState().ambienceActive, false, 'Theme toggle on Cover (S0) must not start ambience');
+  engine.applyTheme('night_lamp');
+  assert.equal(engine.getState().ambienceActive, false, 'Night Lamp toggle on Cover (S0) must not start ambience');
+
+  // Entering active solving (S1_OPENING_BREEZE) in Night Lamp starts lamp_hum with ZERO oscillators (no 120 Hz sine!)
+  const nodesBeforeAmb = ctx.nodes.length;
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'classic', progress: 0.1, emptyCells: 72, conflicts: 0 });
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S1_OPENING_BREEZE);
+  assert.equal(engine.getState().ambienceActive, true, 'Active S1 solving starts ambience');
+  assert.equal(engine.getState().ambienceBed, 'lamp_hum');
+  const ambNodes = ctx.nodes.slice(nodesBeforeAmb);
+  const lowSineOscs = ambNodes.filter((n) => n.kind === 'oscillator' && n.type === 'sine' && n.frequency.value <= 160);
+  const allAmbOscs = ambNodes.filter((n) => n.kind === 'oscillator');
+  assert.equal(lowSineOscs.length, 0, 'lamp_hum MUST spawn ZERO sine oscillators <= 160 Hz (120 Hz drone retired)');
+  assert.equal(allAmbOscs.length, 0, 'lamp_hum MUST use filtered room air only (0 oscillators)');
+  const hpfNodes = ambNodes.filter((n) => n.kind === 'biquad' && n.type === 'highpass');
+  assert.ok(hpfNodes.length >= 2 && hpfNodes.every((f) => f.frequency.value >= 160), 'lamp_hum must high-pass room air >= 160 Hz');
+
+  // S2_DEEP_FOCUS & S3_DOMINO_FLOW keep ambience active
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'classic', progress: 0.5, emptyCells: 40, conflicts: 0 });
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S2_DEEP_FOCUS);
+  assert.equal(engine.getState().ambienceActive, true);
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'classic', progress: 0.85, emptyCells: 10, conflicts: 0 });
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S3_DOMINO_FLOW);
+  assert.equal(engine.getState().ambienceActive, true);
+
+  // S5a_PAUSED_MUFFLE: ambience MUST stop immediately (0 active sources)
+  engine.enterPauseMuffle();
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S5a_PAUSED_MUFFLE);
+  assert.equal(engine.getState().ambienceActive, false, 'S5a_PAUSED_MUFFLE must have ambienceActive === false');
+  assert.equal(engine.getState().ambienceBed, null);
+
+  // S5c_SCRAPBOOK_REPRISE: ambience runs gently for Scrapbook
+  engine.enterScrapbookReprise();
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S5c_SCRAPBOOK_REPRISE);
+  assert.equal(engine.getState().ambienceActive, true, 'S5c_SCRAPBOOK_REPRISE allows study ambience');
+
+  // S4_EDITION_RESOLVED: ambience MUST stop immediately (0 active sources)
+  engine.updateGameContext({ phase: 'SOLVED_SUMMARY', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S4_EDITION_RESOLVED);
+  assert.equal(engine.getState().ambienceActive, false, 'S4_EDITION_RESOLVED must have ambienceActive === false');
+  assert.equal(engine.getState().ambienceBed, null);
+  engine.applyTheme('daylight');
+  assert.equal(engine.getState().ambienceActive, false, 'Theme toggle in S4 must keep ambienceActive === false');
+
+  // Return to S0_COVER_STILLNESS from active play stops ambience cleanly
+  engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'classic', progress: 0.4, emptyCells: 48, conflicts: 0 });
+  assert.equal(engine.getState().ambienceActive, true);
+  engine.updateGameContext({ phase: 'COVER_IDLE' });
+  assert.equal(engine.getState().musicState, AUDIO_MUSIC_STATES.S0_COVER_STILLNESS);
+  assert.equal(engine.getState().ambienceActive, false, 'Returning to S0_COVER_STILLNESS stops ambience');
+
+  // 2. Offline render of lamp_hum (30 s): non-silent warm room air with peak < 0.05, longestSilence === 0, 0 sine oscillators
+  const SimOC = createSimOfflineAudioContextClass();
+  let renderedSources = [];
+  class InspectingSimOC extends SimOC {
+    async startRendering() {
+      renderedSources = this.sources.slice();
+      return super.startRendering();
+    }
+  }
+  const offEngine = createWebAudioEngine({ AudioContext: null, OfflineAudioContext: InspectingSimOC });
+  const lampRes = await offEngine.audioRender('lamp_hum', 30, false, { rate: 8000 });
+  assert.equal(lampRes.seconds, 30);
+  assert.ok(lampRes.peak > 0.002 && lampRes.peak < 0.05, `lamp_hum peak=${lampRes.peak} must stay in (0.002, 0.05)`);
+  assert.equal(lampRes.longestSilence, 0, `lamp_hum must be continuous (longestSilence=${lampRes.longestSilence})`);
+  assert.equal(lampRes.clippedSamples, 0);
+  const oscSources = renderedSources.filter((s) => s.kind === 'oscillator');
+  assert.equal(oscSources.length, 0, 'Offline lamp_hum render MUST spawn zero sine/tonal oscillators');
 });

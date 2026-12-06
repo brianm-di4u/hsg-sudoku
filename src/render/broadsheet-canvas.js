@@ -37,8 +37,8 @@ export const VEIN_ARC_DURATION_MS = 350;
 export const CRUMB_TTL_MS = 260;
 export const PEER_PULSE_DURATION_MS = 220;
 
-const RUNG4_RINGS = F([F([40]), F([33, 47, 14, 66]), F([25, 55, 10, 70])]);
-const RUNG4_RING_WINDOWS = F([F([0, 0.56]), F([0.18, 0.78]), F([0.36, 1])]);
+const VEIN9_RINGS = F([F([40]), F([33, 47, 14, 66]), F([25, 55, 10, 70])]);
+const VEIN9_RING_WINDOWS = F([F([0, 0.56]), F([0.18, 0.78]), F([0.36, 1])]);
 const VEIN_BUCKET_ALPHAS = F([0.35, 0.7, 1]);
 const SWEEP_DURS = { vein9: VEIN_RIPPLE_DURATION_MS, rung4: RUNG4_PULSE_DURATION_MS, clean_proofread: CLEAN_PROOFREAD_DURATION_MS };
 const CELL_DIGIT_BIT = new Uint16Array(10);
@@ -108,7 +108,7 @@ export function evalCrumbAlpha(elapsedMs, baseAlpha = 0.9) {
 }
 
 export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
-  const t = M.max(0, Number(elapsedMs) || 0);
+  const t = M.round(M.max(0, Number(elapsedMs) || 0) * 1000) / 1000;
   const mk = (visible, phase, scaleX, scaleY, alpha, shadowOffsetPx, outerSealAlpha, impactContact) =>
     ({ visible, phase, scaleX, scaleY, alpha, angleDeg: -7, shadowOffsetPx, outerSealAlpha, impactContact, boardShiftY: 0 });
   if (reducedMotion) return mk(false, 'settled', 1, 1, 0, 0, 0, t >= 0);
@@ -227,11 +227,12 @@ export function createBroadsheetCanvas(options = {}) {
   let stampCanvas = null, stampKey = '', stampCssW = 0, stampCssH = 0;
   let veinFocusCompositePath = null, veinFocusPathKey = '';
   let metrics = null, boardState = null, forcedColorsPalette = null;
+  let cachedColors = null, cachedColorsKey = '';
   let lastBufferKey = '', lastSettledKey = '', seqCounter = 0, prevSelectedCell = -1;
   let rafId = null, rAFActive = false, lastClockMs = 0, frameDrawCalls = 0;
 
   const offscreenCaches = createOffscreenCaches({ createCanvas });
-  const ribbonScratch = new Float32Array(256);
+  const ribbonScratch = new Float32Array(256), houseRectScratch = new Float64Array(4);
   const strokePool = createZeroGcPool(STROKE_POOL_SIZE, () => ({ active: false, cell: -1, digit: 0, variant: 0, cantRad: 0, startMs: 0, durationMs: 190, isFinal81st: false, cascadeStreak: 0, interInputMs: 999, seq: 0 }));
   const notePool = createZeroGcPool(NOTE_POOL_SIZE, () => ({ active: false, cell: -1, digit: 0, variant: 0, removing: false, startMs: 0, durationMs: 95, seq: 0 }));
   const crumbPool = createZeroGcPool(CRUMB_POOL_SIZE, () => ({ active: false, ox: 0, oy: 0, dirX: 0, dirY: 0, maxDist: 0, size: 2, startMs: 0, rot: 0 }));
@@ -284,10 +285,14 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function resolveColors() {
-    const pal = getPalette(rig.theme), hc = rig.highContrast, fc = rig.forcedColors && forcedColorsPalette ? forcedColorsPalette : null;
+    const fc = rig.forcedColors && forcedColorsPalette ? forcedColorsPalette : null;
+    const key = `${rig.theme}|${rig.highContrast}|${rig.forcedColors}|${fc ? 1 : 0}`;
+    if (cachedColors && key === cachedColorsKey) return cachedColors;
+    const pal = getPalette(rig.theme), hc = rig.highContrast;
     const { surfaces: s, foregrounds: f, accents: a, highContrast: h } = pal;
     const pick = (k, d) => fc?.[k] || d;
-    return {
+    cachedColorsKey = key;
+    return (cachedColors = {
       pal,
       surfaces: fc ? Object.fromEntries(Object.keys(s).map((k) => [k, fc[k] || s[k]])) : s,
       givenDigit: pick('given_digit', hc ? h.given_digit : f.given_digit),
@@ -304,7 +309,7 @@ export function createBroadsheetCanvas(options = {}) {
       crumbFill: pick('crumb_fill', a.crumb_fill), crumbAlpha: a.crumb_alpha,
       houseSweepInk: pick('house_sweep_ink', a.house_sweep_ink),
       rmRefusalFill: pick('rm_refusal_fill', a.rm_refusal_fill), rmRefusalBar: pick('rm_refusal_bar', a.rm_refusal_bar),
-    };
+    });
   }
 
   const syncMaterialCaches = () => offscreenCaches.sync({ metrics, theme: rig.theme, highContrast: rig.highContrast, noteColor: resolveColors().notesColor, extraNoteStrokePx: 0 });
@@ -723,10 +728,17 @@ export function createBroadsheetCanvas(options = {}) {
     ctx.beginPath(); ctx.rect(ox - out.left, oy - out.top, c + out.left + out.right, c + out.top + out.bottom); ctx.rect(ox, oy, c, c); ctx.fill('evenodd'); countDraw();
   }
 
-  function drawVeinFocusDynamic(ctx, colors) {
-    if (!boardState || rig.pureNewsprint || isBoardSolved(boardState) || !isVeinMode(boardState.mode)) return;
-    const sel = boardState.selectedCell ?? -1;
-    if (sel < 0 || IS_VEIN_CELL[sel] !== 1) return;
+  function fillClassicHouseRect(h, out) {
+    const c = metrics.cellCss;
+    if (h < 9) { out[0] = metrics.colX[0]; out[1] = metrics.rowY[h]; out[2] = metrics.colX[9] - out[0]; out[3] = c; }
+    else if (h < 18) { out[0] = metrics.colX[h - 9]; out[1] = metrics.rowY[0]; out[2] = c; out[3] = metrics.rowY[9] - out[1]; }
+    else {
+      const b = h - 18, br = ((b / 3) | 0) * 3, bc = (b % 3) * 3;
+      out[0] = metrics.colX[bc]; out[1] = metrics.rowY[br]; out[2] = (metrics.colX[bc + 2] + c) - out[0]; out[3] = (metrics.rowY[br + 2] + c) - out[1];
+    }
+  }
+
+  function strokeVeinFocusComposite(ctx, colors, includeHubPockets = false) {
     const c = metrics.cellCss, style = computeMAlphaRimStyle(c, dprOf(), rig.highContrast);
     const bandW = style.innerBound - style.outerInset, composite = buildVeinFocusCompositePath();
     ctx.save(); ctx.strokeStyle = colors.veinFocus; ctx.lineWidth = bandW; ctx.lineJoin = 'miter';
@@ -740,11 +752,18 @@ export function createBroadsheetCanvas(options = {}) {
       }
       ctx.stroke();
     }
-    if (sel === M_ALPHA_CENTER_CELL) {
+    if (includeHubPockets) {
       const g = metrics.radial;
-      drawCenterHubPockets(ctx, cellX(sel), cellY(sel), c, g.haloEnd + 0.15, M.max(2.0, g.bevel - 0.15), colors.veinFocus, null);
+      drawCenterHubPockets(ctx, cellX(M_ALPHA_CENTER_CELL), cellY(M_ALPHA_CENTER_CELL), c, g.haloEnd + 0.15, M.max(2.0, g.bevel - 0.15), colors.veinFocus, null);
     }
-    ctx.restore(); countDraw();
+    ctx.restore(); countDraw(includeHubPockets ? 2 : 1);
+  }
+
+  function drawVeinFocusDynamic(ctx, colors) {
+    if (!boardState || rig.pureNewsprint || isBoardSolved(boardState) || !isVeinMode(boardState.mode)) return;
+    const sel = boardState.selectedCell ?? -1;
+    if (sel < 0 || IS_VEIN_CELL[sel] !== 1) return;
+    strokeVeinFocusComposite(ctx, colors, sel === M_ALPHA_CENTER_CELL);
   }
 
   function drawDiagnosticMarksDynamic(ctx, colors) {
@@ -797,7 +816,21 @@ export function createBroadsheetCanvas(options = {}) {
     }
 
     const hint = boardState.activeHint;
-    if (hint && (hint.stage === 0 || hint.stage >= 2)) {
+    if (hint && hint.stage === 1 && hint.houses?.length) {
+      let hasClassic = false, hasVein = false;
+      ctx.save(); ctx.strokeStyle = colors.hintColor; ctx.lineWidth = 1.5; ctx.lineJoin = 'miter'; ctx.beginPath();
+      for (let i = 0; i < hint.houses.length; i++) {
+        const h = hint.houses[i];
+        if (h === 27) { hasVein = true; continue; }
+        if (h < 0 || h >= 27) continue;
+        hasClassic = true;
+        fillClassicHouseRect(h, houseRectScratch);
+        ctx.rect(houseRectScratch[0] + 0.75, houseRectScratch[1] + 0.75, houseRectScratch[2] - 1.5, houseRectScratch[3] - 1.5);
+      }
+      if (hasClassic) { ctx.stroke(); countDraw(); }
+      ctx.restore();
+      if (hasVein) strokeVeinFocusComposite(ctx, colors, true);
+    } else if (hint && (hint.stage === 0 || hint.stage >= 2)) {
       const isStage0 = hint.stage === 0;
       const bracketCells = isStage0
         ? (hint.targetCells?.length ? hint.targetCells : (hint.proofCells || []))
@@ -1050,33 +1083,31 @@ export function createBroadsheetCanvas(options = {}) {
           ctx.stroke(); countDraw();
         };
         if (rig.reducedMotion) strokeCells(M_ALPHA_CELLS_SORTED);
-        else if (sw.kind === 'rung4') {
-          for (let rIdx = 0; rIdx < RUNG4_RINGS.length; rIdx++) {
-            const win = RUNG4_RING_WINDOWS[rIdx], lr = (p - win[0]) / (win[1] - win[0]);
+        else if (sw.kind === 'vein9') {
+          for (let rIdx = 0; rIdx < VEIN9_RINGS.length; rIdx++) {
+            const win = VEIN9_RING_WINDOWS[rIdx], lr = (p - win[0]) / (win[1] - win[0]);
             if (lr <= 0 || lr >= 1) continue;
             const ra = lr < 0.28 ? (1 - (1 - lr / 0.28) ** 2) : (1 - (lr - 0.28) / 0.72);
             if (ra <= 0.02) continue;
-            ctx.globalAlpha = ra * sw.alphaScale; strokeCells(RUNG4_RINGS[rIdx]);
+            ctx.globalAlpha = ra * sw.alphaScale; strokeCells(VEIN9_RINGS[rIdx]);
           }
         } else {
           veinMasks[0] = veinMasks[1] = veinMasks[2] = 0;
           for (let k = 0; k < M_ALPHA_CELLS_SORTED.length; k++) {
-            const lk = (p - (k / 8) * 0.42) / 0.58;
+            const isHub = M_ALPHA_CELLS_SORTED[k] === M_ALPHA_CENTER_CELL;
+            const lk = (p - (k / 8) * 0.42) / (isHub ? 0.72 : 0.58);
             if (lk <= 0 || lk >= 1) continue;
-            const la = lk < 0.35 ? lk / 0.35 : (1 - lk) / 0.65;
+            const la = isHub
+              ? (lk < 0.25 ? lk / 0.25 : (lk < 0.55 ? 1 : (1 - lk) / 0.45))
+              : (lk < 0.35 ? lk / 0.35 : (1 - lk) / 0.65);
             veinMasks[la < 0.4 ? 0 : (la < 0.78 ? 1 : 2)] |= (1 << k);
           }
           for (let b = 0; b < 3; b++) if (veinMasks[b]) { ctx.globalAlpha = VEIN_BUCKET_ALPHAS[b] * sw.alphaScale; strokeCells(M_ALPHA_CELLS_SORTED, veinMasks[b]); }
         }
       } else if (sw.houseIndex >= 0 && sw.houseIndex < 27) {
         ctx.strokeStyle = colors.houseSweepInk;
-        let rx, ry, rw, rh;
-        if (sw.houseIndex < 9) { rx = metrics.colX[0]; ry = metrics.rowY[sw.houseIndex]; rw = metrics.colX[9] - rx; rh = c; }
-        else if (sw.houseIndex < 18) { rx = metrics.colX[sw.houseIndex - 9]; ry = metrics.rowY[0]; rw = c; rh = metrics.rowY[9] - ry; }
-        else {
-          const b = sw.houseIndex - 18, br = ((b / 3) | 0) * 3, bc = (b % 3) * 3;
-          rx = metrics.colX[bc]; ry = metrics.rowY[br]; rw = (metrics.colX[bc + 2] + c) - rx; rh = (metrics.rowY[br + 2] + c) - ry;
-        }
+        fillClassicHouseRect(sw.houseIndex, houseRectScratch);
+        const rx = houseRectScratch[0], ry = houseRectScratch[1], rw = houseRectScratch[2], rh = houseRectScratch[3];
         if (!rig.reducedMotion && typeof ctx.setLineDash === 'function') {
           const perim = 2 * (rw + rh), ease = 1 - (1 - p) ** 4;
           ctx.setLineDash([M.max(1, perim * ease), perim]); ctx.lineDashOffset = 0;
@@ -1190,7 +1221,7 @@ export function createBroadsheetCanvas(options = {}) {
     let activeTotal = drawPlanarCrumbs(boardCtx, clockMs, colors) + drawActiveStrokesAndNotes(boardCtx, clockMs, colors)
       + drawGivenRefusalDynamic(boardCtx, clockMs, colors) + drawBlockingPeerPulseDynamic(boardCtx, clockMs, colors);
     drawDiagnosticMarksDynamic(boardCtx, colors);
-    if (boardState && !isBoardSolved(boardState) && !(boardState.activeHint && boardState.activeHint.stage >= 2) && boardState.selectedCell >= 0) {
+    if (boardState && !isBoardSolved(boardState) && (!(boardState.activeHint && boardState.activeHint.stage >= 2) || boardState.showStage2Focus) && boardState.selectedCell >= 0) {
       drawFocusRingDynamic(boardCtx, boardState.selectedCell, colors);
     }
     drawVeinFocusDynamic(boardCtx, colors);
@@ -1308,6 +1339,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function setForcedColorsPalette(paletteOverride) {
     forcedColorsPalette = paletteOverride || null;
+    cachedColors = null; cachedColorsKey = '';
     if (metrics && boardState) { lastSettledKey = ''; setBoardState(boardState); }
   }
 

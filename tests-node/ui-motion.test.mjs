@@ -309,3 +309,91 @@ test('W8-B01/B05/B06/B08: Single-driver pull-chain tug, applyTheme barrier order
   assert.equal(/desktop-masthead-band/.test(mobilePortSlice), false, 'W6-P-N02 / CD-WF5-04: zero .desktop-masthead-band on mobile_portrait');
   assert.match(mobilePortSlice, /#consult-dock \.consult-body\{font-size:calc\(12\.5px\*var\(--fs\)\)/, 'W6-P-N04: mobile #consult-dock scales with var(--fs)');
 });
+
+test('W6-S6-06: createUiMotion.dispose() removes l0-flush synchronously with zero post-dispose rAF', () => {
+  const rig = createRigContext({ reducedMotion: false, animClockMs: 100 });
+  const fakeDoc = { documentElement: makeFakeEl() };
+  let rafCalls = 0, cancelCalls = 0;
+  const fakeWin = {
+    requestAnimationFrame: () => ++rafCalls,
+    cancelAnimationFrame: () => { cancelCalls += 1; },
+  };
+  const uim = createUiMotion({ rigContext: rig, document: fakeDoc, window: fakeWin });
+
+  uim.flushUiMotion('resize');
+  assert.equal(fakeDoc.documentElement.classList.has('l0-flush'), true, 'Normal barrier adds l0-flush');
+  assert.equal(rafCalls, 1, 'Normal barrier schedules 1 rAF to clear l0-flush');
+
+  uim.dispose();
+  assert.equal(cancelCalls, 1, 'dispose() cancels pending flush rAF');
+  assert.equal(rafCalls, 1, 'W6-S6-06: dispose() schedules 0 post-dispose rAF calls');
+  assert.equal(fakeDoc.documentElement.classList.has('l0-flush'), false, 'W6-S6-06: dispose() removes l0-flush synchronously');
+  assert.equal(uim.isIdle(), true);
+
+  uim.dispose();
+  assert.equal(rafCalls, 1, 'Repeated dispose() schedules 0 rAF calls');
+});
+
+test('W9-TrackC: Wave-9 CSS, HTML & main.js guardrails (CD-WF6-37/38/40, props, HCM Vein, Pause, Stage-2, conflict filter)', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src/styles/broadsheet.css'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  const uiJs = fs.readFileSync(path.join(ROOT, 'src/ui/broadsheet-ui.js'), 'utf8');
+
+  // W6-S4-02 (CD-WF6-38): Windows HCM hides raster wax seals & overrides Vein SVGs with OS system colors
+  const hcmSlice = css.slice(css.indexOf('@media (forced-colors:active)'));
+  assert.match(hcmSlice, /\.pause-seal-img,\.keepsake-seal-img\{display:none!important\}/, 'W6-S4-02: HCM hides pause & keepsake raster seals');
+  assert.match(hcmSlice, /\.icon-vein,\.icon-vein-pip,\.vein-pip-wrap,\.edition-keycap\[data-mode="vein"\] \.edition-line1\{color:CanvasText\}/);
+  assert.match(hcmSlice, /button \.icon-vein,button\.edition-keycap\[data-mode="vein"\] \.edition-line1\{color:ButtonText\}/);
+  assert.match(hcmSlice, /\.btn-primary\{background:Highlight;color:HighlightText;border:3px solid Highlight\}/);
+  assert.match(hcmSlice, /button:is\(\[aria-pressed="true"\],\[aria-selected="true"\],\[aria-checked="true"\],\.btn-primary\) \.icon-vein\{color:HighlightText\}/);
+
+  // W6-S4-01 (CD-WF6-38): .desk-props-stage unclipped & cedar pencil / brass loupe mirrored unclipped
+  const stageRule = /\.desk-props-stage\{[^}]+\}/.exec(css)?.[0] || '';
+  assert.ok(stageRule.length > 10, 'Located .desk-props-stage rule');
+  assert.equal(/overflow\s*:\s*hidden/i.test(stageRule), false, 'W6-S4-01: .desk-props-stage must not have overflow:hidden');
+  assert.match(css, /\.prop-cedar-pencil-img\{left:-156px;bottom:186px;width:396px;transform:rotate\(86deg\)/);
+  assert.match(css, /\.prop-brass-loupe-img\{left:112px;bottom:2px;width:144px;transform:rotate\(-7deg\)\}/);
+  assert.match(css, /\.prop-cedar-pencil-img\{left:auto;right:-156px;bottom:186px;transform:rotate\(94deg\)\}/);
+  assert.match(css, /\.prop-brass-loupe-img\{left:auto;right:112px;bottom:2px;transform:rotate\(7deg\)\}/);
+
+  // W6-S4-03: Pause Curtain wax seal on boardPx >= 420, activeMatch gated on !paused, inert rail subordinated
+  assert.match(css, /html:not\(\[data-forced-colors="true"\]\) #desk-rail\[inert\]\{filter:saturate\(\.55\) brightness\(\.86\)\}/);
+  assert.match(hcmSlice, /#desk-rail\[inert\]\{filter:none\}/);
+  assert.match(uiJs, /\(cm\?\.boardPx \|\| 0\) >= 420\)\) ids\.push\('pause-seal-img'\)/);
+  assert.match(uiJs, /b\.dataset\.activeMatch = `\$\{!lk && !iS && !iP && !st\.prefs\.pureNewsprint && sD === d\}`/);
+
+  // W6-S4-05: Single-source --sheet-max-w width sync
+  assert.match(uiJs, /\['--sheet-max-w', `\$\{m\.sheetMaxWidthPx\}px`\]/);
+  assert.match(css, /\.desk-folio\{width:min\(var\(--sheet-max-w,1100px\),calc\(100vw - 32px\)\);padding:0 22px 10px\}/);
+
+  // W6-S1-02: Night Lamp twilight cover hero removes brightness(.36) crush when data-hero-night="true"
+  assert.match(css, /&:not\(\[data-hero-night="true"\]\) \.cover-hero-img\{filter:brightness\(\.36\) saturate\(\.74\) contrast\(1\.12\)\}/);
+  assert.match(css, /&\[data-hero-night="true"\] \.cover-hero-img\{filter:none\}/);
+
+  // W6-S1-04 (CD-WF6-06/40): Tall portrait >=800px ergonomic 52px/48px keycaps & -270px dock clamp, 0 active-mobile 143°F slug
+  const tall800Idx = css.indexOf('@media (max-width:767px) and (min-height:800px)');
+  const tall800 = css.slice(tall800Idx, css.indexOf('[data-bp="mobile_landscape"]', tall800Idx));
+  assert.match(tall800, /#desk-controls \.keycap-digit\{width:52px;height:52px\}/);
+  assert.match(tall800, /#desk-controls \.keycap-action\{height:48px\}/);
+  assert.match(tall800, /#consult-dock\{max-height:calc\(100vh - var\(--board-px\) - var\(--safe-top\) - var\(--safe-bottom\) - 270px\);max-height:calc\(100dvh - var\(--board-px\) - var\(--safe-top\) - var\(--safe-bottom\) - 270px\)\}/);
+
+  // W6-S4-04: Flex swap ribbon preserves non-shrinking CTA span
+  assert.match(css, /\.swap-ribbon-copy\{min-width:0;flex:1 1 auto\}/);
+  assert.match(css, /\.swap-ribbon-cta\{flex:0 0 auto;font-weight:800;white-space:nowrap\}/);
+  assert.match(html, /id="header-swap-text" class="swap-ribbon-copy ellipsis"><\/span><span id="header-swap-cta" class="swap-ribbon-cta">/);
+  assert.match(html, /id="land-swap-text" class="swap-ribbon-copy ellipsis"><\/span><span id="land-swap-cta" class="swap-ribbon-cta">/);
+
+  // W6-S2-04 & W6-S6-06: Scrapbook scroll-margin-top, dead [data-left-handed="true"] deleted, single-pass aPP
+  assert.match(css, /\.scrapbook-reader\{scroll-margin-top:10px;/);
+  assert.equal(/data-left-handed/i.test(css), false, 'W6-S6-06: dead [data-left-handed="true"] selector removed');
+  const appFn = mainJs.slice(mainJs.indexOf('function aPP('), mainJs.indexOf('function togMute('));
+  assert.match(appFn, /if \('theme' in patch && pf\.theme !== pTh\) \{[^\n]*applyTheme\(pf\.theme, false\); \}\s*else \{/);
+
+  // W6-P-N01, W6-S3-01, W6-P-N03, W6-S5-02, W6-S5-03 in src/main.js
+  assert.match(mainJs, /restart\(\) \{\s*const r = gs\.restartIssue\(CONF\); if \(!r\?\.ok\) return r;[\s\S]*syncOb\(\); rf\(\);/, 'W6-P-N01: restart guards !r?.ok and resets onboarding');
+  assert.match(mainJs, /if \(pk === 'overwrite_slot' \|\| pk === 'restart_issue'\) gs\.cancelPendingAction\(\['overwrite_slot', 'restart_issue'\]\);/, 'W6-S3-01: closeDrawerFlow clears drawer-scoped pending confirmations');
+  assert.match(mainJs, /cm\?\.hintDockMode === 'two_state' && res\?\.boardPointerId !== undefined && \(dk === 'PROOFREAD_ERRORS' \|\| dk === 'PROOFREAD_CLEAN'\)/, 'W6-P-N03: compact two_state board tap dismisses Proofread dock');
+  assert.match(mainJs, /st\.conflictPairs\.filter\(\(p\) => ts\.has\(p\.a\) \|\| ts\.has\(p\.b\)\)/, 'W6-S5-03: conflict diagnostic filtered to newly mutated cells');
+  assert.match(mainJs, /showStage2Focus: !!\(sn\.deskPhase === DP\.HINT_INSPECT_B \|\| s2f\)/, 'W6-S5-02: Stage-2 focus ring exposed on HINT_INSPECT_B or explicit user click');
+});

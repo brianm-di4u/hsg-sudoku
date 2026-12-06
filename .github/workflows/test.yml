@@ -27,11 +27,11 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: shared/test-harness/package-lock.json
-      - name: Install the test harness and Chromium
+      - name: Install the test harness and browsers (Chromium, Firefox, WebKit)
         working-directory: shared/test-harness
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox webkit
       - name: Verify 513-seed puzzle bank (DLX uniqueness, True Vein Necessity & solver parity)
         run: npm run sim
       - name: Test

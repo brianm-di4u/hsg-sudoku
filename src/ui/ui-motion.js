@@ -23,318 +23,240 @@ export const UI_EASINGS = Object.freeze({
 
 export const GPU_PROPERTY_WHITELIST = Object.freeze(['transform', 'opacity', 'clip-path', 'stroke-dashoffset']);
 
-const clamp01 = (v) => (v <= 0 ? 0 : (v >= 1 ? 1 : v));
+const TM = UI_MOTION_TIMING, EA = UI_EASINGS, clamp01 = (v) => (v <= 0 ? 0 : (v >= 1 ? 1 : v));
 
 export function evalCubicBezier(bezier, x) {
-  const u = clamp01(Number(x) || 0);
+  const u = clamp01(+x || 0);
   if (u === 0 || u === 1) return u;
   const [x1, y1, x2, y2] = bezier;
   const ax = 3 * x1 - 3 * x2 + 1, bx = 3 * x2 - 6 * x1, cx = 3 * x1;
   const ay = 3 * y1 - 3 * y2 + 1, by = 3 * y2 - 6 * y1, cy = 3 * y1;
   let t = u;
   for (let i = 0; i < 6; i++) {
-    const err = ((ax * t + bx) * t + cx) * t - u;
-    const dx = (3 * ax * t + 2 * bx) * t + cx;
+    const err = ((ax * t + bx) * t + cx) * t - u, dx = (3 * ax * t + 2 * bx) * t + cx;
     if (Math.abs(err) < 1e-6 || Math.abs(dx) < 1e-6) break;
     t = clamp01(t - err / dx);
   }
   return clamp01(((ay * t + by) * t + cy) * t);
 }
 
+const mkPose = (o, b1, fl, rs, fp, ka, b2, b3, dn) => ({ activeStampOwner: o, beat1Active: b1, flipActive: fl, ribbonSettled: rs, flipProgress: fp, keepsakeAlpha: ka, beat2ClipProgress: b2, beat3Alpha: b3, done: dn });
+
 // Stateless 1555 ms Victory UI pose synced 1:1 with broadsheet-canvas.js & motion-fsm.js.
-// Guarantees exact 1-stamp exclusivity: t=220..1009 canvas, t=1010..1249 dom_flip, t>=1250 dom_ribbon.
 export function evalVictoryUiPose(elapsedMs, reducedMotion = false, hasNewClipping = true) {
-  const t = Math.max(0, Number(elapsedMs) || 0);
-  const T = UI_MOTION_TIMING;
-  if (reducedMotion || t >= T.victoryTotalMs) {
-    return { activeStampOwner: 'dom_ribbon', beat1Active: false, flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: 1, beat3Alpha: 1, done: true };
+  const t = Math.max(0, +elapsedMs || 0);
+  if (reducedMotion || t >= TM.victoryTotalMs) return mkPose('dom_ribbon', false, false, true, 1, 1, 1, 1, true);
+  if (t < TM.victoryFlipStartMs) return mkPose(t >= TM.victoryDropStartMs ? 'canvas' : 'none', true, false, false, 0, 0, 0, 0, false);
+  if (t < TM.victoryFlipEndMs) {
+    const p = evalCubicBezier(EA.ribbonGlide, (t - TM.victoryFlipStartMs) / TM.victoryFlipDurationMs);
+    return mkPose('dom_flip', false, true, false, p, p, 0, 0, false);
   }
-  if (t < T.victoryFlipStartMs) {
-    return { activeStampOwner: t >= T.victoryDropStartMs ? 'canvas' : 'none', beat1Active: true, flipActive: false, ribbonSettled: false, flipProgress: 0, keepsakeAlpha: 0, beat2ClipProgress: 0, beat3Alpha: 0, done: false };
+  if (t < TM.victoryShearEndMs) {
+    const sh = hasNewClipping ? evalCubicBezier(EA.scissorBite, (t - TM.victoryShearStartMs) / TM.victoryShearDurationMs) : 1;
+    return mkPose('dom_ribbon', false, false, true, 1, 1, sh, 0, false);
   }
-  if (t < T.victoryFlipEndMs) {
-    const p = evalCubicBezier(UI_EASINGS.ribbonGlide, (t - T.victoryFlipStartMs) / T.victoryFlipDurationMs);
-    return { activeStampOwner: 'dom_flip', beat1Active: false, flipActive: true, ribbonSettled: false, flipProgress: p, keepsakeAlpha: p, beat2ClipProgress: 0, beat3Alpha: 0, done: false };
-  }
-  if (t < T.victoryShearEndMs) {
-    const shear = hasNewClipping ? evalCubicBezier(UI_EASINGS.scissorBite, (t - T.victoryShearStartMs) / T.victoryShearDurationMs) : 1;
-    return { activeStampOwner: 'dom_ribbon', beat1Active: false, flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: shear, beat3Alpha: 0, done: false };
-  }
-  const b3 = evalCubicBezier(UI_EASINGS.pressOut, (t - T.victoryShearEndMs) / (T.victoryTotalMs - T.victoryShearEndMs));
-  return { activeStampOwner: 'dom_ribbon', beat1Active: false, flipActive: false, ribbonSettled: true, flipProgress: 1, keepsakeAlpha: 1, beat2ClipProgress: 1, beat3Alpha: b3, done: false };
+  return mkPose('dom_ribbon', false, false, true, 1, 1, 1, evalCubicBezier(EA.pressOut, (t - TM.victoryShearEndMs) / (TM.victoryTotalMs - TM.victoryShearEndMs)), false);
 }
 
 // GPU translate3d + scale + rotate FLIP (handles vertical Portrait/Desktop & diagonal Mobile Landscape).
-export function computeVictoryFlipTransform(sourceRect, targetRect, progress, sourceAngleDeg = -7, targetAngleDeg = -2.5) {
-  const p = clamp01(Number(progress) || 0);
-  const srcCx = sourceRect.left + sourceRect.width * 0.5, srcCy = sourceRect.top + sourceRect.height * 0.5;
-  const dstCx = targetRect.left + targetRect.width * 0.5, dstCy = targetRect.top + targetRect.height * 0.5;
-  const cx = srcCx + (dstCx - srcCx) * p, cy = srcCy + (dstCy - srcCy) * p;
-  const width = sourceRect.width + (targetRect.width - sourceRect.width) * p;
-  const height = sourceRect.height + (targetRect.height - sourceRect.height) * p;
-  const scaleX = width / Math.max(1, sourceRect.width), scaleY = height / Math.max(1, sourceRect.height);
-  const dx = cx - srcCx, dy = cy - srcCy;
-  const angleDeg = sourceAngleDeg + (targetAngleDeg - sourceAngleDeg) * p;
+export function computeVictoryFlipTransform(sr, tr, progress, sDeg = -7, tDeg = -2.5) {
+  const p = clamp01(+progress || 0);
+  const sCx = sr.left + sr.width * .5, sCy = sr.top + sr.height * .5, dCx = tr.left + tr.width * .5, dCy = tr.top + tr.height * .5;
+  const cx = sCx + (dCx - sCx) * p, cy = sCy + (dCy - sCy) * p;
+  const w = sr.width + (tr.width - sr.width) * p, h = sr.height + (tr.height - sr.height) * p;
+  const sx = w / Math.max(1, sr.width), sy = h / Math.max(1, sr.height), dx = cx - sCx, dy = cy - sCy, ang = sDeg + (tDeg - sDeg) * p;
   return {
-    dx, dy, scaleX, scaleY, angleDeg, centerX: cx, centerY: cy, width, height,
-    left: cx - width * 0.5, top: cy - height * 0.5,
-    isDiagonal: Math.abs(dstCx - srcCx) > 24 && Math.abs(dstCy - srcCy) > 12,
-    cssTransform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${scaleX.toFixed(4)}, ${scaleY.toFixed(4)}) rotate(${angleDeg.toFixed(2)}deg)`,
+    dx, dy, scaleX: sx, scaleY: sy, angleDeg: ang, centerX: cx, centerY: cy, width: w, height: h,
+    left: cx - w * .5, top: cy - h * .5, isDiagonal: Math.abs(dCx - sCx) > 24 && Math.abs(dCy - sCy) > 12,
+    cssTransform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)}) rotate(${ang.toFixed(2)}deg)`,
   };
 }
 
-export function evalCoverFoldPose(elapsedMs, reducedMotion = false) {
-  const t = Math.max(0, Number(elapsedMs) || 0);
-  if (reducedMotion || t >= UI_MOTION_TIMING.coverFoldMs) return { active: false, progress: 1, translateY: -18, opacity: 0, done: true };
-  const p = evalCubicBezier(UI_EASINGS.paperFold, t / UI_MOTION_TIMING.coverFoldMs);
+export function evalCoverFoldPose(elapsedMs, rm = false) {
+  const t = Math.max(0, +elapsedMs || 0);
+  if (rm || t >= TM.coverFoldMs) return { active: false, progress: 1, translateY: -18, opacity: 0, done: true };
+  const p = evalCubicBezier(EA.paperFold, t / TM.coverFoldMs);
   return { active: true, progress: p, translateY: -18 * p, opacity: 1 - p, done: false };
 }
 
-export function evalPauseCurtainPose(elapsedMs, reducedMotion = false, instant = false) {
-  const t = Math.max(0, Number(elapsedMs) || 0);
-  if (reducedMotion || instant || t >= UI_MOTION_TIMING.pauseFoldMs) return { active: false, progress: 1, bottomInsetPct: 0, opacity: 1, done: true };
-  const p = evalCubicBezier(UI_EASINGS.paperFold, t / UI_MOTION_TIMING.pauseFoldMs);
+export function evalPauseCurtainPose(elapsedMs, rm = false, instant = false) {
+  const t = Math.max(0, +elapsedMs || 0);
+  if (rm || instant || t >= TM.pauseFoldMs) return { active: false, progress: 1, bottomInsetPct: 0, opacity: 1, done: true };
+  const p = evalCubicBezier(EA.paperFold, t / TM.pauseFoldMs);
   return { active: true, progress: p, bottomInsetPct: (1 - p) * 100, opacity: 1, done: false };
 }
 
-export function evalPullChainTugPose(elapsedMs, reducedMotion = false) {
-  const t = Math.max(0, Number(elapsedMs) || 0);
-  if (reducedMotion || t >= UI_MOTION_TIMING.pullChainMs) return { active: false, translateY: 0, done: true };
-  return { active: true, translateY: 3 * Math.sin(Math.PI * (t / UI_MOTION_TIMING.pullChainMs)), done: false };
+export function evalPullChainTugPose(elapsedMs, rm = false) {
+  const t = Math.max(0, +elapsedMs || 0);
+  if (rm || t >= TM.pullChainMs) return { active: false, translateY: 0, done: true };
+  return { active: true, translateY: 3 * Math.sin(Math.PI * (t / TM.pullChainMs)), done: false };
 }
 
-export function createUiMotion(options = {}) {
-  const rig = options.rigContext || defaultRigContext;
-  const doc = options.document || (typeof document !== 'undefined' ? document : null);
-  const win = options.window || (typeof window !== 'undefined' ? window : null);
-  const setTimer = options.setTimeout || setTimeout;
-  const clearTimer = options.clearTimeout || clearTimeout;
+export function createUiMotion(o = {}) {
+  const rig = o.rigContext || defaultRigContext;
+  const doc = o.document || (typeof document !== 'undefined' ? document : null);
+  const win = o.window || (typeof window !== 'undefined' ? window : null);
+  const sT = o.setTimeout || setTimeout, cT = o.clearTimeout || clearTimeout;
 
-  const els = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
-  const coverState = { active: false, startMs: -1 };
-  const pauseState = { active: false, startMs: -1, instant: false };
-  const pullChainState = { active: false, startMs: -1, timerId: null };
-  const victoryState = { active: false, settled: false, startMs: -1, hasNewClipping: false, sourceRect: null, targetRect: null, lastPose: null, lastFlip: null, waapiAnim: null };
-  const pendingMicros = new Map();
-  let microSeq = 0, flushRafId = null, lastFlushReason = null, flushCount = 0;
+  const el = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
+  const cs = { a: false, t0: -1 }, ps = { a: false, t0: -1, i: false }, pc = { a: false, t0: -1, tm: null };
+  const vs = { a: false, s: false, t0: -1, nc: false, sr: null, tr: null, lp: null, lf: null, wa: null };
+  const pm = new Map();
+  let mSeq = 0, fRaf = null, lFR = null, fCnt = 0;
 
   function bindElements(next = {}) {
-    for (const k of Object.keys(els)) {
-      if (k in next) els[k] = k === 'lampIcons' ? (Array.isArray(next[k]) ? next[k] : []) : (next[k] || null);
-    }
+    for (const k of Object.keys(el)) if (k in next) el[k] = k === 'lampIcons' ? (Array.isArray(next[k]) ? next[k] : []) : (next[k] || null);
   }
 
   function applyRootMotionAttrs({ motionPref, reducedMotion } = {}) {
-    if (!doc?.documentElement) return;
-    const effRm = reducedMotion !== undefined ? Boolean(reducedMotion) : Boolean(rig.reducedMotion);
-    doc.documentElement.dataset.motion = effRm ? 'reduced' : 'full';
-    if (motionPref) doc.documentElement.dataset.motionPref = motionPref;
+    const de = doc?.documentElement; if (!de) return;
+    de.dataset.motion = (reducedMotion !== undefined ? !!reducedMotion : !!rig.reducedMotion) ? 'reduced' : 'full';
+    if (motionPref) de.dataset.motionPref = motionPref;
   }
 
-  function clearPendingMicros() {
-    for (const entry of pendingMicros.values()) clearTimer(entry.timerId);
-    pendingMicros.clear();
-  }
+  const clrPm = () => { for (const x of pm.values()) cT(x.tm); pm.clear(); };
 
-  function trackMicroTransition(tag, durationMs = UI_MOTION_TIMING.foldMs, { passiveToast = false } = {}) {
+  function trackMicroTransition(tag, dur = TM.foldMs, { passiveToast = false } = {}) {
     if (passiveToast || rig.reducedMotion) return { tracked: false, id: 0, complete() {} };
-    const id = ++microSeq;
-    const capMs = Math.min(UI_MOTION_TIMING.microFailsafeMs, Math.max(20, Number(durationMs) || 120));
-    const timerId = setTimer(() => pendingMicros.delete(id), capMs);
-    timerId?.unref?.();
-    pendingMicros.set(id, { id, tag, timerId });
-    return {
-      tracked: true, id,
-      complete() { const e = pendingMicros.get(id); if (e) { clearTimer(e.timerId); pendingMicros.delete(id); } },
-    };
+    const id = ++mSeq, cap = Math.min(TM.microFailsafeMs, Math.max(20, +dur || 120));
+    const tm = sT(() => pm.delete(id), cap); tm?.unref?.();
+    pm.set(id, { id, tag, tm });
+    return { tracked: true, id, complete() { const x = pm.get(id); if (x) { cT(x.tm); pm.delete(id); } } };
   }
 
-  function startCoverFold(startMs = rig.animClockMs) {
-    if (rig.reducedMotion) { coverState.active = false; return { immediate: true }; }
-    coverState.active = true; coverState.startMs = startMs; scrubAt(startMs);
-    return { immediate: false, startMs, endMs: startMs + UI_MOTION_TIMING.coverFoldMs };
+  function startCoverFold(t0 = rig.animClockMs) {
+    if (rig.reducedMotion) { cs.a = false; return { immediate: true }; }
+    cs.a = true; cs.t0 = t0; scrubAt(t0);
+    return { immediate: false, startMs: t0, endMs: t0 + TM.coverFoldMs };
   }
 
-  function startPauseCurtain(startMs = rig.animClockMs, { instant = false } = {}) {
+  function startPauseCurtain(t0 = rig.animClockMs, { instant = false } = {}) {
     if (rig.reducedMotion || instant) {
-      pauseState.active = false; pauseState.instant = true;
-      if (els.pauseCurtain) { els.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; els.pauseCurtain.style.opacity = '1'; }
+      ps.a = false; ps.i = true;
+      if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; el.pauseCurtain.style.opacity = '1'; }
       return { immediate: true };
     }
-    pauseState.active = true; pauseState.startMs = startMs; pauseState.instant = false; scrubAt(startMs);
-    return { immediate: false, startMs, endMs: startMs + UI_MOTION_TIMING.pauseFoldMs };
+    ps.a = true; ps.t0 = t0; ps.i = false; scrubAt(t0);
+    return { immediate: false, startMs: t0, endMs: t0 + TM.pauseFoldMs };
   }
 
-  function clearPullChain() {
-    if (pullChainState.timerId !== null) { clearTimer(pullChainState.timerId); pullChainState.timerId = null; }
-    pullChainState.active = false;
-    for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = '';
+  function clrPc() {
+    if (pc.tm !== null) { cT(pc.tm); pc.tm = null; }
+    pc.a = false;
+    for (const ic of el.lampIcons) if (ic?.style) ic.style.transform = '';
   }
 
-  function triggerPullChainTug(startMs = rig.animClockMs) {
-    clearPullChain();
+  function triggerPullChainTug(t0 = rig.animClockMs) {
+    clrPc();
     if (rig.reducedMotion) return { tugged: false, reducedMotion: true };
-    pullChainState.active = true; pullChainState.startMs = startMs;
-    const capMs = Math.min(UI_MOTION_TIMING.microFailsafeMs, UI_MOTION_TIMING.pullChainMs + 35);
-    pullChainState.timerId = setTimer(() => clearPullChain(), capMs);
-    pullChainState.timerId?.unref?.();
-    scrubAt(startMs);
-    return { tugged: true, durationMs: UI_MOTION_TIMING.pullChainMs };
+    pc.a = true; pc.t0 = t0;
+    pc.tm = sT(clrPc, Math.min(TM.microFailsafeMs, TM.pullChainMs + 35)); pc.tm?.unref?.();
+    scrubAt(t0);
+    return { tugged: true, durationMs: TM.pullChainMs };
   }
 
-  function cancelVictoryWaapi() {
-    if (victoryState.waapiAnim) { try { victoryState.waapiAnim.cancel(); } catch {} victoryState.waapiAnim = null; }
-  }
+  const clrWa = () => { if (vs.wa) { try { vs.wa.cancel(); } catch {} vs.wa = null; } };
 
   function startVictoryCeremony({ startMs = rig.animClockMs, hasNewClipping = false, sourceRect = null, targetRect = null } = {}) {
-    cancelVictoryWaapi();
-    Object.assign(victoryState, { active: !rig.reducedMotion, settled: Boolean(rig.reducedMotion), startMs, hasNewClipping: Boolean(hasNewClipping), sourceRect, targetRect });
-    if (!rig.reducedMotion && els.flipStamp && sourceRect && targetRect && typeof els.flipStamp.animate === 'function') {
-      const sTf = computeVictoryFlipTransform(sourceRect, targetRect, 0);
-      const eTf = computeVictoryFlipTransform(sourceRect, targetRect, 1);
+    clrWa();
+    Object.assign(vs, { a: !rig.reducedMotion, s: !!rig.reducedMotion, t0: startMs, nc: !!hasNewClipping, sr: sourceRect, tr: targetRect });
+    if (!rig.reducedMotion && el.flipStamp && sourceRect && targetRect && typeof el.flipStamp.animate === 'function') {
+      const sTf = computeVictoryFlipTransform(sourceRect, targetRect, 0), eTf = computeVictoryFlipTransform(sourceRect, targetRect, 1);
       try {
-        const anim = els.flipStamp.animate(
-          [{ transform: sTf.cssTransform, opacity: 1 }, { transform: eTf.cssTransform, opacity: 1 }],
-          { duration: UI_MOTION_TIMING.victoryFlipDurationMs, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' },
-        );
-        anim.pause(); anim.currentTime = 0; victoryState.waapiAnim = anim;
-      } catch { victoryState.waapiAnim = null; }
+        const anim = el.flipStamp.animate([{ transform: sTf.cssTransform, opacity: 1 }, { transform: eTf.cssTransform, opacity: 1 }], { duration: TM.victoryFlipDurationMs, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' });
+        anim.pause(); anim.currentTime = 0; vs.wa = anim;
+      } catch { vs.wa = null; }
     }
     scrubAt(startMs);
-    return { active: victoryState.active, startMs, flipStartMs: startMs + UI_MOTION_TIMING.victoryFlipStartMs, flipEndMs: startMs + UI_MOTION_TIMING.victoryFlipEndMs, totalMs: UI_MOTION_TIMING.victoryTotalMs };
+    return { active: vs.a, startMs, flipStartMs: startMs + TM.victoryFlipStartMs, flipEndMs: startMs + TM.victoryFlipEndMs, totalMs: TM.victoryTotalMs };
   }
 
-  function applyVictoryDom(pose, flip) {
-    const beat1 = Boolean(pose.beat1Active);
-    if (els.activeHeader) els.activeHeader.hidden = !beat1;
-    if (els.deskControls) {
-      els.deskControls.hidden = !beat1;
-      els.deskControls.style.pointerEvents = beat1 ? 'none' : '';
-      els.deskControls.style.opacity = beat1 ? '0.72' : '';
+  function applyVDom(p, fl) {
+    const b1 = !!p.beat1Active, fs = el.flipStamp, dc = el.deskControls, sr = el.solvedRibbon, rs = el.ribbonStamp, kt = el.keepsakeTray;
+    if (el.activeHeader) el.activeHeader.hidden = !b1;
+    if (dc) { dc.hidden = !b1; dc.style.pointerEvents = b1 ? 'none' : ''; dc.style.opacity = b1 ? '0.72' : ''; }
+    if (fs) {
+      if (p.flipActive && vs.sr && fl) {
+        const r = vs.sr; fs.hidden = false;
+        Object.assign(fs.style, { display: 'flex', left: `${r.left.toFixed(2)}px`, top: `${r.top.toFixed(2)}px`, width: `${r.width.toFixed(2)}px`, height: `${r.height.toFixed(2)}px`, opacity: '1', transform: fl.cssTransform });
+        fs.dataset.diagonal = fl.isDiagonal ? 'true' : 'false';
+      } else { fs.hidden = true; fs.style.display = 'none'; fs.style.transform = ''; }
     }
-    if (els.flipStamp) {
-      if (pose.flipActive && victoryState.sourceRect && flip) {
-        const sr = victoryState.sourceRect;
-        els.flipStamp.hidden = false;
-        Object.assign(els.flipStamp.style, { display: 'flex', left: `${sr.left.toFixed(2)}px`, top: `${sr.top.toFixed(2)}px`, width: `${sr.width.toFixed(2)}px`, height: `${sr.height.toFixed(2)}px`, opacity: '1', transform: flip.cssTransform });
-        els.flipStamp.dataset.diagonal = flip.isDiagonal ? 'true' : 'false';
-      } else {
-        els.flipStamp.hidden = true; els.flipStamp.style.display = 'none'; els.flipStamp.style.transform = '';
-      }
-    }
-    if (els.solvedRibbon) {
-      els.solvedRibbon.hidden = beat1;
-      els.solvedRibbon.dataset.ribbonSettled = pose.ribbonSettled ? 'true' : 'false';
-    }
-    if (els.ribbonStamp) {
-      els.ribbonStamp.style.opacity = pose.ribbonSettled ? '1' : '0';
-      els.ribbonStamp.dataset.stampVisible = pose.ribbonSettled ? 'true' : 'false';
-    }
-    if (els.keepsakeTray) {
-      els.keepsakeTray.hidden = beat1;
-      els.keepsakeTray.style.opacity = String(pose.keepsakeAlpha);
-      els.keepsakeTray.style.transform = pose.keepsakeAlpha < 1 ? `translate3d(0,${((1 - pose.keepsakeAlpha) * 10).toFixed(2)}px,0)` : '';
-    }
-    if (els.beat2Card) {
-      const pct = Math.max(0, Math.min(100, (1 - pose.beat2ClipProgress) * 100));
-      els.beat2Card.style.clipPath = pct > 0.1 ? `inset(0% ${pct.toFixed(1)}% 0% 0%)` : '';
-    }
-    if (els.beat3Row) els.beat3Row.style.opacity = String(pose.beat3Alpha);
+    if (sr) { sr.hidden = b1; sr.dataset.ribbonSettled = p.ribbonSettled ? 'true' : 'false'; }
+    if (rs) { rs.style.opacity = p.ribbonSettled ? '1' : '0'; rs.dataset.stampVisible = p.ribbonSettled ? 'true' : 'false'; }
+    if (kt) { kt.hidden = b1; kt.style.opacity = `${p.keepsakeAlpha}`; kt.style.transform = p.keepsakeAlpha < 1 ? `translate3d(0,${((1 - p.keepsakeAlpha) * 10).toFixed(2)}px,0)` : ''; }
+    if (el.beat2Card) { const pct = Math.max(0, Math.min(100, (1 - p.beat2ClipProgress) * 100)); el.beat2Card.style.clipPath = pct > .1 ? `inset(0% ${pct.toFixed(1)}% 0% 0%)` : ''; }
+    if (el.beat3Row) el.beat3Row.style.opacity = `${p.beat3Alpha}`;
   }
 
   function scrubAt(clockMs = rig.animClockMs) {
-    const t = Math.max(0, Number(clockMs) || 0);
-    if (coverState.active) {
-      const cp = evalCoverFoldPose(t - coverState.startMs, rig.reducedMotion);
-      if (els.cover) { els.cover.style.transform = cp.done ? '' : `translate3d(0,${cp.translateY.toFixed(2)}px,0)`; els.cover.style.opacity = cp.done ? '' : String(cp.opacity); }
-      if (cp.done) coverState.active = false;
+    const t = Math.max(0, +clockMs || 0);
+    if (cs.a) {
+      const cp = evalCoverFoldPose(t - cs.t0, rig.reducedMotion);
+      if (el.cover) { el.cover.style.transform = cp.done ? '' : `translate3d(0,${cp.translateY.toFixed(2)}px,0)`; el.cover.style.opacity = cp.done ? '' : `${cp.opacity}`; }
+      if (cp.done) cs.a = false;
     }
-    if (pauseState.active) {
-      const pp = evalPauseCurtainPose(t - pauseState.startMs, rig.reducedMotion, pauseState.instant);
-      if (els.pauseCurtain) { els.pauseCurtain.style.clipPath = `inset(0% 0% ${pp.bottomInsetPct.toFixed(2)}% 0%)`; els.pauseCurtain.style.opacity = '1'; }
-      if (pp.done) pauseState.active = false;
+    if (ps.a) {
+      const pp = evalPauseCurtainPose(t - ps.t0, rig.reducedMotion, ps.i);
+      if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = `inset(0% 0% ${pp.bottomInsetPct.toFixed(2)}% 0%)`; el.pauseCurtain.style.opacity = '1'; }
+      if (pp.done) ps.a = false;
     }
-    if (pullChainState.active) {
-      const tp = evalPullChainTugPose(t - pullChainState.startMs, rig.reducedMotion);
-      if (tp.done) clearPullChain();
-      else for (const icon of els.lampIcons) if (icon?.style) icon.style.transform = `translate3d(0,${tp.translateY.toFixed(2)}px,0)`;
+    if (pc.a) {
+      const tp = evalPullChainTugPose(t - pc.t0, rig.reducedMotion);
+      if (tp.done) clrPc();
+      else for (const ic of el.lampIcons) if (ic?.style) ic.style.transform = `translate3d(0,${tp.translateY.toFixed(2)}px,0)`;
     }
-    if (victoryState.active || victoryState.startMs >= 0) {
-      const elapsed = Math.max(0, t - victoryState.startMs);
-      const pose = evalVictoryUiPose(victoryState.settled ? UI_MOTION_TIMING.victoryTotalMs : elapsed, rig.reducedMotion || victoryState.settled, victoryState.hasNewClipping);
-      const flip = (!victoryState.settled && victoryState.sourceRect && victoryState.targetRect)
-        ? computeVictoryFlipTransform(victoryState.sourceRect, victoryState.targetRect, pose.flipProgress)
-        : null;
-      if (victoryState.waapiAnim && pose.flipActive) {
-        try { victoryState.waapiAnim.currentTime = Math.max(0, Math.min(UI_MOTION_TIMING.victoryFlipDurationMs, elapsed - UI_MOTION_TIMING.victoryFlipStartMs)); } catch {}
-      }
-      victoryState.lastPose = pose; victoryState.lastFlip = flip;
-      applyVictoryDom(pose, flip);
-      if (pose.done) { victoryState.active = false; victoryState.settled = true; cancelVictoryWaapi(); }
+    if (vs.a || vs.t0 >= 0) {
+      const elMs = Math.round(Math.max(0, t - vs.t0) * 1000) / 1000;
+      const p = evalVictoryUiPose(vs.s ? TM.victoryTotalMs : elMs, rig.reducedMotion || vs.s, vs.nc);
+      const fl = (!vs.s && vs.sr && vs.tr) ? computeVictoryFlipTransform(vs.sr, vs.tr, p.flipProgress) : null;
+      if (vs.wa && p.flipActive) try { vs.wa.currentTime = Math.max(0, Math.min(TM.victoryFlipDurationMs, elMs - TM.victoryFlipStartMs)); } catch {}
+      vs.lp = p; vs.lf = fl; applyVDom(p, fl);
+      if (p.done) { vs.a = false; vs.s = true; clrWa(); }
     }
     return getState();
   }
 
   function flushUiMotion(reason = 'barrier') {
-    flushCount += 1; lastFlushReason = reason;
-    clearPendingMicros();
-    coverState.active = pauseState.active = false;
-    clearPullChain();
-    if (els.cover) { els.cover.style.transform = ''; els.cover.style.opacity = ''; }
-    if (els.pauseCurtain) { els.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; els.pauseCurtain.style.opacity = '1'; }
-
-    const isReset = reason === 'newGame' || reason === 'editionSwitch' || reason === 'setState' || reason === 'dispose';
-    if (isReset) {
-      cancelVictoryWaapi();
-      Object.assign(victoryState, { active: false, settled: false, startMs: -1, lastPose: null, lastFlip: null });
-      if (els.flipStamp) { els.flipStamp.hidden = true; els.flipStamp.style.display = 'none'; els.flipStamp.style.transform = ''; }
-      if (els.deskControls) { els.deskControls.style.pointerEvents = ''; els.deskControls.style.opacity = ''; }
-    } else if (victoryState.active || victoryState.startMs >= 0) {
-      cancelVictoryWaapi(); victoryState.active = false; victoryState.settled = true;
-      victoryState.lastPose = evalVictoryUiPose(UI_MOTION_TIMING.victoryTotalMs, true, victoryState.hasNewClipping);
-      applyVictoryDom(victoryState.lastPose, null);
+    fCnt += 1; lFR = reason; clrPm(); cs.a = ps.a = false; clrPc();
+    if (el.cover) { el.cover.style.transform = ''; el.cover.style.opacity = ''; }
+    if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; el.pauseCurtain.style.opacity = '1'; }
+    if (reason === 'newGame' || reason === 'editionSwitch' || reason === 'setState' || reason === 'dispose') {
+      clrWa(); Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
+      if (el.flipStamp) { el.flipStamp.hidden = true; el.flipStamp.style.display = 'none'; el.flipStamp.style.transform = ''; }
+      if (el.deskControls) { el.deskControls.style.pointerEvents = ''; el.deskControls.style.opacity = ''; }
+    } else if (vs.a || vs.t0 >= 0) {
+      clrWa(); vs.a = false; vs.s = true; vs.lp = evalVictoryUiPose(TM.victoryTotalMs, true, vs.nc); applyVDom(vs.lp, null);
     }
-
-    if (doc?.documentElement) {
-      doc.documentElement.classList.add('l0-flush');
-      if (typeof win?.requestAnimationFrame === 'function') {
-        if (flushRafId !== null && typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(flushRafId);
-        flushRafId = win.requestAnimationFrame(() => { flushRafId = null; doc.documentElement.classList.remove('l0-flush'); });
-      } else {
-        doc.documentElement.classList.remove('l0-flush');
+    const de = doc?.documentElement;
+    if (de) {
+      if (fRaf !== null && typeof win?.cancelAnimationFrame === 'function') { win.cancelAnimationFrame(fRaf); fRaf = null; }
+      if (reason === 'dispose') de.classList.remove('l0-flush');
+      else {
+        de.classList.add('l0-flush');
+        if (typeof win?.requestAnimationFrame === 'function') fRaf = win.requestAnimationFrame(() => { fRaf = null; de.classList.remove('l0-flush'); });
+        else de.classList.remove('l0-flush');
       }
     }
-    return { flushed: true, reason, flushCount };
+    return { flushed: true, reason, flushCount: fCnt };
   }
 
-  const isIdle = () => !(coverState.active || pauseState.active || pullChainState.active || victoryState.active || pendingMicros.size > 0);
+  const isIdle = () => !(cs.a || ps.a || pc.a || vs.a || pm.size > 0);
 
   function getVictoryFlipState(clockMs = rig.animClockMs) {
-    if (victoryState.startMs < 0) return { active: false, activeStampOwner: 'none', flipActive: false, ribbonSettled: false, flip: null };
-    const elapsed = Math.max(0, clockMs - victoryState.startMs);
-    const pose = evalVictoryUiPose(elapsed, rig.reducedMotion, victoryState.hasNewClipping);
-    const flip = (victoryState.sourceRect && victoryState.targetRect)
-      ? computeVictoryFlipTransform(victoryState.sourceRect, victoryState.targetRect, pose.flipProgress)
-      : victoryState.lastFlip;
-    return { active: victoryState.active, elapsedMs: elapsed, ...pose, sourceRect: victoryState.sourceRect, targetRect: victoryState.targetRect, flip };
+    if (vs.t0 < 0) return { active: false, activeStampOwner: 'none', flipActive: false, ribbonSettled: false, flip: null };
+    const elMs = Math.round(Math.max(0, clockMs - vs.t0) * 1000) / 1000, p = evalVictoryUiPose(elMs, rig.reducedMotion, vs.nc);
+    const fl = (vs.sr && vs.tr) ? computeVictoryFlipTransform(vs.sr, vs.tr, p.flipProgress) : vs.lf;
+    return { active: vs.a, elapsedMs: elMs, ...p, sourceRect: vs.sr, targetRect: vs.tr, flip: fl };
   }
 
-  const getState = () => ({
-    idle: isIdle(), coverActive: coverState.active, pauseActive: pauseState.active,
-    pullChainActive: pullChainState.active, victoryActive: victoryState.active,
-    pendingMicroCount: pendingMicros.size, flushCount, lastFlushReason,
-    victoryPose: victoryState.lastPose, victoryFlip: victoryState.lastFlip,
-  });
-
-  function dispose() {
-    if (flushRafId !== null && typeof win?.cancelAnimationFrame === 'function') { win.cancelAnimationFrame(flushRafId); flushRafId = null; }
-    flushUiMotion('dispose');
-  }
+  const getState = () => ({ idle: isIdle(), coverActive: cs.a, pauseActive: ps.a, pullChainActive: pc.a, victoryActive: vs.a, pendingMicroCount: pm.size, flushCount: fCnt, lastFlushReason: lFR, victoryPose: vs.lp, victoryFlip: vs.lf });
 
   return {
     bindElements, applyRootMotionAttrs, trackMicroTransition, startCoverFold, startPauseCurtain,
     triggerPullChainTug, startVictoryCeremony,
-    setVictoryRects(src, dst) { if (src) victoryState.sourceRect = src; if (dst) victoryState.targetRect = dst; },
-    scrubAt, flushUiMotion, isIdle, getVictoryFlipState, getState, dispose,
+    setVictoryRects(sr, tr) { if (sr) vs.sr = sr; if (tr) vs.tr = tr; },
+    scrubAt, flushUiMotion, isIdle, getVictoryFlipState, getState,
+    dispose() { flushUiMotion('dispose'); },
   };
 }

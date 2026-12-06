@@ -1107,13 +1107,22 @@ function buildProofNotes(s, manualNotes, pureNewsprint) {
   return { overlayNotes, seedProofNotes, willSeedNotes };
 }
 
-export function getSmartHint({ grid, manualNotes = null, hintEliminatedMask = null, mode = 'classic', pureNewsprint = false, maxTier = 4 }) {
+export function getSmartHint({ grid, manualNotes = null, hintEliminatedMask = null, mode = 'classic', pureNewsprint = false, maxTier = 4, isIntroSeed = false }) {
   let emp = 0;
   for (let i = 0; i < N; i++) if (!(grid[i] | 0)) emp++;
   const contra = detectObservableContradictions(grid, mode, hintEliminatedMask);
   if (contra) return contra;
   if (!emp) return { kind: 'stage0', stage0Kind: 'already_solved', isContradiction: false, cleanInkSafe: true, cells: [], houses: [], summary: 'All 81 squares are filled without visible clashes.', detail: 'Edition complete.' };
-  const s = findNextStep(grid, mode, hintEliminatedMask, maxTier);
+  let s = null;
+  if (isIntroSeed && isVeinMode(mode) && (grid[40] | 0) === 0) {
+    let vEmp = -1, vCnt = 0, vUsed = 0;
+    for (let k = 0; k < 9; k++) { const c = MA[k], v = grid[c] | 0; if (!v) { vEmp = c; vCnt++; } else vUsed |= B[v]; }
+    const rem = M & ~vUsed;
+    if (vCnt === 1 && vEmp === 40 && PC[rem] === 1 && (hCand[40] & rem)) {
+      s = buildStep('full_house_vein', [VH], [40], [{ cell: 40, digit: LD[rem] }], []);
+    }
+  }
+  if (!s) s = findNextStep(grid, mode, hintEliminatedMask, maxTier);
   const stale = (!s && pureNewsprint) ? null : detectStaleManualNotes(grid, manualNotes, mode, hintEliminatedMask, s, pureNewsprint);
   if (stale) return stale;
   if (!s) return { kind: 'stage0', stage0Kind: 'no_logical_step', isContradiction: false, cleanInkSafe: true, suggestProofread: true, actions: ['proofread_board', 'dismiss'], cells: [], houses: [], summary: 'No forward human-logic step found on this board state.', detail: 'Use Editorial Proofread (Check) if you suspect an earlier unspotted mistake.' };

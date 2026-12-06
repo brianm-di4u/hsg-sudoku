@@ -53,7 +53,7 @@ test('W6-S4-11: live repo passes all 4 WF-6 CI gates under pure-Node check-pipel
   assert.equal(res.telemetry.vendor.mastheadFontStyle, 'hybrid', 'OD-W1-01: manifest.mastheadFontStyle must be hybrid');
 
   // Gate 1: opaquePaperInteriorPx === 0 on transparent woodcuts + <=3584 KB WebPs (OD-W5-01) + 0 vendor/*.woff2
-  assert.equal(res.telemetry.assets.manifestAssetCount, 24);
+  assert.equal(res.telemetry.assets.manifestAssetCount, 25);
   assert.equal(res.telemetry.assets.woodcutCount, 2);
   assert.equal(res.telemetry.assets.woodcutOpaquePaperMax, 0);
   assert.ok(res.telemetry.assets.webpTotalBytes > 0 && res.telemetry.assets.webpTotalBytes <= BUDGETS.webpTotalHardBytes);
@@ -217,6 +217,41 @@ test('W6-S6-02 (CD-WF6-35): balanced-brace CSS & Canvas regression guards reject
     fs.writeFileSync(cssPath, validCss);
     fs.writeFileSync(cvPath, 'function drawMAlphaRimOnCtx(ctx) { ctx.strokeStyle = "#8A6D3B"; }\n');
     assert.ok(runPipelineChecks(dir).failures.some((f) => f.includes('W6-S4-04') && f.includes('#8A6D3B')));
+
+    // 7. W6-S6-01: Out-of-sync art-src/fonts/bundle.json -> vendor/masthead-font.css & vendor/OFL.txt MUST FAIL
+    fs.writeFileSync(cvPath, validCv);
+    fs.mkdirSync(path.join(dir, 'art-src/fonts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'vendor'), { recursive: true });
+    const fakeWoff2 = Buffer.concat([Buffer.from('wOF2', 'ascii'), Buffer.from([1, 2, 3, 4])]);
+    fs.writeFileSync(path.join(dir, 'art-src/fonts/test.woff2'), fakeWoff2);
+    fs.writeFileSync(path.join(dir, 'art-src/fonts/OFL-Test.txt'), 'SIL OFL 1.1 Test License\n');
+    fs.writeFileSync(
+      path.join(dir, 'art-src/fonts/bundle.json'),
+      `${JSON.stringify({
+        decision: 'OQ-WF6-R3-02',
+        faces: [{ family: 'Test Serif', weight: 700, style: 'normal', display: 'swap', file: 'test.woff2' }],
+        licenses: [{ family: 'Test Serif', file: 'OFL-Test.txt' }],
+      }, null, 2)}\n`,
+    );
+    fs.writeFileSync(path.join(dir, 'vendor/masthead-font.css'), '/* stale css */\n');
+    fs.writeFileSync(path.join(dir, 'vendor/OFL.txt'), 'stale license\n');
+    const rFontDrift = runPipelineChecks(dir);
+    assert.equal(rFontDrift.ok, false, 'Out-of-sync bundle.json must fail check-pipeline');
+    assert.ok(rFontDrift.failures.some((f) => f.includes('W6-S6-01') && f.includes('vendor/masthead-font.css is out of sync')));
+    assert.ok(rFontDrift.failures.some((f) => f.includes('W6-S6-01') && f.includes('vendor/OFL.txt is out of sync')));
+
+    // Clean up font drift fixture and test W6-S1-01 / CD-WF3-05 PROMPTS.md masthead constraints
+    fs.rmSync(path.join(dir, 'art-src/fonts'), { recursive: true, force: true });
+    fs.rmSync(path.join(dir, 'vendor'), { recursive: true, force: true });
+    fs.writeFileSync(
+      path.join(dir, 'art-src/PROMPTS.md'),
+      '# Prompts\n### `masthead-engraving`\nBathhouse Row engraving with generic skyline.\n### `veranda-table`\nPlanks.\n',
+    );
+    const rPrompts = runPipelineChecks(dir);
+    assert.equal(rPrompts.ok, false, 'Missing CD-WF3-05 negative constraints in PROMPTS.md must fail');
+    assert.ok(rPrompts.failures.some((f) => f.includes('CD-WF3-05') && f.includes('Mountain Tower')));
+    assert.ok(rPrompts.failures.some((f) => f.includes('CD-WF3-05') && f.includes('Medical Arts')));
+    assert.ok(rPrompts.failures.some((f) => f.includes('CD-WF3-05') && f.includes('Quapaw')));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

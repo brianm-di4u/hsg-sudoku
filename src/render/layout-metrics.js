@@ -152,8 +152,12 @@ export function computeBoardLayoutMetrics(input = {}) {
     emergencyNarrowHeader = viewportWidth < 356;
     const sideMargin = 2;
     let verticalGaps = 16;
-    if (viewportHeight >= 740) {
-      // >=740px: 48px header (0px mini-masthead per CD-WF5-04) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px.
+    if (viewportHeight >= 800) {
+      // >=800px: 48px header + 174px art=1 controls (two 50px ergonomic digit rows, W6-S1-04) + 18px exact folio/body/rail gaps = 240px.
+      controlsHeightPx = 174;
+      verticalGaps = 14 + Math.max(0, 4 - safeBottom);
+    } else if (viewportHeight >= 740) {
+      // 740-799px: 48px header (0px mini-masthead per CD-WF5-04) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px.
       controlsHeightPx = 166;
       verticalGaps = 16 + 2 + Math.max(0, 6 - safeBottom);
     } else if (viewportHeight >= 680) {

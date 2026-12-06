@@ -1,6 +1,6 @@
 {
   "version": 4,
-  "decision": "OD-W5-01+OQ-WF6-R3-01+OQ-WF6-R5-01",
+  "decision": "OD-W5-01+OQ-WF6-R3-01+OQ-WF6-R5-01+OQ-WF6-R7-01",
   "quality": 0.84,
   "items": [
     {
@@ -12,8 +12,20 @@
       "fit": "cover",
       "quality": 0.84,
       "source": "painted-plate",
-      "theme": "both",
-      "role": "Cover Backdrop (Day/Night)"
+      "theme": "day",
+      "role": "Cover Backdrop (Daylight)"
+    },
+    {
+      "name": "cover-hero-night",
+      "src": "painted/cover-hero-night.jpg",
+      "file": "cover-hero-night.webp",
+      "w": 1440,
+      "h": 810,
+      "fit": "cover",
+      "quality": 0.82,
+      "source": "painted-plate",
+      "theme": "night",
+      "role": "Cover Backdrop (Night Lamp Twilight)"
     },
     {
       "name": "veranda-table",

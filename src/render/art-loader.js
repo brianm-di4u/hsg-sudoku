@@ -48,7 +48,7 @@ const canLoadTableLayer = (themeMatch, key, { theme, viewportWidth, forcedColors
 export const shouldLoadVeranda = (opts = {}) => canLoadTableLayer('daylight', 'veranda-table', opts);
 export const shouldLoadNightTable = (opts = {}) => canLoadTableLayer('night_lamp', 'table-walnut-night', opts);
 export const shouldLoadCoverHero = ({ screen, forcedColors = false, artDisabled = false, manifest = null } = {}) =>
-  !artDisabled && !forcedColors && screen === 'cover' && typeof manifest?.['cover-hero']?.file === 'string';
+  !artDisabled && !forcedColors && screen === 'cover' && Boolean(typeof manifest?.['cover-hero']?.file === 'string' || typeof manifest?.['cover-hero-night']?.file === 'string');
 export const buildBeatFallbackSvg = (beatNum) =>
   `<svg class="icon clip-fallback-svg" aria-hidden="true"><use href="#${BEAT_FALLBACK_ICONS[beatNum] || 'ic-vein-9dot'}"/></svg>`;
 
@@ -81,10 +81,18 @@ export function createArtLoader({
     return typeof file === 'string' && SAFE_ASSET_FILE.test(file) ? `${assetBase}${file}` : null;
   };
   const isLoaded = (key) => cache.get(key)?.status === 'loaded';
+  const setImgSrc = (el, src) => {
+    if (!el || !src) return;
+    const cur = typeof el.getAttribute === 'function' ? el.getAttribute('src') : el.src;
+    if (cur !== src) {
+      el.src = src;
+      if (typeof el.getAttribute === 'function' && el.getAttribute('src') !== src) el.setAttribute?.('src', src);
+    }
+  };
   const makeImg = (cls, src, id = '', alt = '') => {
     const img = doc.createElement('img');
     if (id) img.id = id;
-    img.className = cls; img.alt = alt; img.decoding = 'async'; img.src = src;
+    img.className = cls; img.alt = alt; img.decoding = 'async'; setImgSrc(img, src);
     if (!alt) img.setAttribute('aria-hidden', 'true');
     return img;
   };
@@ -180,13 +188,14 @@ export function createArtLoader({
   }
 
   const resolveCoverKey = (theme) => (theme === 'night_lamp' && resolveSrc('masthead-engraving-night') ? 'masthead-engraving-night' : 'masthead-engraving');
+  const resolveCoverHeroKey = (theme) => (theme === 'night_lamp' && resolveSrc('cover-hero-night') ? 'cover-hero-night' : 'cover-hero');
 
   function applyCoverEngravingSrc(img, theme) {
     if (!img || artDisabled || lastTabletop.forcedColors) return;
     const targetKey = resolveCoverKey(theme);
     decodeAsset(targetKey, false).then((src) => {
       if (!src || artDisabled || lastTabletop.forcedColors) return;
-      if (targetKey === resolveCoverKey(lastTabletop.theme) && img.src !== src) img.src = src;
+      if (targetKey === resolveCoverKey(lastTabletop.theme)) setImgSrc(img, src);
     });
   }
 
@@ -203,7 +212,7 @@ export function createArtLoader({
     return decodeAsset(targetKey, true).then((src) => {
       if (!src || artDisabled || !doc) { svg?.removeAttribute?.('hidden'); return false; }
       const img = prev || slotEl.appendChild(makeImg('woodcut-img cover-engraving-img', src, 'cover-engraving-img'));
-      img.src = src; img.hidden = false; svg?.setAttribute?.('hidden', '');
+      setImgSrc(img, src); img.hidden = false; svg?.setAttribute?.('hidden', '');
       if (lastTabletop.screen !== 'desk' && resolveCoverKey(lastTabletop.theme) !== targetKey) applyCoverEngravingSrc(img, lastTabletop.theme);
       return true;
     });
@@ -219,23 +228,24 @@ export function createArtLoader({
     }
     const shell = doc?.getElementById?.('app-shell') || doc?.body;
     if (!layer && shell) layer = shell.insertBefore(makeImg(cls, src, id), shell.firstChild || null);
-    else if (layer) { layer.src = src; layer.hidden = false; }
+    else if (layer) { setImgSrc(layer, src); layer.hidden = false; }
     if (isNight) nightTableActive = true; else verandaActive = true;
     return true;
   }
   const setVerandaVisible = (show, src = '') => setTableLayerVisible('veranda-table-layer', 'veranda-table-img', show, src);
   const setNightTableVisible = (show, src = '') => setTableLayerVisible('night-table-layer', 'veranda-table-img night-table-img', show, src);
 
-  function setCoverHeroVisible(show, src = '') {
+  function setCoverHeroVisible(show, src = '', isNightHero = false) {
     let layer = doc?.getElementById?.('cover-hero-layer');
     const scrim = doc?.getElementById?.('cover-hero-scrim');
+    if (root?.dataset) root.dataset.heroNight = (show && isNightHero) ? 'true' : 'false';
     if (!show) { if (layer) layer.hidden = true; if (scrim) scrim.hidden = true; coverHeroActive = false; return false; }
     if (layer) {
-      if (layer.tagName === 'IMG') { layer.src = src; layer.hidden = false; }
+      if (layer.tagName === 'IMG') { setImgSrc(layer, src); layer.hidden = false; }
       else {
         let img = layer.querySelector?.('img');
         if (!img && doc) img = layer.appendChild(makeImg('cover-hero-img', src));
-        if (img) { img.src = src; img.hidden = false; }
+        if (img) { setImgSrc(img, src); img.hidden = false; }
         layer.hidden = false;
       }
     } else {
@@ -305,12 +315,12 @@ export function createArtLoader({
         }
         if (lastAllowedPropIds && !lastAllowedPropIds.has(id)) { el.hidden = true; return false; }
         if (el.tagName === 'IMG') {
-          if (el.src !== src) el.src = src;
+          setImgSrc(el, src);
           el.decoding = 'async'; el.setAttribute?.('aria-hidden', 'true'); el.hidden = false;
         } else {
           let img = el.querySelector?.('img');
           if (!img && d.createElement) img = el.appendChild(makeImg(cls, src));
-          if (img && img.src !== src) img.src = src;
+          setImgSrc(img, src);
           el.hidden = false;
         }
         setPropFallbackHidden(d, el, binding, true);
@@ -345,10 +355,11 @@ export function createArtLoader({
 
     if (shouldLoadCoverHero({ screen: resolvedScreen, forcedColors: lastTabletop.forcedColors, artDisabled, manifest })) {
       setVerandaVisible(false); setNightTableVisible(false);
-      return decodeAsset('cover-hero', !!isBoot).then((src) =>
-        src && doc && shouldLoadCoverHero({ ...lastTabletop, artDisabled, manifest })
-          ? setCoverHeroVisible(true, src)
-          : setCoverHeroVisible(false));
+      const heroKey = resolveCoverHeroKey(theme);
+      return decodeAsset(heroKey, !!isBoot).then((src) =>
+        src && doc && shouldLoadCoverHero({ ...lastTabletop, artDisabled, manifest }) && heroKey === resolveCoverHeroKey(lastTabletop.theme)
+          ? setCoverHeroVisible(true, src, heroKey === 'cover-hero-night')
+          : (shouldLoadCoverHero({ ...lastTabletop, artDisabled, manifest }) ? coverHeroActive : setCoverHeroVisible(false)));
     }
 
     setCoverHeroVisible(false);
@@ -403,7 +414,7 @@ export function createArtLoader({
     coverLoaded: isLoaded('masthead-engraving') || isLoaded('masthead-engraving-night'),
     verandaRequested: cache.has('veranda-table'), verandaLoaded: isLoaded('veranda-table'),
     nightTableRequested: cache.has('table-walnut-night'), nightTableLoaded: isLoaded('table-walnut-night'),
-    coverHeroRequested: cache.has('cover-hero'), coverHeroLoaded: isLoaded('cover-hero'),
+    coverHeroRequested: cache.has('cover-hero') || cache.has('cover-hero-night'), coverHeroLoaded: isLoaded('cover-hero') || isLoaded('cover-hero-night'),
     loadedIds: [...cache.keys()].filter(isLoaded),
     initialArtSettled: isInitialArtSettled(),
   });

@@ -1671,3 +1671,196 @@ test('W6-S6-03 (CD-WF6-35): Desk Night-Lamp toggle fetches 0 B masthead-engravin
   assert.equal(lateSettled, true);
   loader.destroy();
 });
+
+// ============================================================================
+// Wave-9 Track B Regressions: W6-S5-05 (Rung-4 / Vein 9/9 Choreography),
+//   W6-S2-05 (Stage-1 House Perimeters & CD-WF4-06), W6-S5-02 (Stage-2 Focus),
+//   and W6-S6-06 (Memoized resolveColors)
+// ============================================================================
+
+test('W6-S5-05: Rung-4 traces M_ALPHA_CELLS_SORTED north-to-south with (4,4) hold; Vein 9/9 blooms concentrically from (4,4)', () => {
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', reducedMotion: false, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+  const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(m62);
+  engine.setBoardState(makeBoardState({ mode: 'vein', selectedCell: -1 }));
+
+  const findStrokedVeinCells = (ops) => {
+    const hit = new Set();
+    const c = m62.cellCss;
+    for (const op of ops) {
+      if (op.op !== 'moveTo') continue;
+      for (const idx of M_ALPHA_CELLS_SORTED) {
+        const ox = m62.colX[CELL_COL[idx]], oy = m62.rowY[CELL_ROW[idx]];
+        if (op.x >= ox && op.x <= ox + c && op.y >= oy && op.y <= oy + c) hit.add(idx);
+      }
+    }
+    return hit;
+  };
+
+  // 1. Rung-4 Primer sweep: north-to-south sequential trace with subtle (4,4) center hold
+  engine.triggerSweep('rung4', 27, 1000, { noStartLoop: true });
+  // Early p = 0.08 (37 ms): north cells (1,1)=10 & (1,5)=14 lit; center (4,4)=40 & south (7,7)=70 NOT lit yet
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(1037);
+  const rung4Early = findStrokedVeinCells(engine.boardCanvas._ctx.ops);
+  assert.equal(rung4Early.has(10), true, 'Rung-4 early frame must light north cell (1,1)');
+  assert.equal(rung4Early.has(40), false, 'Rung-4 early frame must NOT start concentrically at (4,4)');
+  assert.equal(rung4Early.has(70), false, 'Rung-4 early frame must NOT light south cell (7,7) yet');
+
+  // Late p = 0.86 (396 ms): north (1,1)=10 has faded, while (4,4) subtle hold AND south (7,7)=70 remain active
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(1396);
+  const rung4Late = findStrokedVeinCells(engine.boardCanvas._ctx.ops);
+  assert.equal(rung4Late.has(10), false, 'Rung-4 late frame north cell (1,1) has completed');
+  assert.equal(rung4Late.has(40), true, 'Rung-4 late frame retains subtle (4,4) center hold');
+  assert.equal(rung4Late.has(70), true, 'Rung-4 late frame reaches south cell (7,7)');
+
+  // 2. Vein 9/9 completion ripple: concentric outward bloom from center hub (4,4) -> Ring 1 -> Ring 2
+  engine.cancelSweep('rung4');
+  engine.triggerSweep('vein9', 27, 2000, { noStartLoop: true });
+  // Early p = 0.08 (37 ms): ONLY Ring 0 center hub (4,4)=40 blooms!
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(2037);
+  const vein9Early = findStrokedVeinCells(engine.boardCanvas._ctx.ops);
+  assert.deepEqual([...vein9Early], [40], 'Vein 9/9 early frame must bloom ONLY from center hub (4,4)');
+
+  // Mid p = 0.25 (115 ms): Ring 0 [40] + Ring 1 [33, 47, 14, 66] active; Ring 2 [25, 55, 10, 70] not yet active
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(2115);
+  const vein9Mid = findStrokedVeinCells(engine.boardCanvas._ctx.ops);
+  for (const idx of [40, 33, 47, 14, 66]) assert.equal(vein9Mid.has(idx), true, `Vein 9/9 mid frame lights Ring 0/1 cell ${idx}`);
+  for (const idx of [25, 55, 10, 70]) assert.equal(vein9Mid.has(idx), false, `Vein 9/9 mid frame holds Ring 2 cell ${idx} until outer ring window`);
+
+  // Outer p = 0.65 (299 ms): Ring 0 [40] done; Ring 2 outer corners [25, 55, 10, 70] blooming outward
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(2299);
+  const vein9Outer = findStrokedVeinCells(engine.boardCanvas._ctx.ops);
+  assert.equal(vein9Outer.has(40), false, 'Vein 9/9 outer frame has completed Ring 0 hub');
+  for (const idx of [25, 55, 10, 70]) assert.equal(vein9Outer.has(idx), true, `Vein 9/9 outer frame blooms Ring 2 cell ${idx}`);
+
+  engine.dispose();
+});
+
+test('W6-S2-05 (CD-WF6-38, CD-WF4-06): Stage-1 renders 1.5px hintColor Classic house perimeters & Channel-4 veinFocus for h===27 (0 violet on Vein, HCM Highlight parity)', () => {
+  const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  const c = m62.cellCss;
+
+  for (const theme of ['daylight', 'night_lamp']) {
+    const harness = createMockCanvasHarness();
+    const rig = createRigContext({ theme, highContrast: false, forcedColors: false, animClockMs: 0 });
+    const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+    engine.setLayout(m62);
+
+    const hintCol = PALETTES[theme].foregrounds.smart_hint_proof;
+    const veinFocusCol = PALETTES[theme].accents.m_alpha_vein_focus;
+
+    // 1. Classic Row (h=3), Col (h=11), Box (h=22): exact 1.5px inset outer perimeter in colors.hintColor (zero cell spoofing)
+    const classicCases = [
+      { h: 3, x: m62.colX[0] + 0.75, y: m62.rowY[3] + 0.75, w: (m62.colX[9] - m62.colX[0]) - 1.5, hh: c - 1.5 },
+      { h: 11, x: m62.colX[2] + 0.75, y: m62.rowY[0] + 0.75, w: c - 1.5, hh: (m62.rowY[9] - m62.rowY[0]) - 1.5 },
+      { h: 22, x: m62.colX[3] + 0.75, y: m62.rowY[3] + 0.75, w: (m62.colX[5] + c - m62.colX[3]) - 1.5, hh: (m62.rowY[5] + c - m62.rowY[3]) - 1.5 },
+    ];
+    for (const tc of classicCases) {
+      engine.boardCanvas._ctx.ops.length = 0;
+      engine.setBoardState(makeBoardState({
+        mode: 'vein',
+        selectedCell: -1,
+        activeHint: { stage: 1, houses: [tc.h], targetCells: [40], proofCells: [40] },
+      }));
+      const hintStrokes = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'stroke' && o.strokeStyle === hintCol);
+      assert.equal(hintStrokes.length, 1, `${theme} h=${tc.h}: Stage-1 draws 1 batched 1.5px hintColor perimeter stroke`);
+      assert.equal(hintStrokes[0].lineWidth, 1.5, `${theme} h=${tc.h}: Stage-1 perimeter lineWidth === 1.5px`);
+      const perimRect = engine.boardCanvas._ctx.ops.find(
+        (o) => o.op === 'rect' && Math.abs(o.x - tc.x) < 1e-6 && Math.abs(o.y - tc.y) < 1e-6 && Math.abs(o.w - tc.w) < 1e-6 && Math.abs(o.h - tc.hh) < 1e-6,
+      );
+      assert.ok(perimRect, `${theme} h=${tc.h}: Stage-1 perimeter rect must stay strictly inset 0.75px inside house boundary`);
+      // Verify Stage-1 NEVER draws Stage-2 individual cell [ ] brackets
+      const bracketLines = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'lineTo');
+      assert.equal(bracketLines.length, 0, `${theme} h=${tc.h}: Stage-1 must not spoil individual cells with [ ] brackets`);
+    }
+
+    // 2. Thermal Vein (h===27): STRICTLY ZERO violet hintColor strokes; Channel-4 boosted veinFocus composite chamfered octagons!
+    engine.boardCanvas._ctx.ops.length = 0;
+    engine.setBoardState(makeBoardState({
+      mode: 'vein',
+      selectedCell: -1,
+      activeHint: { stage: 1, houses: [27], targetCells: [40], proofCells: [40] },
+    }));
+    const violetStrokes = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'stroke' && o.strokeStyle === hintCol);
+    assert.equal(violetStrokes.length, 0, `${theme} CD-WF4-06: Stage-1 h===27 MUST draw ZERO violet overpaint on Vein cells`);
+    const veinStrokes = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'stroke' && o.strokeStyle === veinFocusCol);
+    assert.equal(veinStrokes.length, 1, `${theme} h===27: Stage-1 strokes composite Vein perimeter in Channel-4 veinFocus (${veinFocusCol})`);
+    const hubPocketFill = engine.boardCanvas._ctx.ops.find((o) => o.op === 'fill' && o.fillStyle === veinFocusCol);
+    assert.ok(hubPocketFill, `${theme} h===27: Stage-1 reinforces (4,4) hub corner pockets in Channel-4 veinFocus`);
+
+    // 3. Windows High Contrast Mode (forcedColorsPalette): BOTH Classic and Vein Stage-1 perimeters map cleanly to OS Highlight
+    const OS_HIGHLIGHT = '#ffff00';
+    rig.forcedColors = true;
+    engine.setForcedColorsPalette({
+      cell_bg: '#000000', cell_hint_spot: '#000000', cell_hint_dim: '#000000',
+      smart_hint_proof: OS_HIGHLIGHT, m_alpha_vein_focus: OS_HIGHLIGHT, m_alpha_vein: '#ffffff',
+    });
+    engine.boardCanvas._ctx.ops.length = 0;
+    engine.setBoardState(makeBoardState({
+      mode: 'vein',
+      selectedCell: -1,
+      activeHint: { stage: 1, houses: [3, 27], targetCells: [40], proofCells: [40] },
+    }));
+    const hcmHighlightStrokes = engine.boardCanvas._ctx.ops.filter((o) => o.op === 'stroke' && o.strokeStyle === OS_HIGHLIGHT);
+    assert.equal(hcmHighlightStrokes.length, 2, `${theme} HCM: Stage-1 Classic + Vein perimeters both stroke in OS Highlight (${OS_HIGHLIGHT})`);
+
+    engine.dispose();
+  }
+});
+
+test('W6-S5-02 (CD-WF6-38) & W6-S6-06: Stage-2 outward-flush Focus ring with 0.0px bracket overlap across c in [33..62] & memoized resolveColors()', () => {
+  // 1. Verify 0.0px radial overlap between outward-flush Focus ring + inner halo and Stage-2 [ ] brackets across EVERY c in [33..62]
+  for (let c = 33; c <= 62; c++) {
+    const g = computeRadialGeometry(c);
+    for (const isVein of [false, true]) {
+      const marks = computeSubCellMarksGeometry(c, { isVein });
+      const hb = marks.hintBrackets;
+      assert.ok(hb.outer >= g.haloEnd + 0.35 - 1e-9, `c=${c} isVein=${isVein}: Hint [ ] outer (${hb.outer}) overlaps Focus inner halo (${g.haloEnd})`);
+      assert.ok(hb.yTop > g.haloEnd + 4.0 && (c - hb.yBot) > g.haloEnd + 4.0, `c=${c}: Hint [ ] vertical bounds stay strictly clear of Focus halo`);
+    }
+  }
+
+  // 2. Verify Stage-2 Focus ring behavior (hidden by default; visible when showStage2Focus: true)
+  const harness = createMockCanvasHarness();
+  const rig = createRigContext({ theme: 'daylight', highContrast: false, forcedColors: false, animClockMs: 0 });
+  const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig, nowFn: () => rig.animClockMs });
+  const m62 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  engine.setLayout(m62);
+
+  const focusCol = PALETTES.daylight.foregrounds.focus_ring;
+  const hintCol = PALETTES.daylight.foregrounds.smart_hint_proof;
+  const baseHint = { stage: 2, houses: [1], proofCells: [cellIndex(1, 3)], targetCells: [cellIndex(1, 3)] };
+
+  // Default Stage 2 (showStage2Focus falsy) suppresses Focus ring while rendering [ ] brackets
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.setBoardState(makeBoardState({ mode: 'classic', selectedCell: cellIndex(1, 3), activeHint: baseHint }));
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'fill' && o.fillStyle === focusCol), false, 'Default Stage-2 hides Focus ring when showStage2Focus is falsy');
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === hintCol), true, 'Stage-2 draws [ ] brackets');
+
+  // Stage 2 with showStage2Focus: true (HINT_INSPECT_B / explicit pointer click) draws outward-flush Focus ring + [ ] brackets!
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.setBoardState(makeBoardState({ mode: 'classic', selectedCell: cellIndex(1, 3), activeHint: baseHint, showStage2Focus: true }));
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'fill' && o.fillStyle === focusCol), true, 'W6-S5-02: Stage-2 with showStage2Focus:true renders outward-flush Focus ring');
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === hintCol), true, 'W6-S5-02: Stage-2 brackets stay visible alongside Focus ring');
+
+  // 3. W6-S6-06: Verify setForcedColorsPalette invalidates memoized resolveColors() even when forcedColors stays true
+  rig.forcedColors = true;
+  engine.setForcedColorsPalette({ cell_bg: '#000000', focus_ring: '#00ffff', smart_hint_proof: '#00ffff' });
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(0);
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'fill' && o.fillStyle === '#00ffff'), true, 'First forcedColorsPalette applied');
+
+  engine.setForcedColorsPalette({ cell_bg: '#ffffff', focus_ring: '#0000ff', smart_hint_proof: '#0000ff' });
+  engine.boardCanvas._ctx.ops.length = 0;
+  engine.renderAt(0);
+  assert.equal(engine.boardCanvas._ctx.ops.some((o) => o.op === 'fill' && o.fillStyle === '#0000ff'), true, 'W6-S6-06: Swapping forcedColorsPalette invalidates memoized resolveColors cache');
+
+  engine.dispose();
+});

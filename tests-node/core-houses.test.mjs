@@ -299,6 +299,7 @@ test('L0 config immutability, WF-6 locks, radial table, and RigContext transitio
   assert.equal(MATERIAL_CONFIG.hintDimGrainAlphaDay, 0.0, 'CD-WF3-03 flat Daylight hint_dim');
   assert.equal(PALETTES.daylight.highContrast.grid_hairline, '#786F5D');
   assert.equal(PALETTES.night_lamp.highContrast.grid_hairline, '#8E8475');
+  assert.equal(PALETTES.night_lamp.surfaces.cell_hint_spot, '#362E27', 'W6-S2-05 / CD-WF6-38 Night Lamp hint spotlight matches cell_peer');
   assert.equal(PALETTES.night_lamp.accents.rm_refusal_fill, '#38312B');
   assert.equal(getPalette('daylight'), PALETTES.daylight);
   assert.equal(getPalette('night_lamp'), PALETTES.night_lamp);

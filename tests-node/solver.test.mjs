@@ -1589,3 +1589,122 @@ test('W6-S3-04: vein/medium bank restores 1-2 strictly non-bridge M_alpha givens
   }
   assert.ok(withNonBridge >= 32 && withNonBridge <= 48, `Expected 50-75% (32..48/64) vein/medium seeds with 1-2 non-bridge M_alpha givens (got ${withNonBridge}/64)`);
 });
+
+// ============================================================================
+// Wave-9 Regression Tests (W6-S3-04 R3(c) 36/36 Vein subsets, W6-S3-02 Primer #513)
+// ============================================================================
+
+test('W6-S3-04: R3(c) synthetic fixtures prove T3 Vein subset techniques (naked_triple_vein, hidden_triple_vein, naked_quad_vein) with <=155c prose', () => {
+  // 1. naked_triple_vein: non-collinear M_alpha cells (3,6)={1,2}, (4,4)={2,3}, (5,2)={1,3}
+  //    eliminate {1,2,3} from the other 6 M_alpha cells!
+  const vTripCells = [cellIndex(3, 6), cellIndex(4, 4), cellIndex(5, 2)];
+  const vTripSet = new Set(vTripCells);
+  const fVNT = makeCandidateFixture({
+    [vTripCells[0]]: maskOf(1, 2),
+    [vTripCells[1]]: maskOf(2, 3),
+    [vTripCells[2]]: maskOf(1, 3),
+  });
+  const sVNT = findNextStep(fVNT.grid, 'vein', fVNT.elim);
+  assert.equal(sVNT.technique, 'naked_triple_vein');
+  assert.equal(sVNT.tier, 3);
+  assert.equal(sVNT.usesVein, true);
+  assert.deepEqual(sVNT.houses, [VEIN_HOUSE_INDEX]);
+  const expectedVntTargets = M_ALPHA_CELLS_SORTED.filter((c) => !vTripSet.has(c));
+  assert.deepEqual(sVNT.eliminations.map((e) => e.cell), expectedVntTargets);
+  for (const e of sVNT.eliminations) assert.equal(e.mask, maskOf(1, 2, 3));
+  const hVNT = getSmartHint({ grid: fVNT.grid, hintEliminatedMask: fVNT.elim, mode: 'vein' });
+  assert.equal(hVNT.stage0Kind, 'ok');
+  assert.equal(hVNT.technique, 'naked_triple_vein');
+  assert.ok(hVNT.stage2.explainText.length > 0 && hVNT.stage2.explainText.length <= 155, `naked_triple_vein prose >155c: ${hVNT.stage2.explainText}`);
+  assert.match(hVNT.stage2.explainText, /Thermal Vein Naked Triple/);
+
+  // 2. hidden_triple_vein: in M_alpha, digits {7,8,9} appear ONLY in non-collinear (3,6), (4,4), (5,2),
+  //    eliminating {1,2} from those 3 cells!
+  const ovVHT = {};
+  for (const c of M_ALPHA_CELLS_SORTED) {
+    if (c === vTripCells[0]) ovVHT[c] = maskOf(1, 2, 7, 8);
+    else if (c === vTripCells[1]) ovVHT[c] = maskOf(1, 2, 8, 9);
+    else if (c === vTripCells[2]) ovVHT[c] = maskOf(1, 2, 7, 9);
+    else ovVHT[c] = maskOf(1, 2, 3, 4, 5, 6);
+  }
+  const fVHT = makeCandidateFixture(ovVHT);
+  const sVHT = findNextStep(fVHT.grid, 'vein', fVHT.elim);
+  assert.equal(sVHT.technique, 'hidden_triple_vein');
+  assert.equal(sVHT.tier, 3);
+  assert.equal(sVHT.usesVein, true);
+  assert.deepEqual(sVHT.houses, [VEIN_HOUSE_INDEX]);
+  assert.deepEqual(sVHT.eliminations.map((e) => e.cell), vTripCells);
+  for (const e of sVHT.eliminations) assert.equal(e.mask, maskOf(1, 2));
+  const hVHT = getSmartHint({ grid: fVHT.grid, hintEliminatedMask: fVHT.elim, mode: 'vein' });
+  assert.equal(hVHT.stage0Kind, 'ok');
+  assert.equal(hVHT.technique, 'hidden_triple_vein');
+  assert.ok(hVHT.stage2.explainText.length > 0 && hVHT.stage2.explainText.length <= 155, `hidden_triple_vein prose >155c: ${hVHT.stage2.explainText}`);
+  assert.match(hVHT.stage2.explainText, /Thermal Vein Hidden Triple/);
+
+  // 3. naked_quad_vein: pairwise non-collinear M_alpha cells (1,1), (3,6), (4,4), (5,2) hold only {1,2,3,4},
+  //    eliminating {1,2,3,4} from the other 5 M_alpha cells!
+  const vQuadCells = [cellIndex(1, 1), cellIndex(3, 6), cellIndex(4, 4), cellIndex(5, 2)];
+  const vQuadSet = new Set(vQuadCells);
+  const fVNQ = makeCandidateFixture({
+    [vQuadCells[0]]: maskOf(1, 2, 3),
+    [vQuadCells[1]]: maskOf(2, 3, 4),
+    [vQuadCells[2]]: maskOf(1, 3, 4),
+    [vQuadCells[3]]: maskOf(1, 2, 4),
+  });
+  const sVNQ = findNextStep(fVNQ.grid, 'vein', fVNQ.elim);
+  assert.equal(sVNQ.technique, 'naked_quad_vein');
+  assert.equal(sVNQ.tier, 3);
+  assert.equal(sVNQ.usesVein, true);
+  assert.deepEqual(sVNQ.houses, [VEIN_HOUSE_INDEX]);
+  const expectedVnqTargets = M_ALPHA_CELLS_SORTED.filter((c) => !vQuadSet.has(c));
+  assert.deepEqual(sVNQ.eliminations.map((e) => e.cell), expectedVnqTargets);
+  for (const e of sVNQ.eliminations) assert.equal(e.mask, maskOf(1, 2, 3, 4));
+  const hVNQ = getSmartHint({ grid: fVNQ.grid, hintEliminatedMask: fVNQ.elim, mode: 'vein' });
+  assert.equal(hVNQ.stage0Kind, 'ok');
+  assert.equal(hVNQ.technique, 'naked_quad_vein');
+  assert.ok(hVNQ.stage2.explainText.length > 0 && hVNQ.stage2.explainText.length <= 155, `naked_quad_vein prose >155c: ${hVNQ.stage2.explainText}`);
+  assert.match(hVNQ.stage2.explainText, /Thermal Vein Naked Quad/);
+});
+
+test('W6-S3-02 (CD-WF6-39): Alpha Fault Primer #513 Move-0 Hint surfaces (4,4) full_house_vein while preserving R1 Classic-first parity on default solver & 512 catalog seeds', () => {
+  const intro = decodeIntroAlphaSeed();
+  const introSol = solveMvr(intro, 'vein');
+  assert.ok(introSol !== null);
+
+  // (a) Move-0 getSmartHint with isIntroSeed:true returns full_house_vein at center hub (4,4) = cell 40
+  const hIntro = getSmartHint({ grid: intro, mode: 'vein', isIntroSeed: true });
+  assert.equal(hIntro.stage0Kind, 'ok');
+  assert.equal(hIntro.technique, 'full_house_vein');
+  assert.equal(hIntro.usesVein, true);
+  assert.deepEqual(hIntro.houses, [VEIN_HOUSE_INDEX]);
+  assert.deepEqual(hIntro.placements, [{ cell: M_ALPHA_CENTER_CELL, digit: introSol[M_ALPHA_CENTER_CELL] }]);
+  assert.ok(hIntro.stage2.explainText.length <= 155);
+  assert.match(hIntro.stage2.explainText, /Row 5, Column 5/);
+
+  // Once (4,4) is filled, isIntroSeed:true immediately resumes standard findNextStep precedence
+  const afterHub = Uint8Array.from(intro);
+  afterHub[M_ALPHA_CENTER_CELL] = introSol[M_ALPHA_CENTER_CELL];
+  const hAfter = getSmartHint({ grid: afterHub, mode: 'vein', isIntroSeed: true });
+  const stepAfter = findNextStep(afterHub, 'vein');
+  assert.equal(hAfter.technique, stepAfter.technique);
+  assert.deepEqual(hAfter.placements, stepAfter.placements);
+
+  // (b) Default findNextStep() and non-intro getSmartHint() keep strict Classic-before-Vein precedence
+  const sDefault = findNextStep(intro, 'vein');
+  assert.equal(sDefault.usesVein, false, 'findNextStep() must preserve Classic-before-Vein precedence');
+  const hNonIntro = getSmartHint({ grid: intro, mode: 'vein' });
+  assert.equal(hNonIntro.technique, sDefault.technique, 'getSmartHint without isIntroSeed must match findNextStep()');
+  assert.deepEqual(hNonIntro.placements, sDefault.placements);
+
+  // Spot-check non-intro Vein catalog seeds: getSmartHint(isIntroSeed:false) matches findNextStep() 100%
+  for (const tier of SEED_TIERS) {
+    for (let i = 0; i < 64; i++) {
+      const g = decodeBankSeed('vein', tier, i);
+      const step = findNextStep(g, 'vein');
+      const hint = getSmartHint({ grid: g, mode: 'vein', isIntroSeed: false });
+      assert.equal(hint.technique, step.technique, `R1 parity broken on vein/${tier}#${i}`);
+      assert.deepEqual(hint.placements, step.placements);
+      assert.deepEqual(hint.eliminations, step.eliminations);
+    }
+  }
+});

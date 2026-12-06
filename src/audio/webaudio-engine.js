@@ -25,15 +25,16 @@ export const BUS_TRIMS = BT;
 export const AUDIO_DEFAULTS = F({ sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV });
 const mkRm = (t, lpfHz, wet) => F({ tapsMs: F(t), hpfHz: 240, lpfHz, wet });
 export const ROOM_PROFILES = F({ [DL]: mkRm([6.8, 14, 23, 34], 3600, .14), [NL]: mkRm([5.2, 11, 19, 29], 2400, .2) });
-const MAJ = F([0, 2, 4, 5, 7, 9, 11]), DOR = F([0, 2, 3, 5, 7, 9, 10]);
-const mkKey = (id, name, rootMidi, bassRootMidi, bpmBase, musicLpHz) => F({ id, name, rootMidi, bassRootMidi, major: MAJ, dorian: DOR, bpmBase, musicLpHz });
-const AK = F({ [DL]: mkKey(DL, 'D Major / B Dorian', 62, 38, 68, 4200), [NL]: mkKey(NL, 'G Major / E Dorian', 67, 43, 66, 2600) });
+const MAJ = F([0, 2, 4, 5, 7, 9, 11]), AEOL = F([0, 2, 3, 5, 7, 8, 10]);
+const mkKey = (id, name, rootMidi, bassRootMidi, bpmBase, musicLpHz) => F({ id, name, rootMidi, bassRootMidi, major: MAJ, aeolian: AEOL, bpmBase, musicLpHz });
+const AK = F({ [DL]: mkKey(DL, 'D Major / B Aeolian', 62, 38, 68, 4200), [NL]: mkKey(NL, 'G Major / E Aeolian', 67, 43, 66, 2600) });
 export const ACTIVE_KEY_REGISTRY = AK;
 const [S0, S1, S2, S3, S4, S5a, S5b, S5c] = 'S0_COVER_STILLNESS S1_OPENING_BREEZE S2_DEEP_FOCUS S3_DOMINO_FLOW S4_EDITION_RESOLVED S5a_PAUSED_MUFFLE S5b_AUDIO_AUDITION S5c_SCRAPBOOK_REPRISE'.split(' ');
 export const AUDIO_MUSIC_STATES = F(O.fromEntries([S0, S1, S2, S3, S4, S5a, S5b, S5c].map((k) => [k, k])));
 const mkS5 = (db, lpfHz, rampMs) => F({ db, gain: +dbG(db).toFixed(6), lpfHz, rampMs });
 const S5 = F({ [S5a]: mkS5(-10, 900, 250), [S5b]: mkS5(0, 20000, 150), [S5c]: mkS5(-6, 3200, 220) });
 export const S5_PROFILES = S5;
+// music (4) is the per-bar chamber polyphony budget (piano/guitar/bass/bell); SFX lanes are tracked dynamically in ln.
 export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, ui: 2, protected: 2, engineTotal: 10 });
 export const SLIDER_AUDITION_THROTTLE_MS = 180;
 export const VEIN_HUM_COOLDOWN_MS = 180;
@@ -61,7 +62,7 @@ const EVICT_ORDER = ['ui', 'note', 'graphite', 'eraser'];
 
 const hz = (m) => 440 * M.pow(2, (m - 69) / 12);
 export const midiToHz = hz;
-const rsm = (th, d, o = 0, md = 'major') => { const k = AK[nTh(th)]; return (md === 'dorian' ? k.rootMidi - 3 : k.rootMidi) + (md === 'dorian' ? k.dorian : k.major)[((d % 7) + 7) % 7] + (M.floor(d / 7) + o) * 12; };
+const rsm = (th, d, o = 0, md = 'major') => { const k = AK[nTh(th)], ae = md === 'aeolian'; return (ae ? k.rootMidi - 3 : k.rootMidi) + (ae ? k.aeolian : k.major)[((d % 7) + 7) % 7] + (M.floor(d / 7) + o) * 12; };
 export const resolveScaleMidi = rsm;
 const cPan = (c) => +(((mn(8, mx(0, Number.isFinite(+c) ? +c : 4)) - 4) / 4) * .28).toFixed(4);
 export const computeColumnPan = cPan;
@@ -225,16 +226,16 @@ const B2 = [0, 4], B4 = [0, 2, 4, 6], hex = (s) => [...s].map((h) => parseInt(h,
 const CELLS = '0,0,043250,1245;5,0,052462,2356;3,0,033564,0347;4,0,164462,0158;0,0,024465,5679;1,0,032154,4689;4,0,143261,4785;5,0,053452,459a;2,0,042654,569b;3,0,054362,467e;0,1,04254766,bcd4;3,1,05345372,acd5;4,1,06244264,abd6;5,1,07255472,abc7;0,0,02244664,f049;3,0,05335270,e157'
   .split(';').map((s) => { const [c, b, m, nx] = s.split(','); return [+c, +b ? B4 : B2, [...m].map(Number), hex(nx)]; });
 const TCFG = [
-  [DL, 68, hex('0123456789'), 'major', .56, .54, .68, 0, 0], [NL, 64, hex('456789ef'), 'dorian', .62, .4, .64, 0, 0],
+  [DL, 68, hex('0123456789'), 'major', .56, .54, .68, 0, 0], [NL, 64, hex('456789ef'), 'aeolian', .62, .4, .64, 0, 0],
   [DL, 72, hex('456789abcd'), 'major', .56, .52, .7, .36, 0], [DL, 64, hex('ef0124579'), 'major', .64, .36, .62, .4, 1],
 ];
 const pickCell = (cf, p1, p2, r) => { const pl = cf[2], c = (p1 >= 0 ? CELLS[p1][3].filter((i) => pl.includes(i)) : pl).filter((i) => i !== p1 && i !== p2), s = c.length ? c : pl.filter((i) => i !== p1); return s[(r() * s.length) | 0]; };
 function schedBar(g, cf, th, ci, t, cap, b, r, pt, sg, vi = 0, bellMod = 8) {
-  const [, bm, , md, pv, gv, bv, bl, , idleThin = 0] = cf, ky = AK[th], bt = 60 / bm, sp = bt / 2, [cD, bS, ml] = CELLS[ci];
+  const [, bm, , md, pv, gv, bv, bl, , idleThin = 0] = cf, bt = 60 / bm, sp = bt / 2, [cD, bS, ml] = CELLS[ci];
   const sh = vi ? (vi & 1 ? 1 : -1) * (1 + ((vi >> 1) & 1)) : 0, oS = vi >= 2 && b % 3 === 1 ? 1 : 0;
-  const rb = ky.bassRootMidi + ky.major[((cD % 7) + 7) % 7], s0 = [ci]; let ns = 0;
+  const rb = rsm(th, cD, -2, md), r5 = rsm(th, cD + 4, -2, md), s0 = [ci]; let ns = 0;
   const add = (m) => { pt?.add(m); ns++; }, pl = (iG, nt, m, bd, vv, pn) => (iG ? vGuitar(g, nt, m, bd, vv, pn) : vPiano(g, nt, m, bd, vv, pn, th), add(m));
-  if (bv > 0) bS.forEach((s, i) => { const x = t + s * sp; if (x < cap) { const m = i & 1 ? rb + 7 : rb; vBass(g, x, m, bt * .95, bv * (i ? .84 : 1)); add(m); } });
+  if (bv > 0) bS.forEach((s, i) => { const x = t + s * sp; if (x < cap) { const m = i & 1 ? r5 : rb; vBass(g, x, m, bt * .95, bv * (i ? .84 : 1)); add(m); } });
   for (const cs of B2) {
     if (cs === 4 && gv <= 0) continue;
     const c0 = t + cs * sp; if (c0 >= cap) break;
@@ -271,9 +272,8 @@ const schedAmb = (g, nm, sec, opts = {}) => {
   if (opts.live) { sv(out.gain, 1e-4, t0); lr(out.gain, 1, t0 + .12); }
   const st = [];
   if (nm === AM[1]) {
-    st.push(mkN(g, mkF(c, 'l', 440, .7, 0, mkG(c, .11, mkP(c, -.32, out))), t0, e, .07));
-    st.push(mkN(g, mkF(c, 'l', 530, .7, 0, mkG(c, .11, mkP(c, .32, out))), t0, e, .53));
-    st.push(oG(c, 's', 120, .058, out, t0, e));
+    st.push(mkN(g, chF(c, mkG(c, .16, mkP(c, -.32, out)), [['l', 620, .7, 0], ['h', 180, .7, 0]]), t0, e, .07));
+    st.push(mkN(g, chF(c, mkG(c, .16, mkP(c, .32, out)), [['l', 740, .7, 0], ['h', 180, .7, 0]]), t0, e, .53));
   } else {
     const gnL = mkG(c, .13, mkP(c, -.35, out)), gnR = mkG(c, .13, mkP(c, .35, out));
     st.push(mkN(g, mkF(c, 'b', 480, .65, 0, gnL), t0, e, .11));
@@ -341,11 +341,11 @@ export function createWebAudioEngine(o0 = {}) {
   const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], ui: [], protected: [] };
   const rng = m32((o0.seed ?? 0xC4121924) >>> 0), jSl = [[.92,.89,.05],[1.07,1.08,.31],[.96,.95,.59],[1.09,1.04,.81]];
   const LIVE_S1_DAY = [DL, 68, hex('01234567'), 'major', .48, .50, .44, 0, 0];
-  const LIVE_S1_NIGHT = [NL, 64, hex('456789'), 'dorian', .52, .42, .42, 0, 0];
+  const LIVE_S1_NIGHT = [NL, 64, hex('456789'), 'aeolian', .52, .42, .42, 0, 0];
   const LIVE_S2_DAY = [DL, 66, hex('3456789a'), 'major', .58, .28, .64, 0, 0];
-  const LIVE_S2_NIGHT = [NL, 62, hex('56789aef'), 'dorian', .64, .22, .62, 0, 0];
+  const LIVE_S2_NIGHT = [NL, 62, hex('56789aef'), 'aeolian', .64, .22, .62, 0, 0];
   const LIVE_S5C_DAY = [DL, 60, hex('ef012457'), 'major', .58, 0, 0, 0, 0];
-  const LIVE_S5C_NIGHT = [NL, 58, hex('456789ef'), 'dorian', .60, 0, 0, 0, 0];
+  const LIVE_S5C_NIGHT = [NL, 58, hex('456789ef'), 'aeolian', .60, 0, 0, 0, 0];
 
   const jit = () => { let i = (rng() * 4) | 0; if (i === lJ) i = (i + 1) & 3; lJ = i; const [bp, gain, o] = jSl[i]; return { bp, gain, offset: (o + ((rng() * 16) | 0) * .058) % .94 }; };
   const rec = (e) => { const r = { seq: ++rS, timeMs: e.timeMs ?? now(), theme: th, musicState: mSt, reducedMotion: rm, limiterCeiling: LIMITER_CEILING, ...e }; ring[rH] = r; rH = (rH + 1) & 63; rC < 64 && rC++; return r; };
@@ -359,7 +359,7 @@ export function createWebAudioEngine(o0 = {}) {
     (cur.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + f + .01)));
   };
   const syncAmb = () => {
-    const shouldRun = Boolean(mEn && mV > 0 && g && ctx?.state === 'running' && mSt !== S5a);
+    const shouldRun = Boolean(mEn && mV > 0 && g && ctx?.state === 'running' && mSt !== S0 && mSt !== S4 && mSt !== S5a);
     if (!shouldRun) { stopAmb(.06); return; }
     const wantBed = th === NL ? AM[1] : AM[0];
     if (amb && amb.bed === wantBed) return;
@@ -462,10 +462,10 @@ export function createWebAudioEngine(o0 = {}) {
       if (!(nx === S5a || nx === S5b)) resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
     }
     apStF(nx, rM ?? null);
-    if (nx === S5a) stopAmb(.06);
-    else if (nx === S0) { stopMT(); syncAmb(); }
+    if (nx === S0) { stopMT(); stopAmb(.06); }
+    else if (nx === S5a) stopAmb(.06);
     else {
-      if (nx === S4 && !vTagPlayed) playVictoryTagIfNeeded();
+      if (nx === S4) { stopAmb(.06); if (!vTagPlayed) playVictoryTagIfNeeded(); }
       startMT();
     }
     rec({ cueId: 'music_state', nextState: nx });

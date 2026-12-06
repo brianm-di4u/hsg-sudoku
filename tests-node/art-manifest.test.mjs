@@ -359,6 +359,7 @@ test('W3-S3-02 / OD-W5-01: shipped art.json == assets/manifest.json == assets/*.
     'clip-landmarks': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, minMeanSat: 0.16 },
     'clip-legends': { w: 768, h: 432, maxBytes: 220 * 1024, woodcut: false, minMeanSat: 0.16 },
     'cover-hero': { w: 1440, h: 810, maxBytes: 420 * 1024, woodcut: false },
+    'cover-hero-night': { w: 1440, h: 810, maxBytes: 420 * 1024, woodcut: false },
     'masthead-engraving': { w: 1120, h: 306, maxBytes: 180 * 1024, woodcut: true },
     'masthead-engraving-night': { w: 1120, h: 306, maxBytes: 180 * 1024, woodcut: true },
     'paper-newsprint': { w: 512, h: 512, maxBytes: 40 * 1024, woodcut: false },
@@ -417,16 +418,20 @@ test('W3-S3-02: PROMPTS.md provenance, vendor-neutral Colophon (Decisions 4/51/1
   const promptsBuf = fs.readFileSync(path.join(ROOT, 'art-src/PROMPTS.md'));
   assert.equal(promptsBuf.includes(0x0d), false, 'art-src/PROMPTS.md must use LF line endings');
   const prompts = promptsBuf.toString('utf8');
-  for (const name of ['masthead-engraving', 'veranda-table', 'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends']) {
+  for (const name of ['masthead-engraving', 'cover-hero-night', 'veranda-table', 'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends']) {
     assert.ok(prompts.includes(name), `PROMPTS.md must document ${name}`);
   }
   assert.ok(prompts.includes('#FFFFFF'), 'PROMPTS.md must document #FFFFFF studio-white mandate');
+  assert.ok(/(?:zero|no)\s+(?:1983\s+)?Mountain\s+Tower/i.test(prompts), 'W6-S1-01 / CD-WF3-05: PROMPTS.md must forbid 1983 Mountain Tower');
 
   const srcHtml = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
   const colophonMatch = srcHtml.match(/class="drawer-section colophon-box">[\s\S]*?<\/section>/);
   assert.ok(colophonMatch, 'Colophon section must exist');
   const colophon = colophonMatch[0];
-  assert.ok(colophon.includes('Original woodcut and desk illustrations were created with AI image tools.'), 'Colophon must include plain vendor-neutral AI-art credit line');
+  assert.ok(
+    /Original woodcut(?:,\s*gouache,)?\s+and desk illustrations were created with AI image tools\./.test(colophon),
+    'Colophon must include plain vendor-neutral AI-art credit line',
+  );
   assert.equal(/Midjourney|DALL-?E|Gemini|OpenAI|Google|Stable Diffusion|Flux|finished by hand/i.test(colophon), false, 'Colophon must contain zero AI vendor names or finished-by-hand claim');
 
   const trackedArt = execFileSync('git', ['ls-files', 'art-src'], { cwd: ROOT, encoding: 'utf8' })
@@ -571,6 +576,35 @@ test('W3-S3-02: art-loader.js enforces ?art=0 SVG fallback, 0 B veranda firewall
   loader2.mountBeatWoodcut(reader2, 4);
   assert.equal(loader2.isInitialArtSettled(), true, 'Lazy Scrapbook woodcut must never block isIdle()');
   loader2.destroy();
+
+  // 4. W6-S1-02 & W6-S6-03: Night Cover mounts cover-hero-night + data-hero-night="true", and repeated syncTabletop/loadDeskProps never rewrite identical src
+  const dom3 = createMockDom();
+  const propImg = dom3.createElement('img');
+  propImg.id = 'prop-cedar-pencil-img';
+  dom3.shell.appendChild(propImg);
+  let srcWrites = 0;
+  Object.defineProperty(propImg, 'src', {
+    get() { return this.attrs.src ? `http://localhost:8080/${this.attrs.src}` : ''; },
+    set(v) { srcWrites++; this.attrs.src = v; },
+    configurable: true,
+  });
+  const loader3 = createArtLoader({
+    document: dom3,
+    window: { location: { search: '' } },
+    manifest,
+    Image: SyncImage,
+  });
+  await loader3.syncTabletop({ theme: 'night_lamp', viewportWidth: 1280, forcedColors: false, screen: 'cover', isBoot: true });
+  assert.equal(dom3.documentElement.dataset.heroNight, 'true', 'W6-S1-02: Night Cover sets data-hero-night="true"');
+  assert.equal(dom3.getElementById('cover-hero-layer').getAttribute('src'), 'assets/cover-hero-night.webp');
+  await loader3.syncTabletop({ theme: 'daylight', viewportWidth: 1280, forcedColors: false, screen: 'cover', isBoot: false });
+  assert.equal(dom3.documentElement.dataset.heroNight, 'false', 'Daylight Cover sets data-hero-night="false"');
+  assert.equal(dom3.getElementById('cover-hero-layer').getAttribute('src'), 'assets/cover-hero.webp');
+  await loader3.loadDeskProps(dom3, ['prop-cedar-pencil-img']);
+  await loader3.loadDeskProps(dom3, ['prop-cedar-pencil-img']);
+  await loader3.loadDeskProps(dom3, ['prop-cedar-pencil-img']);
+  assert.equal(srcWrites, 1, 'W6-S6-03: getAttribute("src") check prevents redundant prop img.src writes when resolved URL differs from relative path');
+  loader3.destroy();
 });
 
 test('W6-S6-01 (CD-WF6-35): clean-clone packArtDirectory --from-assets preserves hueAudit on minMeanSat plates & passes check-pipeline', async () => {

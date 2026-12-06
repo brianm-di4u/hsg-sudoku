@@ -82,7 +82,7 @@ export function formatDateShort(dk) {
 
 export function getAlmanacIssueMeta(dk) {
   const safeKey = isValidDateKey(dk) ? dk : getLocalDateKey(), p = parseDateKey(safeKey);
-  const volumeNumber = Math.max(1, p.year - APP_META.established), volume = `VOL. ${toRoman(volumeNumber)}`;
+  const volumeNumber = Math.max(1, (p.year - APP_META.established) + 1), volume = `VOL. ${toRoman(volumeNumber)}`;
   const number = (dateKeyToUtcDay(safeKey) - dateKeyToUtcDay(`${p.year}-01-01`)) + 1;
   const shortDate = `${MON_S[p.month - 1]} ${p.day}`, featuredTier = getFeaturedTierForDate(safeKey);
   return {

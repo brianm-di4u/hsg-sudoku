@@ -52,15 +52,28 @@ export const tests = [
       await t.checkLayout();
       await t.shot(`w3s302-cover-day-${t.viewport}`);
 
-      // Switch to Night Lamp on Cover: tinted panorama shifts into warm gilt cartouche, veranda hidden
+      // Switch to Night Lamp on Cover: twilight cover-hero-night + gold-leaf engraving mount cleanly, veranda hidden
       await t.page.evaluate(() => window.__game.act('setTheme', 'night_lamp'));
       await t.waitIdle();
+      await t.page.waitForFunction(() => {
+        const hero = document.getElementById('cover-hero-layer');
+        const eng = document.getElementById('cover-engraving-img');
+        return Boolean(
+          hero && (hero.getAttribute('src') || '').includes('cover-hero-night.webp') && hero.naturalWidth === 1440 &&
+          eng && (eng.getAttribute('src') || '').includes('masthead-engraving-night.webp')
+        );
+      }, null, { timeout: 3000 });
       const night = await t.page.evaluate(() => {
         const img = document.getElementById('cover-engraving-img');
+        const hero = document.getElementById('cover-hero-layer');
         const veranda = document.getElementById('veranda-table-layer');
         return {
           artStatus: window.__game.getState().artStatus,
           woodcutInvert: document.documentElement.dataset.woodcutInvert,
+          heroNight: document.documentElement.dataset.heroNight,
+          heroSrc: hero?.getAttribute('src') || '',
+          heroFilter: hero ? getComputedStyle(hero).filter : '',
+          coverSrc: img?.getAttribute('src') || '',
           coverFilter: img ? getComputedStyle(img).filter : '',
           verandaHidden: veranda ? Boolean(veranda.hidden) : true,
         };
@@ -68,6 +81,10 @@ export const tests = [
       t.equal(night.artStatus.verandaActive, false, 'veranda inactive in Night Lamp');
       t.equal(night.verandaHidden, true, 'veranda layer hidden in Night Lamp');
       t.equal(night.woodcutInvert, 'true', 'Night Lamp sets data-woodcut-invert=true');
+      t.equal(night.heroNight, 'true', 'W6-S1-02: Night Cover sets data-hero-night=true');
+      t.expect(night.heroSrc.includes('cover-hero-night.webp'), `W6-S1-02: Night Cover swaps to twilight cover-hero-night.webp (got ${night.heroSrc})`);
+      t.equal(night.heroFilter.includes('brightness(0.36)'), false, `W6-S1-02: twilight hero is not crushed by brightness(0.36) (got ${night.heroFilter})`);
+      t.expect(night.coverSrc.includes('masthead-engraving-night.webp'), `Night Cover uses gold-leaf engraving (got ${night.coverSrc})`);
       t.expect(night.coverFilter.includes('sepia') || night.coverFilter.includes('hsg-night-woodcut'), `Night Lamp engraving filter applied (got ${night.coverFilter})`);
       await t.shot(`w3s302-cover-night-${t.viewport}`);
 
@@ -164,16 +181,22 @@ export const tests = [
         const st = window.__game.getState();
         const webps = performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.includes('.webp'));
         const img = document.getElementById('cover-engraving-img');
+        const hero = document.getElementById('cover-hero-layer');
         return {
           theme: st.prefs.theme,
           artStatus: st.artStatus,
           webps,
+          heroNight: document.documentElement.dataset.heroNight,
+          heroSrc: hero?.getAttribute('src') || '',
           coverFilter: img ? getComputedStyle(img).filter : '',
         };
       });
       t.equal(check.theme, 'night_lamp', 'booted cleanly into Night Lamp');
       t.equal(check.artStatus.verandaRequested, false, '0 B veranda requested on cold Night Lamp desktop boot');
       t.equal(check.webps.some((u) => u.includes('veranda-table')), false, 'zero veranda-table resource entries in Night Lamp');
+      t.equal(check.webps.some((u) => u.endsWith('/cover-hero.webp')), false, 'W6-S1-02: cold Night Lamp Cover downloads 0 B daylight cover-hero.webp');
+      t.equal(check.heroNight, 'true', 'W6-S1-02: cold Night Lamp Cover sets data-hero-night=true');
+      t.expect(check.heroSrc.includes('cover-hero-night.webp'), `W6-S1-02: cold Night Lamp Cover mounts cover-hero-night.webp (got ${check.heroSrc})`);
       t.equal(check.artStatus.coverLoaded, true, 'masthead-engraving loaded on Night Lamp boot');
       t.expect(check.coverFilter.includes('sepia') || check.coverFilter.includes('hsg-night-woodcut'), 'Night Lamp filter active on cover engraving');
     },

@@ -589,11 +589,13 @@ test('W6-P-N02 (CD-WF6-31): MOBILE_PORTRAIT true art=1 chrome sync routes <118px
     { label: '390x720', width: 390, height: 720, dpr: 3, boardPx: 383, controlsH: 184, spareH: 77, dock: 'two_state' },
     // <680px compact band: 206px chrome -> two_state (<118px)
     { label: '390x640', width: 390, height: 640, dpr: 3, boardPx: 383, controlsH: 142, spareH: 51, dock: 'two_state' },
-    // >=740px tall modern phones: 48px header (0px mini-masthead) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px -> inline (>=118px)
+    // 740..799px tall phones: 48px header (0px mini-masthead) + 166px art=1 controls + 8px folio pad + 16px gaps = 238px -> inline (>=118px)
     { label: '390x740', width: 390, height: 740, dpr: 3, boardPx: 383, controlsH: 166, spareH: 119, dock: 'inline' },
-    { label: '390x844', width: 390, height: 844, dpr: 3, boardPx: 383, controlsH: 166, spareH: 223, dock: 'inline' },
     { label: '414x780', width: 414, height: 780, dpr: 3, boardPx: 410, controlsH: 166, spareH: 132, dock: 'inline' },
-    { label: '412x915', width: 412, height: 915, dpr: 3, boardPx: 401, controlsH: 166, spareH: 276, dock: 'inline' },
+    // >=800px flagship tall phones (W6-S1-04): 48px header + 174px art=1 controls (50px ergonomic digit keys) + 18px exact gaps = 240px -> inline (>=118px, 390x844 spareH=221 >= 220 thumb threshold)
+    { label: '390x800', width: 390, height: 800, dpr: 3, boardPx: 383, controlsH: 174, spareH: 177, dock: 'inline' },
+    { label: '390x844', width: 390, height: 844, dpr: 3, boardPx: 383, controlsH: 174, spareH: 221, dock: 'inline' },
+    { label: '412x915', width: 412, height: 915, dpr: 3, boardPx: 401, controlsH: 174, spareH: 274, dock: 'inline' },
     // Safe-bottom inset reducing available height below 118px cleanly drops to two_state without overflow
     { label: '390x740-sb20', width: 390, height: 740, safeBottom: 20, dpr: 3, boardPx: 383, controlsH: 166, spareH: 105, dock: 'two_state' },
   ];
@@ -607,4 +609,12 @@ test('W6-P-N02 (CD-WF6-31): MOBILE_PORTRAIT true art=1 chrome sync routes <118px
     assert.equal(m.spareH, tc.spareH, `${tc.label} exact spareH`);
     assert.equal(m.hintDockMode, tc.dock, `${tc.label} hintDockMode`);
   }
+
+  // W6-S4-05: Desktop Wide single-source sheetMaxWidthPx (1100px at >=1180px, 1080px at 1160..1179px)
+  const m1280 = computeBoardLayoutMetrics({ width: 1280, height: 800, dpr: 2 });
+  assert.equal(m1280.breakpoint, BREAKPOINTS.DESKTOP_WIDE);
+  assert.equal(m1280.sheetMaxWidthPx, 1100);
+  const m1168 = computeBoardLayoutMetrics({ width: 1168, height: 800, dpr: 2 });
+  assert.equal(m1168.breakpoint, BREAKPOINTS.DESKTOP_WIDE);
+  assert.equal(m1168.sheetMaxWidthPx, 1080);
 });

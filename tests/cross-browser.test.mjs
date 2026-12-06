@@ -165,10 +165,11 @@ export const tests = [
       }
       const pwUrl = pathToFileURL(path.join(REPO_ROOT, 'shared', 'test-harness', 'node_modules', 'playwright', 'index.mjs')).href;
       const pw = await import(pwUrl);
+      const requireAllInCi = Boolean(process.env.CI);
       const engines = [
         { name: 'chromium', api: pw.chromium, required: true },
-        { name: 'firefox', api: pw.firefox, required: false },
-        { name: 'webkit', api: pw.webkit, required: false },
+        { name: 'firefox', api: pw.firefox, required: requireAllInCi },
+        { name: 'webkit', api: pw.webkit, required: requireAllInCi },
       ];
       const status = [];
       for (const eng of engines) {

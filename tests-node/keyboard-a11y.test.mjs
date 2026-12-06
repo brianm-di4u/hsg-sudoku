@@ -12,6 +12,9 @@ import {
   computeWoodcutInvert,
   createLiveAnnouncer,
   formatCellAriaLabel,
+  formatDeskGuideCopy,
+  getKbdHintsForPrefs,
+  getNotesKeyLabel,
   isTouchOrNoSingleKey,
   parseCssRgb,
   pickDailyTierForPlayer,
@@ -414,4 +417,117 @@ test('W6-S1-04 / W6-S2-03 / W6-S5-06: Modality-safe touch whispers, zero danglin
   assert.match(html, /id="tab-colophon"[^>]*tabindex="-1"/, 'W6-S5-06: #tab-colophon starts with tabindex="-1"');
   assert.match(html, /id="btn-jump-ledgers"[^>]*data-act="jumpLedgers">Jump to Edition Ledgers</, 'W6-S2-03: Jump to Edition Ledgers button mounted');
   assert.match(html, /id="scrapbook-ledgers-section"/, 'W6-S2-03: Separated Edition Ledgers target section present');
+});
+
+// ============================================================================
+// Wave-9 Track C: Dynamic Preset Badges/Guide, Modality Verbs, solvedTiers,
+//                 Modal Slip Focus Return & Consult Dock / Editorial Guards
+// ============================================================================
+
+test('W6-S2-01 & W6-S5-04: Dynamic .kbd-hint maps, Rung-2 Notes key & Compositor Desk Guide across presets, Single-Key OFF & touch', () => {
+  // 1. Dynamic .kbd-hint mappings per preset & singleKeyShortcuts
+  assert.deepEqual(getKbdHintsForPrefs({ keyboardPreset: 'standard', singleKeyShortcuts: true }), { undo: 'Z', redo: 'Y', erase: '⌫', pencil: 'N', hint: 'H', proofread: 'C' });
+  assert.deepEqual(getKbdHintsForPrefs({ keyboardPreset: 'wasd', singleKeyShortcuts: true }), { undo: 'R', redo: 'T', erase: 'E', pencil: 'Q', hint: 'F', proofread: 'G' });
+  assert.deepEqual(getKbdHintsForPrefs({ keyboardPreset: 'arrows_numpad', singleKeyShortcuts: true }), { undo: '−', redo: '', erase: '⌫', pencil: '+', hint: '/', proofread: '' });
+  assert.deepEqual(getKbdHintsForPrefs({ keyboardPreset: 'standard', singleKeyShortcuts: false }), { undo: '', redo: '', erase: '⌫', pencil: '', hint: '', proofread: '' });
+  assert.deepEqual(getKbdHintsForPrefs({ keyboardPreset: 'wasd', singleKeyShortcuts: false }), { undo: '', redo: '', erase: '⌫', pencil: '', hint: '', proofread: '' });
+  assert.deepEqual(getKbdHintsForPrefs({ keyboardPreset: 'arrows_numpad', singleKeyShortcuts: false }), { undo: '−', redo: '', erase: '⌫', pencil: '+', hint: '/', proofread: '' });
+
+  // 2. Dynamic Notes key label
+  assert.equal(getNotesKeyLabel({ keyboardPreset: 'standard', singleKeyShortcuts: true }), 'N');
+  assert.equal(getNotesKeyLabel({ keyboardPreset: 'wasd', singleKeyShortcuts: true }), 'Q');
+  assert.equal(getNotesKeyLabel({ keyboardPreset: 'arrows_numpad', singleKeyShortcuts: true }), '+');
+  assert.equal(getNotesKeyLabel({ keyboardPreset: 'standard', singleKeyShortcuts: false }), '');
+  assert.equal(getNotesKeyLabel({ keyboardPreset: 'wasd', singleKeyShortcuts: false }), '');
+  assert.equal(getNotesKeyLabel({ keyboardPreset: 'arrows_numpad', singleKeyShortcuts: false }), '+');
+
+  // 3. Truthful Compositor's Desk Guide across presets, singleKeyShortcuts, inputStyle & touch
+  const stdSmart = formatDeskGuideCopy({ keyboardPreset: 'standard', singleKeyShortcuts: true, inputStyle: 'smart' }, false);
+  assert.ok(stdSmart.includes('Click any square') && stdSmart.includes('press L') && stdSmart.includes('Press N') && !/\bTap\b/i.test(stdSmart));
+
+  const wasdSmart = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: 'smart' }, false);
+  assert.ok(wasdSmart.includes('WASD') && wasdSmart.includes('press X') && wasdSmart.includes('Press Q'));
+  assert.equal(wasdSmart.includes('press L') || wasdSmart.includes('Press N') || /\bTap\b/i.test(wasdSmart), false, 'WASD guide must not leak Standard L/N or Tap');
+
+  const numSmart = formatDeskGuideCopy({ keyboardPreset: 'arrows_numpad', singleKeyShortcuts: true, inputStyle: 'smart' }, false);
+  assert.ok(numSmart.includes('Arrows') && numSmart.includes('Numpad 1–9') && numSmart.includes('Press +'));
+  assert.equal(numSmart.includes('press L') || numSmart.includes('Press N') || numSmart.includes('press X') || /\bTap\b/i.test(numSmart), false);
+
+  const noSingle = formatDeskGuideCopy({ keyboardPreset: 'standard', singleKeyShortcuts: false, inputStyle: 'smart' }, false);
+  assert.ok(noSingle.includes('Click any square') && noSingle.includes('Shift+1–9'));
+  assert.equal(noSingle.includes('press L') || noSingle.includes('Press N') || /\bTap\b/i.test(noSingle), false);
+
+  const cellFirst = formatDeskGuideCopy({ keyboardPreset: 'standard', singleKeyShortcuts: true, inputStyle: 'cell_first' }, false);
+  assert.equal(cellFirst.includes('lock & stamp') || cellFirst.includes('press L'), false, 'Cell-First guide omits lock-and-stamp');
+
+  const digitFirstWasd = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: 'digit_first' }, false);
+  assert.ok(digitFirstWasd.includes('Click a digit (or press X)') && digitFirstWasd.includes('Press Q'));
+
+  for (const style of ['smart', 'cell_first', 'digit_first']) {
+    const touchCopy = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: style }, true);
+    assert.ok(/\bTap\b/i.test(touchCopy), `Touch ${style} guide uses Tap`);
+    assert.equal(/\bClick\b|WASD|Numpad|press L|press X|Press N|Press Q/.test(touchCopy), false, `Touch ${style} guide leaks zero mouse/hotkey copy: ${touchCopy}`);
+  }
+});
+
+test('W6-S2-06: Persisted ledger.solvedTiers preserves Thu–Sun progression for Relaxed/Assisted Free Medium+ solves after Slot-3 rotation', () => {
+  const mkThu = (solvedTiers) => ({
+    todayDateKey: '2026-12-03', // Thursday -> featured Hard
+    slots: [null, null, null], // Slot 3 rotated out
+    activeSlotIndex: 0,
+    ledgers: {
+      classic: { totalSolves: 2, dailyCompleted: {}, bestTimesMs: {}, solvedTiers },
+      vein: { totalSolves: 1, veinSolves: 1, dailyCompleted: {}, bestTimesMs: {}, solvedTiers: { easy: true, medium: false, hard: false, expert: false } },
+    },
+  });
+
+  const relaxedMed = mkThu({ easy: true, medium: true, hard: false, expert: false });
+  assert.equal(pickDailyTierForPlayer(relaxedMed, 'classic').tier, 'hard', 'Persisted Medium solvedTier unlocks Thu featured Hard');
+  assert.equal(pickDailyTierForPlayer(relaxedMed, 'vein').tier, 'hard', 'Persisted Medium solvedTier unlocks Thu Vein Hard');
+  assert.equal(resolveCoverPrimaryAction(relaxedMed).tier, 'hard');
+
+  const easyOnly = mkThu({ easy: true, medium: false, hard: false, expert: false });
+  assert.equal(pickDailyTierForPlayer(easyOnly, 'classic').tier, 'medium', 'Easy-only player still steps through Medium on Thu');
+});
+
+test('W6-P-N04, W6-S2-02/03/07/08 & W6-S1-06: Inline slip focus return, Consult focus/speech, Bridges opener, Visit-1 gating & editorial copy', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'src/ui/broadsheet-ui.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'src/index.html'), 'utf8');
+
+  // W6-P-N04 (CD-WF6-39): Shared SLIP_RETURN_FOCUS + closeSlip covering all 7 inline slips & pendingPureTarget reset
+  for (const [slip, ret] of [
+    ['preview-pure-slip', 'set-pure'],
+    ['preview-autocheck-slip', 'set-autocheck'],
+    ['set-restart-confirm', 'set-btn-restart'],
+    ['set-clear-step1', 'set-btn-clear-all'],
+    ['set-clear-step2', 'set-btn-clear-all'],
+    ['pause-restart-confirm', 'pause-btn-restart'],
+    ['keepsake-share-slip', 'keepsake-share-btn'],
+  ]) {
+    assert.ok(uiSrc.includes(`'${slip}': '${ret}'`), `SLIP_RETURN_FOCUS maps ${slip} -> ${ret}`);
+  }
+  assert.match(uiSrc, /const closeSlip = \(id\) => \{[\s\S]*if \(id === 'preview-pure-slip'\) pPt = null;[\s\S]*const ret = SLIP_RETURN_FOCUS\[id\]; if \(ret\) tryFocus\(G\(ret\)\);/);
+
+  // W6-S2-03: Consult Dock preserves focus across action rebuild & announces Stage-2 / Confirm Rewind
+  assert.match(uiSrc, /const hf = !!\(doc\.activeElement && aE\.contains\(doc\.activeElement\)\);[\s\S]*if \(hf\) tryFocus\(Q\(aE, 'button'\)\);/);
+  assert.match(mainSrc, /advanceHint: \(\) => \{[\s\S]*if \(r\.hint\?\.stage2\?\.explainText\) ui\.announce\('polite', r\.hint\.stage2\.explainText\);/);
+  assert.match(mainSrc, /rewindToLastClean\(pl\) \{[\s\S]*if \(r\.confirmation\?\.message\) ui\.announce\('polite', r\.confirmation\.message\);/);
+
+  // W6-S2-02: Visit-1 whisper stays mounted with general fallback until Move 1
+  assert.match(mainSrc, /shortText: 'Find a one-digit square', cta: 'Tip ▸'/);
+  assert.match(mainSrc, /if \(ui\.getOnboardingWhisper\(\)\?\.kind === 'visit1'\) \{[\s\S]*descV1\(st, SN\(\)\.selectedCell\) \|\| v1Fb\(st\)/);
+
+  // W6-S2-07 & W6-S2-08 & W6-P-N01: Cross-drawer opener preserved, Daily aria-pressed & Restart gated on puzzleInstanceId
+  assert.match(uiSrc, /if \(!cd\?\.closest\?\.\('\.broadsheet-drawer'\) \|\| !dOpen\) dOpen = cd;/, 'W6-S2-07: preserves original non-drawer opener');
+  assert.match(uiSrc, /openBridges: \(\) => \{ act\.openDrawer\?\.\('colophon', tg\); scrollInto\(G\('field-note-diagram'\)\?\.closest\?\.\('section'\)/, 'W6-S2-07: scrolls Field Note parent section respecting reducedMotion');
+  assert.match(uiSrc, /if \(iD\) P\(b, !!st\.puzzleInstanceId && st\.dateKey === st\.todayDateKey && st\.mode === aEdM && st\.tier === tr\);/, 'W6-S2-08: gates Daily aria-pressed on active puzzleInstanceId');
+  assert.match(uiSrc, /const hI = !!st\.puzzleInstanceId, rB = G\('set-btn-restart'\);\s*if \(rB\) \{ rB\.disabled = !hI; rB\.hidden = !hI; \}/, 'W6-P-N01: hides/disables #set-btn-restart on Cold Cover');
+
+  // W6-S1-06: VOL. CIII fallback, Night Lamp evening dispatch, gouache Colophon & Archivist Archive gloss
+  assert.match(html, /VOL\. CIII/);
+  assert.match(html, /Original woodcut, gouache, and desk illustrations were created with AI image tools\./);
+  assert.match(html, /Master Archivist · Complete Press Morgue \(Archive\) · 28\/28/);
+  assert.match(uiSrc, /tonight's proof sheets settle dry/);
+  assert.match(uiSrc, /the Alpha Fault primer sheet leaves the pressroom dry\./);
 });

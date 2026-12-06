@@ -230,7 +230,7 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S6-04: --file-url 1:1 parity (0 fetch/CORS/taint, all 24 WebPs, Grenze Gotisch 700 & offline audio)',
+    name: 'W6-S6-04: --file-url 1:1 parity (0 fetch/CORS/taint, all 25 WebPs, Grenze Gotisch 700 & offline audio)',
     viewports: ['desktop', 'mobile'],
     fileUrl: true,
     initScript: fileUrlAuditInitScript,
@@ -336,10 +336,10 @@ export const tests = [
         for (const expectedId of ['masthead-engraving', 'veranda-table', 'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends']) {
           t.expect(loadedIds.includes(expectedId), `file:// decoded WebP "${expectedId}" (loaded: ${loadedIds.join(',')})`);
         }
-        // W6-S6-06: Verify ALL 24 active Wave-6 WebPs (including CSS-loaded hardware, newsprint tiles & Night plates) decode cleanly under file:// with 0 fetch() calls
+        // W6-S6-06 / W6-S1-02: Verify ALL 25 active Wave-9 WebPs (including CSS-loaded hardware, newsprint tiles & Night plates) decode cleanly under file:// with 0 fetch() calls
         const allWebpAudit = await t.page.evaluate(async () => {
           const names = [
-            'cover-hero', 'veranda-table', 'table-walnut-night',
+            'cover-hero', 'cover-hero-night', 'veranda-table', 'table-walnut-night',
             'paper-newsprint', 'paper-newsprint-night',
             'masthead-engraving', 'masthead-engraving-night',
             'clip-geology', 'clip-landmarks', 'clip-civic', 'clip-legends',
@@ -356,8 +356,8 @@ export const tests = [
           })));
           return { total: results.length, failed: results.filter((r) => !r.ok) };
         });
-        t.equal(allWebpAudit.total, 24, 'file:// audits all 24 shipped Wave-6 WebPs');
-        t.equal(allWebpAudit.failed.length, 0, `file:// decoded 24/24 active WebPs cleanly (failed: ${allWebpAudit.failed.map((f) => f.name).join(',')})`);
+        t.equal(allWebpAudit.total, 25, 'file:// audits all 25 shipped Wave-9 WebPs');
+        t.equal(allWebpAudit.failed.length, 0, `file:// decoded 25/25 active WebPs cleanly (failed: ${allWebpAudit.failed.map((f) => f.name).join(',')})`);
       }
 
       // Offline WebAudio render under file:// (<0.95 peak, 0 clips)
