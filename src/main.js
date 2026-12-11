@@ -41,6 +41,22 @@ let iEl = 0, iIn = 0, v1W = false, r1C = false, nTs = false, r2D = false, r4S = 
 let lWi = false, lFc = null, mRs = null, tId = null, lUw = -Infinity, uBd = 0, lUk = -Infinity;
 let lTs = null, lTt = null, lTf = null, lTsh = null;
 
+// Android turns a swipe in from either side edge (or the Back key) into Back, which leaves the page and, on a tab's first page,
+// closes the tab. html.android keeps the desk out of the edge strips (CSS --edge-shell, read below as a safe-area inset), and
+// while a puzzle is in progress the desk keeps one extra history entry: the first Back lands on it and closes an open drawer or
+// slip, or pauses the puzzle and says how to leave; the next Back leaves as usual. The entry is pushed only from a press
+// (Chrome skips entries pushed without one) and never put back on its own, so the guard costs at most one extra Back.
+const IS_ANDROID = /Android/i.test(win?.navigator?.userAgent || '');
+doc?.documentElement?.classList.toggle('android', IS_ANDROID);
+const BG = { android: IS_ANDROID, armed: false, skip: 0, arms: 0, caught: 0 }, hist = win?.history;
+let lyrAt = -1e9; // when a drawer last closed: Android hands the swipe's first touch to the page, and on the backdrop it closes the drawer
+const onGuard = () => { try { return !!hist?.state?.hsgGuard; } catch { return false; } };
+function disarmBG() {
+  if (!BG.armed) return;
+  BG.armed = false; // step off the entry so the next Back leaves at once instead of landing on a guard that guards nothing
+  if (onGuard()) { BG.skip++; try { hist.back(); } catch { BG.skip--; } }
+}
+
 function stopRaf(id) {
   pTs = -1;
   if (rId !== null && cAF) { cAF(rId); rId = null; }
@@ -153,8 +169,8 @@ function syncAu(st = S(), sn = SN()) {
 
 function safeInsets() {
   if (!doc?.documentElement || !win?.getComputedStyle) return { safeTop: 0, safeRight: 0, safeBottom: 0, safeLeft: 0 };
-  const cs = win.getComputedStyle(doc.documentElement), p = (k) => parseFloat(cs.getPropertyValue(k)) || 0;
-  return { safeTop: p('--safe-top'), safeRight: p('--safe-right'), safeBottom: p('--safe-bottom'), safeLeft: p('--safe-left') };
+  const cs = win.getComputedStyle(doc.documentElement), p = (k) => parseFloat(cs.getPropertyValue(k)) || 0, eg = p('--edge-shell');
+  return { safeTop: p('--safe-top'), safeRight: Math.max(p('--safe-right'), eg), safeBottom: p('--safe-bottom'), safeLeft: Math.max(p('--safe-left'), eg) };
 }
 
 function cAL(force = false) {
@@ -326,7 +342,7 @@ function emitMut(res, mut = null) {
 }
 
 function beginVic(comp, { overrideClipping } = {}) {
-  stopTT(); scr = 'solved'; ui.render('solved');
+  stopTT(); disarmBG(); scr = 'solved'; ui.render('solved');
   const clip = overrideClipping !== undefined ? overrideClipping : (comp?.newlyUnlockedClipping ?? null), sn = SN();
   ui.syncVictoryCeremony({ startMs: sn.victoryStartMs >= 0 ? sn.victoryStartMs : rc.animClockMs, hasNewClipping: clip !== null });
   if (rc.reducedMotion) cv.settleVictoryToRibbon(); else pumpUi();
@@ -381,7 +397,7 @@ function aPP(patch) {
 
 function syncSolvedSlotState(st = S()) {
   if (!st?.solved) return false;
-  scr = 'solved'; stopTT(); fsm.hydrateSolvedState?.(true); cv.settleVictoryToRibbon?.(); uim.flushUiMotion?.('editionSwitch');
+  scr = 'solved'; stopTT(); disarmBG(); fsm.hydrateSolvedState?.(true); cv.settleVictoryToRibbon?.(); uim.flushUiMotion?.('editionSwitch');
   return true;
 }
 
@@ -424,6 +440,7 @@ function oDF(name, op = null) {
 }
 
 function cDF() {
+  if (SN().activeDrawer) lyrAt = nowP();
   const pk = S().pendingConfirmation?.kind;
   if (pk === 'overwrite_slot' || pk === 'restart_issue') gs.cancelPendingAction(['overwrite_slot', 'restart_issue']);
   const r = fsm.closeDrawer(); gs.setDrawerAutoPaused(false);
@@ -646,7 +663,7 @@ const ACTS = {
   clearAllData() {
     const r = gs.clearAllData();
     if (r?.ok) {
-      stopTT(); r1C = nTs = r2D = r4S = v1W = s2f = false; iEl = iIn = uBd = 0; mRs = null;
+      stopTT(); disarmBG(); r1C = nTs = r2D = r4S = v1W = s2f = false; iEl = iIn = uBd = 0; mRs = null;
       fsm.runSystemBarrier('newGame', { nextPhase: DP.COVER_IDLE }); cDF(); scr = 'cover';
       applyTheme(S().prefs.theme, false); ensEng();
     }
@@ -754,7 +771,7 @@ function getSnap() {
 function goScene(name = 'cover') {
   const nx = name || 'cover'; scM = false;
   if (nx === 'cover') {
-    stopTT(); s2f = false; scr = 'cover'; gs.leaveDesk(); gs.setDrawerAutoPaused(false);
+    stopTT(); disarmBG(); s2f = false; scr = 'cover'; gs.leaveDesk(); gs.setDrawerAutoPaused(false);
     fsm.runSystemBarrier('newGame', { nextPhase: DP.COVER_IDLE });
     ui.closeDrawerUi(); ui.render('cover'); ensEng(); sTA(false); au.updateGameContext({ phase: DP.COVER_IDLE });
     return getSnap();
@@ -808,6 +825,32 @@ gs.saveManager.attachLifecycle(win, doc, {
   },
 });
 win?.addEventListener?.('focus', () => { au.handleTabReturn?.(); sTT(); });
+doc?.addEventListener?.('visibilitychange', () => { if (!doc.hidden) cv.checkContext?.(); }); // a canvas can come back blank after a stay in the background
+
+// Android Back guard (see IS_ANDROID).
+const NOT_LIVE = new Set([DP.COVER_IDLE, DP.VICTORY_ANTICIPATE, DP.VICTORY_STAMP_IMPACT, DP.VICTORY_RIBBON_SETTLE, DP.SOLVED_SUMMARY]);
+const bgLive = () => { const st = S(); return BG.android && scr !== 'cover' && scr !== 'solved' && !!st.puzzleInstanceId && !st.solved && !NOT_LIVE.has(SN().deskPhase); };
+function armBG() {
+  if (BG.armed || !bgLive()) return;
+  try { hist.pushState({ hsgGuard: 1 }, ''); BG.armed = true; BG.arms++; } catch { /* history locked (sandboxed frame) */ }
+}
+// After the press's own handler, so the press that opens a puzzle from the cover arms the desk it opens.
+for (const ev of ['pointerup', 'click', 'keydown']) doc?.addEventListener?.(ev, () => { if (BG.android && !BG.armed) setTimeout(armBG, 0); }, { capture: true, passive: true });
+win?.addEventListener?.('popstate', () => {
+  const was = BG.armed;
+  BG.armed = onGuard();
+  if (BG.skip) { BG.skip--; return; }
+  if (!was || BG.armed) return;
+  BG.caught++;
+  const sn = SN();
+  if (sn.boardPointerId !== null) fsm.boardPointerCancel({ pointerId: sn.boardPointerId });
+  if (sn.controlsPointerId !== null) fsm.controlsPointerCancel({ pointerId: sn.controlsPointerId });
+  if (ui.closeTopLayer()) return;
+  if (nowP() - lyrAt < 700 || !bgLive()) { ui.render(scr); return; }
+  if (sn.deskPhase !== DP.PAUSED_CURTAIN) ACTS.pause({ instant: true }); else gs.persistNow?.();
+  const msg = 'Go back again to leave the puzzle.'; ui.showToast(msg, 3600); ui.announce('polite', msg);
+});
+win?.addEventListener?.('pageshow', () => { BG.armed = onGuard(); BG.skip = 0; });
 
 function onRes(ev) {
   const vw = Math.max(240, Math.round(win?.visualViewport?.width || win?.innerWidth || 1280));
@@ -865,6 +908,13 @@ if (win) {
       cAL(false); eCL(); syncOb(); rf(); sTT(); return getSnap();
     },
     act: (t, pl) => (ACTS[t] ? ACTS[t](pl) : { ok: false, reason: 'unknown_action' }),
+    // Android Back guard: {android: bool} turns the Android behaviour (guard and html.android edge margins) on or off; {arm: true} arms now if live.
+    backGuard(o) {
+      if (o && typeof o.android === 'boolean') { BG.android = o.android; doc.documentElement.classList.toggle('android', o.android); if (!o.android) disarmBG(); cAL(false); rf(); }
+      if (o?.arm) armBG();
+      return { android: BG.android, armed: BG.armed, onEntry: onGuard(), live: bgLive(), arms: BG.arms, caught: BG.caught };
+    },
+    canvasLoss: () => cv.contextLoss(),
     audioList: au.audioList, audioRender: au.audioRender, audioTrace: au.audioTrace,
     layoutMetrics: serLm, perfStats: cv.perfStats, victoryFlipState: () => uim.getVictoryFlipState(),
   };
