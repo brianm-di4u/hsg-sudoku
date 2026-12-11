@@ -273,4 +273,4 @@ Per `wf-6/CONTRACT.md` §6 and `OWNER-DECISIONS.json`, final pre-publish clearan
 - `android-04`: no arming on the cover; going to the cover and a solve step off the entry without extra history entries; a key press arms.
 - `android-05`: after `contextlost` a move still goes through, and after `contextrestored` (and again via the `visibilitychange` re-check) the board cache is rebuilt and the board is drawn again with the move.
 
-Results: `npm run build` OK (index.html 655.4 KB raw / 202 KB gzip; the 650 KB soft-target warning was already present on `main` at 650.8 KB), `npm run test:node` 187/187. Local browser runs (`--file android-edge`, then broadsheet-ui, smoke, accessibility and visual-matrix) go through the machine-wide test queue; the full suite runs in CI on the PR.
+Results: `npm run build` OK (index.html 655.4 KB raw / 202 KB gzip; the 650 KB soft-target warning was already present on `main` at 650.8 KB), `npm run test:node` 187/187. Through the machine-wide test queue (Chromium): `android-edge` 5/5, `broadsheet-ui` 12/12, `smoke` 2/2, `accessibility` 5/5, `visual-matrix` 5/5. The full suite runs in CI on the PR.
