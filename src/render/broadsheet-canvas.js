@@ -230,6 +230,7 @@ export function createBroadsheetCanvas(options = {}) {
   let cachedColors = null, cachedColorsKey = '';
   let lastBufferKey = '', lastSettledKey = '', seqCounter = 0, prevSelectedCell = -1;
   let rafId = null, rAFActive = false, lastClockMs = 0, frameDrawCalls = 0;
+  let ctxLost = false, ctxRecoveries = 0;
 
   const offscreenCaches = createOffscreenCaches({ createCanvas });
   const ribbonScratch = new Float32Array(256), houseRectScratch = new Float64Array(4);
@@ -1205,7 +1206,7 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function renderAt(clockMs = rig.animClockMs) {
-    if (!boardCtx || !metrics || !settledCanvas) return 0;
+    if (!boardCtx || !metrics || !settledCanvas || ctxLost) return 0;
     lastClockMs = clockMs; frameDrawCalls = 0;
     if (boardState && offscreenCaches.hasDirtyCells()) {
       const pending = offscreenCaches.consumeDirtyCells(dirtyScratch);
@@ -1256,6 +1257,24 @@ export function createBroadsheetCanvas(options = {}) {
     stopLoop(); evictSettled(); evictVictoryStamp(); evictCanvas(boardCanvas); offscreenCaches.dispose();
     lastBufferKey = lastSettledKey = veinFocusPathKey = ''; prevSelectedCell = -1; updateVramStats();
   }
+
+  // Context loss: a GPU process restart (memory pressure, driver reset, a long stay in the background) blanks the board canvas
+  // and every offscreen cache (settled board, rag tile, smudge atlas, note strip, nib, stamp). Draw nothing while lost; on
+  // restore drop all caches and repaint the board from state.
+  function recoverContext() {
+    if (disposed || boardCtx?.isContextLost?.()) return false;
+    ctxLost = false; ctxRecoveries++;
+    evictSettled(); evictVictoryStamp(); offscreenCaches.dispose(); cachedColors = null;
+    lastBufferKey = lastSettledKey = veinFocusPathKey = '';
+    if (metrics && boardState) {
+      ensureBuffers(metrics); rebuildSettledCache(); if (victoryState.active) ensureVictoryStampCanvas();
+      renderAt(lastClockMs); startLoop();
+    }
+    return true;
+  }
+  boardCanvas?.addEventListener?.('contextlost', () => { ctxLost = true; stopLoop(); });
+  boardCanvas?.addEventListener?.('contextrestored', recoverContext);
+  function checkContext() { if (boardCtx?.isContextLost?.()) { ctxLost = true; stopLoop(); } else if (ctxLost) recoverContext(); return ctxLost; }
 
   function setLayout(nextMetrics, opts = {}) {
     if (!boardState && (opts.deferBuffers || options.lazyBuffers || isCanvasHiddenInDom(boardCanvas))) {
@@ -1495,5 +1514,6 @@ export function createBroadsheetCanvas(options = {}) {
     triggerSweep, cancelSweep, triggerVeinArc, triggerVictoryStamp,
     settleVictoryToRibbon: () => { victoryState.active = false; evictVictoryStamp(); renderAt(rig.animClockMs); },
     getVictoryStampRect, flushToSettled, abortAllPools, isIdle: () => !hasActiveVisuals(), perfStats, dispose,
+    checkContext, contextLoss: () => ({ lost: ctxLost, recoveries: ctxRecoveries, settled: !!settledCanvas }),
   };
 }

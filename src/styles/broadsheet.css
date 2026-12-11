@@ -128,6 +128,11 @@ body{font-size:1rem}
 .cover-hero-scrim{position:fixed;inset:0;z-index:0;pointer-events:none;background:radial-gradient(ellipse 68% 72% at 50% 48%,rgb(24 16 10/.2),rgb(16 11 7/.56) 72%,rgb(10 6 3/.74))}
 .front-cover,.broadsheet-desk{position:relative;z-index:1}
 [data-scroll-fallback="true"] .app-shell{overflow-y:auto}
+/* Android reads a touch that starts in the outer ~24dp of either side edge and moves in as Back (a CSS px is a dp there), so a
+   sloppy tap near the edge leaves the game. On Android the shell keeps a side margin (32px; 24px below 400px wide, where the
+   33px-cell board needs the room) that the board layout reads as a safe-area inset, and buttons sit >= --edge-guard in. */
+html.android{--edge-guard:32px;--edge-shell:24px;--safe-left:max(env(safe-area-inset-left,0px),var(--edge-shell));--safe-right:max(env(safe-area-inset-right,0px),var(--edge-shell))}
+@media (min-width:400px){html.android{--edge-shell:32px}}
 
 .broadsheet-clasp-img{display:none;position:absolute;filter:drop-shadow(0 5px 7px rgb(10 6 3/.52))}
 [data-art="1"]:not([data-forced-colors="true"]) :is(.cover-sheet,.desk-folio,.broadsheet-drawer,.pause-curtain){background-image:var(--pap);background-size:100% 100%,384px 384px;background-repeat:no-repeat,repeat}
@@ -438,6 +443,8 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
 
 [data-bp="mobile_portrait"] .desk-folio{padding:0 2px 1px}
 [data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){height:48px;padding:0 2px}
+html.android[data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){padding:0 max(2px,calc(var(--edge-guard) - var(--edge-shell)))}
+html.android[data-bp="mobile_portrait"] .inert-ledger{min-width:0}
 [data-bp="mobile_portrait"]:not([data-narrow-header="true"]) .inert-ledger{min-width:108px;height:40px;padding:1px 12px}
 [data-bp="mobile_portrait"] .desk-body{padding-top:6px;gap:6px}
 [data-bp="mobile_portrait"] .desk-controls{grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:1px 2px;border-width:1px}
@@ -498,6 +505,12 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
 [data-bp="mobile_landscape"] .desk-rail{width:var(--right-pane-w);flex:0 0 var(--right-pane-w);gap:4px}
 [data-bp="mobile_landscape"] .desk-controls{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 4px;padding:5px;max-width:306px;margin:0 auto}
 [data-bp="mobile_landscape"] .digit-num{font-size:19px}
+/* Under 310px tall (the site's landscape player on a phone is 256px) five key rows overflow the rail: take the portrait 5x3 tray. */
+html[data-bp="mobile_landscape"][data-emergency-compact="true"] .desk-controls{grid-template-columns:repeat(5,minmax(0,1fr))}
+/* ...and the pause card drops its eyebrow and subtitle so Restart and Front Page fit over the board instead of scrolling. */
+html[data-bp="mobile_landscape"][data-emergency-compact="true"] .pause-curtain{padding:8px}
+html[data-bp="mobile_landscape"][data-emergency-compact="true"] .pause-inner{gap:6px}
+html[data-bp="mobile_landscape"][data-emergency-compact="true"] :is(.pause-eyebrow,.pause-subtitle){display:none}
 [data-bp="mobile_landscape"] .ui-toast{left:auto;right:8px;bottom:8px;transform:none;max-width:calc(var(--right-pane-w) - 12px)}
 [data-bp="mobile_landscape"][data-handedness="left"] .ui-toast{left:8px;right:auto}
 @media (min-height:375px){
@@ -659,6 +672,7 @@ html:not([data-wide="true"]) .keepsake-clip-thumb{max-height:80px}
 .pica-slider-wrap[data-muted="true"] .pica-slider::-moz-range-thumb{background:var(--kdb);border-color:var(--bd);box-shadow:none}
 
 .pressroom-tabs{flex:0 0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px 12px;border-bottom:1.5px solid var(--rh)}
+html.android :is(.drawer-header,.drawer-body,.pressroom-tabs,#drawer-pressroom .pressroom-quick-strip){padding-left:var(--edge-guard);padding-right:var(--edge-guard)}
 .tab-btn,.seg-btn{padding:4px 6px;font-size:calc(12px*var(--fs))}
 .setting-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .setting-meta{flex:1 1 auto;min-width:0;gap:2px}
@@ -679,6 +693,7 @@ html:not([data-wide="true"]) .keepsake-clip-thumb{max-height:80px}
 .kbd-settings-body{padding-top:6px}
 
 .tier-grid,.scrapbook-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two past their box */
 .slot-btn{justify-content:space-between;text-align:left;padding:8px 11px;border-left:3.5px solid var(--bm);border-style:solid}
 .slot-btn[aria-pressed="true"]{border-left-color:var(--bh)}
 .slot-meta{gap:2px}.slot-title{font-weight:700}.slot-sub{font-size:11.5px;color:var(--inm)}

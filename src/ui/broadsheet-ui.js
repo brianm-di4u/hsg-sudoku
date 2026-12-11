@@ -432,7 +432,7 @@ export function createBroadsheetUi(deps = {}) {
       syncZoomTier: () => 'standard', getZoomTier: () => 'standard', announce: noop, resetAnnouncer: noop,
       getAnnouncerStats: () => null, showToast: noop, clearToast: noop, openDrawerUi: noop, closeDrawerUi: noop,
       syncVictoryCeremony: noop, focusActiveCell: noop, setOnboardingWhisper: noop, getOnboardingWhisper: () => null,
-      expandOnboardingWhisper: noop, setRung2Pulse: noop, getCellButtons: () => [], getControlButtonsOrder: () => [], dispose: noop,
+      expandOnboardingWhisper: noop, setRung2Pulse: noop, getCellButtons: () => [], getControlButtonsOrder: () => [], dispose: noop, closeTopLayer: () => false,
     };
   }
 
@@ -661,8 +661,9 @@ export function createBroadsheetUi(deps = {}) {
     if (tugLamp) { uim?.triggerPullChainTug?.(); au?.playCue?.('sfx_lamp_pullchain', { theme: th }); }
   }
 
-  function syncOrder(bp) {
+  function syncOrder(bp0, m) {
     if (!dc) return;
+    const bp = bp0 === BP.MOBILE_LANDSCAPE && m?.emergencyCompact ? BP.MOBILE_PORTRAIT : bp0; // short landscape uses the portrait 5x3 tray (CSS)
     const k = bp === BP.MOBILE_PORTRAIT ? 'p' : (bp === BP.TABLET_PORTRAIT ? 't' : 'd');
     if (k === oKey) return;
     oKey = k;
@@ -701,7 +702,7 @@ export function createBroadsheetUi(deps = {}) {
     for (const [k, v] of [['--board-px', `${m.boardPx}px`], ['--canvas-top-offset', `${-m.topBleedPx}px`], ['--right-pane-w', `${m.rightPaneWidthPx || 242}px`], ['--header-h', `${m.headerHeightPx}px`], ['--spare-h', `${Math.max(0, m.spareH || 0)}px`], ['--sheet-max-w', `${m.sheetMaxWidthPx}px`]]) root.style.setProperty(k, v);
     const wl = G('board-well'); if (wl) { wl.style.width = `${m.boardPx}px`; wl.style.height = `${m.boardPx}px`; }
     for (let i = 0; i < CELL_COUNT; i++) { const b = cells[i], vr = m.voronoiRect[i]; if (b && vr) Object.assign(b.style, { left: `${vr.x}px`, top: `${vr.y}px`, width: `${vr.width}px`, height: `${vr.height}px` }); }
-    syncOrder(bp); bindRib(); syncZoomTier();
+    syncOrder(bp, m); bindRib(); syncZoomTier();
   }
 
   function syncVictoryCeremony({ startMs, hasNewClipping = false } = {}) {
@@ -1365,6 +1366,20 @@ export function createBroadsheetUi(deps = {}) {
     if (b.dataset.ctrl === 'digit') act.onBoardInteraction?.(fsm.tapDigitPad(+b.dataset.digit)); else act.dispatchControl?.(b.dataset.ctrl);
   });
 
+  // Android Back: close the top dialog layer (a confirmation slip, then a drawer) the way Escape does. Returns false when none is open.
+  function closeTopLayer() {
+    const sn = fsm.getSnapshot(), st = gs.getState(), vis = (id) => G(id) && !G(id).hidden;
+    if (vis('pause-restart-confirm')) { closeSlip('pause-restart-confirm'); return true; }
+    if (sn.activeDrawer === 'editions' && vis('editions-confirm-slip')) { act.cancelPendingEdition?.(); return true; }
+    if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (vis(sid)) { closeSlip(sid); return true; } }
+    if (sn.activeDrawer) { act.closeDrawer?.(); return true; }
+    if (vis('cover-confirm-slip') || vis('keepsake-confirm-slip')) { act.cancelPendingEdition?.(); return true; }
+    if (vis('keepsake-share-slip')) { closeSlip('keepsake-share-slip'); return true; }
+    const pk = st.pendingConfirmation?.kind, cn = { hint_pure_newsprint: act.cancelHint, proofread_pure_newsprint: act.cancelProofread, rewind_clean: act.cancelRewind }[pk];
+    if (cn) { cn(); return true; }
+    return false;
+  }
+
   const isEdT = (el) => !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || el.closest?.('[contenteditable="true"]')));
   const mMap = { Shift: 'shift', Control: 'ctrl', Meta: 'meta', Alt: 'alt' };
   on(doc, 'keydown', (e) => {
@@ -1429,6 +1444,7 @@ export function createBroadsheetUi(deps = {}) {
     render, syncLayout, applyThemeAttrs, probeForcedColors, syncZoomTier, getZoomTier: () => zT,
     announce, resetAnnouncer: () => lAnn.reset(), getAnnouncerStats: () => lAnn.getStats(),
     showToast, clearToast, openDrawerUi, closeDrawerUi, syncVictoryCeremony, focusActiveCell: fAC,
+    closeTopLayer,
     setOnboardingWhisper(w) { ow = w ? { ...w } : null; we = false; render(); },
     getOnboardingWhisper: () => (ow ? { ...ow } : null),
     expandOnboardingWhisper(op = true) { we = !!op && !!ow; render(); },
