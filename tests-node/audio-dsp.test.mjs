@@ -1637,3 +1637,29 @@ test('W6-P-N01 (CD-WF6-46): Unified monotonic rate-limiter prevents Cover click 
   const postEpoch = engine.audioTrace().filter((e) => e.cueId === 'sfx_ui_keycap').at(-1);
   assert.equal(postEpoch?.suppressed, false, `Monotonic keycap after epoch jump must not lock out (got ${JSON.stringify(postEpoch)})`);
 });
+
+test('Document adoption retires scheduled music, hydrates actual output gains and never auditions', () => {
+  const { FakeAudioContext, instances } = createFakeAudioContextClass({ initialState: 'running' });
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, musicEnabled: true, sfxEnabled: false });
+  engine.unlock();
+  engine.updateGameContext({ phase: 'DESK_ACTIVE' });
+  engine.enterAudioAudition();
+  const ctx = instances[0], graph = engine.getGraph();
+  const sourceCount = () => ctx.nodes.filter(n => n.startedAt != null).length;
+  const before = sourceCount();
+  assert.ok(before > 0);
+  for (const [screen, sx, music] of [['cover', .75, 0], ['paused', 0, .3], ['solved', .25, .6]]) {
+    const oldBus = graph.musicBus;
+    const prefs = { ...DEFAULT_PREFS, musicEnabled: !!music, musicVolume: music || .4, sfxEnabled: !!sx, sfxVolume: sx || .5 };
+    engine.adoptDocument({ screen, prefs, mode: 'classic', activeRules: { pureNewsprint: true }, paused: screen === 'paused', solved: screen === 'solved' });
+    assert.equal(oldBus.gain.value, 0);
+    assert.notEqual(graph.musicBus, oldBus);
+    assert.deepEqual([graph.sfxBus, graph.uiBus, graph.stampBus, graph.musicBus, graph.ambienceBus].map(bus => bus.gain.value), [sx, sx, sx, music, music]);
+    assert.equal(engine.getState().ambienceActive, false);
+    assert.equal(sourceCount(), before);
+  }
+  engine.updateGameContext({ phase: 'SOLVED_SUMMARY' });
+  assert.equal(sourceCount(), before, 'a loaded receipt never schedules a second victory tag');
+  assert.ok(!engine.audioTrace().some(e => e.auditionTap || e.cueId === 'music_victory_tag'));
+  engine.dispose();
+});

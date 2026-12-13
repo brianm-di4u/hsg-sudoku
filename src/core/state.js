@@ -1201,11 +1201,22 @@ export function createGameState(options = {}) {
 
   function resolveTabConflict(choice) {
     const nextDoc = saveManager.resolveTabConflict(choice, save, todayKey());
-    if (nextDoc) {
-      save = nextDoc; rtCache[0] = rtCache[1] = rtCache[2] = null; syncLiveStreaks(); syncRig();
-      syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
+    if (!nextDoc || nextDoc === save) return { ok: false, choice };
+    if (choice === 'load_latest') {
+      const { paused, drawerAutoPaused, screen } = ui;
+      resetClearedDoc(nextDoc);
+      const slot = getActiveSlot();
+      ui.drawerAutoPaused = drawerAutoPaused;
+      if (slot && screen !== 'cover') {
+        ui.paused = paused && !slot.solved;
+        ui.screen = slot.solved ? 'solved' : ui.paused ? 'paused' : 'desk';
+        startTimer();
+      }
+    } else {
+      save = nextDoc; syncLiveStreaks(); syncRig();
     }
-    return { ok: true, choice };
+    syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
+    return { ok: true, choice, adopted: choice === 'load_latest' };
   }
 
   function markClippingRead(clipId) {
@@ -1220,7 +1231,6 @@ export function createGameState(options = {}) {
   }
 
   function clearAllData() {
-    stopTimer();
     const res = saveManager.clearAllData();
     if (!res?.cleared) return { ok: false, ...res };
     resetClearedDoc(res.doc);

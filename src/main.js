@@ -513,6 +513,22 @@ function finHintConf() {
   rf(); return r;
 }
 
+// Adopt a document without going through the player's preference, pause or
+// slider actions. Those can commit a write or audition a sound.
+function adoptDocument() {
+  const st = S();
+  stopTT(); mRs = null; s2f = v1W = false; iEl = iIn = 0;
+  ui.discardDocumentInput();
+  scr = st.screen;
+  if (scr === 'cover' || st.solved) disarmBG();
+  if (!st.puzzleInstanceId) { r1C = nTs = r2D = r4S = false; uBd = 0; }
+  fsm.adoptDocument(st, win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  au.adoptDocument(st);
+  applyTheme(st.prefs.theme, false);
+  if (scr === 'cover') ensEng();
+  sTT();
+}
+
 const ACTS = {
   animAt(pl) {
     if (pl === null) { scM = false; return { scrubMode: false, clockMs: rc.animClockMs }; }
@@ -662,11 +678,8 @@ const ACTS = {
   },
   clearAllData() {
     const r = gs.clearAllData();
-    if (r?.ok) {
-      stopTT(); disarmBG(); r1C = nTs = r2D = r4S = v1W = s2f = false; iEl = iIn = uBd = 0; mRs = null;
-      fsm.runSystemBarrier('newGame', { nextPhase: DP.COVER_IDLE }); cDF(); scr = 'cover';
-      applyTheme(S().prefs.theme, false); ensEng();
-    }
+    if (r?.ok) adoptDocument();
+    else ui.render(scr);
     return r;
   },
   advanceIdleMs(pl) {
@@ -744,10 +757,8 @@ const ui = createBroadsheetUi({
       else if (ui.getOnboardingWhisper()) ui.expandOnboardingWhisper?.(true);
     },
     resolveTabConflict: (ch) => {
-      gs.resolveTabConflict(ch);
-      const st = S(); fsm.syncBoardActors(st);
-      if (st.solved && scr !== 'cover') syncSolvedSlotState(st); else if (!st.solved && scr === 'solved') { scr = 'desk'; fsm.hydrateSolvedState?.(false); }
-      rf(); sTT();
+      if (gs.resolveTabConflict(ch).adopted) adoptDocument();
+      else { rf(); sTT(); }
     },
     onEscapeHandled: (esc) => {
       if (esc.dismissed === 'hint_b' || (esc.dismissed === 'hint_a' && cm?.hintDockMode !== 'two_state')) { gs.dismissConsultDock(); fsm.dismissHint(); s2f = false; }
@@ -820,7 +831,7 @@ gs.saveManager.attachLifecycle(win, doc, {
   onStorageEvent: (ev) => {
     const r = gs.handleStorageEvent(ev);
     if (!r) return;
-    if (r.action === 'cleared_remotely' || r.kind === 'cleared_remotely') { goScene('cover'); return; }
+    if (r.adopted || r.kind === 'cleared_remotely') { adoptDocument(); return; }
     const st = S(); fsm.syncBoardActors(st); if (st.solved && scr !== 'cover') syncSolvedSlotState(st); rf(); sTT();
   },
 });

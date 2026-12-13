@@ -663,6 +663,7 @@ export function createSaveManager(options = {}) {
   }
 
   function enterForwardSchemaLock(foreignVersion) {
+    status.tabConflict = null;
     status.saveReadOnly = true; status.readOnlyReason = 'forward_schema';
     status.foreignSchemaVersion = foreignVersion; status.bannerMessage = formatForwardSchemaBanner(foreignVersion);
     if (typeof options.onForwardSchema === 'function') options.onForwardSchema(foreignVersion, status.bannerMessage);
@@ -754,18 +755,24 @@ export function createSaveManager(options = {}) {
 
   function resolveTabConflict(choice, currentDoc, referenceDateKey = null) {
     const conflict = status.tabConflict;
-    status.tabConflict = null;
-    if (!conflict) return currentDoc;
+    if (!conflict || status.saveReadOnly) return currentDoc;
     if (choice === 'load_latest') {
+      const disk = readDiskRecord(storage);
+      if (disk.kind === 'forward_schema') { enterForwardSchemaLock(disk.schemaVersion); return currentDoc; }
+      if (disk.kind === 'access_error') { markUnavailable(); return currentDoc; }
       const merged = unionMergeSaves(conflict.diskDoc, currentDoc, referenceDateKey);
       merged.slots = conflict.diskDoc.slots.map(cloneSlot);
       merged.activeSlotIndex = conflict.diskDoc.activeSlotIndex;
+      // A storage notification normally points at the exact document already on
+      // disk. Only an intervening local write needs the chosen revision restored.
+      if (disk.raw?.tabId === tabId && !saveNow(merged, { referenceDateKey }).saved) return currentDoc;
       status.lastSyncedRevision = Math.max(status.lastSyncedRevision, conflict.diskDoc.revision);
-      saveNow(merged, { referenceDateKey });
+      status.tabConflict = null;
       return merged;
     }
     const kept = unionMergeSaves(currentDoc, conflict.diskDoc, referenceDateKey);
-    saveNow(kept, { referenceDateKey });
+    if (!saveNow(kept, { referenceDateKey }).saved) return currentDoc;
+    status.tabConflict = null;
     return kept;
   }
 
@@ -780,7 +787,8 @@ export function createSaveManager(options = {}) {
         enterForwardSchemaLock(diskRec.schemaVersion);
         return { cleared: false, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion };
       }
-      try { storage.removeItem(SAVE_KEY); } catch {}
+      try { storage.removeItem(SAVE_KEY); }
+      catch { return { cleared: false, reason: 'remove_failed' }; }
     }
     status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
     return { cleared: true, doc: createEmptySave(tabId, nowFn()) };

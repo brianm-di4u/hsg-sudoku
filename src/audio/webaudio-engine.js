@@ -110,10 +110,13 @@ export function buildAudioGraph(ctx, lv = {}, opts = {}) {
   const sb = g0(sL, chF(ctx, sxT, [['l',9500,.7,0],['p',3100,2.2,-2.5],['h',160,.7,0]])), st = g0(sL, sxT), uiT = g0(BT.ui, mS), ub = g0(sL, uiT);
   const mT = g0(BT.music, mS); mT.connect(rS);
   const md = g0(1, mT), ms = g0(1, md), mf = mkF(ctx, 'l', 20000, .7, 0, ms), mp = mkF(ctx, 'l', AK[th].musicLpHz, .7, 0, mf);
-  const mb = g0(mL, chF(ctx, mp, [['p',2400,1.4,-3],['p',1150,1.1,-2],['p',260,1,-3]])), aT = g0(BT.ambience, mS), ab0 = g0(aL, aT);
+  const musicEq = chF(ctx, mp, [['p',2400,1.4,-3],['p',1150,1.1,-2],['p',260,1,-3]]), aT = g0(BT.ambience, mS), ab0 = g0(aL, aT);
+  let mb = g0(mL, musicEq);
   return {
     ctx, sampleRate: ctx.sampleRate, hasConvolver: false, ragBuffer: createRagGrainBuffer(ctx, opts.seed ?? 0x5A3D1924),
-    sfxBus: sb, stampBus: st, uiBus: ub, musicBus: mb, ambienceBus: ab0, sfxTrim: sxT, uiTrim: uiT, musicTrim: mT, ambienceTrim: aT,
+    sfxBus: sb, stampBus: st, uiBus: ub, get musicBus() { return mb; }, ambienceBus: ab0, sfxTrim: sxT, uiTrim: uiT, musicTrim: mT, ambienceTrim: aT,
+    // Scheduled notes stay on the old, fading bus even if music is immediately enabled again.
+    retirePhrase() { rp(mb.gain, 0, .03, ct(ctx)); mb = g0(0, musicEq); },
     roomReturnTrim: rT, roomDay: rD, roomNight: rN, musicPolarityLpf: mp, musicStateFilter: mf, musicStateGain: ms, musicDuckGain: md,
     compressor: cp, preScaleGain: ps, limiter: lm, masterGate: mg, getTheme: () => th,
     setLevels(nx = {}, rs = .02) {
@@ -557,6 +560,20 @@ export function createWebAudioEngine(o0 = {}) {
   return {
     unlock, handleTabHide: hide, handleTabReturn: ret, detachLifecycleListeners: () => us?.(),
     resetMusicPhraseState,
+    adoptDocument(st) {
+      stopMT(); stopAmb(.03); pendingCues.length = 0;
+      for (const voices of O.values(ln)) while (voices.length) stopV(voices.pop());
+      resetMusicPhraseState({ resetIdle: true }); nT = -1; prevHintActive = false;
+      const p = st.prefs;
+      sEn = p.sfxEnabled; sV = cl01(p.sfxVolume); mEn = p.musicEnabled; mV = cl01(p.musicVolume);
+      pn = st.screen === 'cover' ? p.pureNewsprint : st.activeRules.pureNewsprint;
+      gMode = st.mode; rm = rig.reducedMotion;
+      pSt = st.screen === 'cover' ? S0 : st.solved ? S4 : S1;
+      vTagPlayed = pSt === S4;
+      mSt = st.paused || st.drawerAutoPaused ? S5a : pSt;
+      pA = mSt === S5a ? monoNow() : 0;
+      g?.retirePhrase(); g?.setLevels(lvObj()); apStF(mSt);
+    },
     attachLifecycleListeners(env = {}) {
       us?.();
       const w = env.window || G.window, d = env.document || G.document, cl = [];

@@ -428,7 +428,7 @@ export function createBroadsheetUi(deps = {}) {
   if (!doc) {
     const noop = () => {};
     return {
-      render: noop, syncLayout: noop, applyThemeAttrs: noop, probeForcedColors: () => null,
+      render: noop, discardDocumentInput: noop, syncLayout: noop, applyThemeAttrs: noop, probeForcedColors: () => null,
       syncZoomTier: () => 'standard', getZoomTier: () => 'standard', announce: noop, resetAnnouncer: noop,
       getAnnouncerStats: () => null, showToast: noop, clearToast: noop, openDrawerUi: noop, closeDrawerUi: noop,
       syncVictoryCeremony: noop, focusActiveCell: noop, setOnboardingWhisper: noop, getOnboardingWhisper: () => null,
@@ -1112,7 +1112,7 @@ export function createBroadsheetUi(deps = {}) {
         wr.textContent = '';
         if (tc) for (const [ch, lb, cl] of [['load_latest', 'Load Latest', 'btn-primary-sm'], ['keep_local', 'Keep Local', '']]) {
           const b = E('button', `keycap keycap-sm ${cl}`.trim(), lb); b.type = 'button';
-          b.addEventListener('click', () => { uKcp('pressroom_conflict'); act.resolveTabConflict?.(ch); }); wr.append(b);
+          b.addEventListener('click', () => { uKcp('pressroom_conflict'); act.resolveTabConflict?.(ch); tryFocus(G('tab-settings')); }); wr.append(b);
         }
       }
     }
@@ -1446,6 +1446,16 @@ export function createBroadsheetUi(deps = {}) {
 
   return {
     render, syncLayout, applyThemeAttrs, probeForcedColors, syncZoomTier, getZoomTier: () => zT,
+    discardDocumentInput() {
+      dSx = dMu = ow = pPt = null; pAcSlot = r2P = we = false;
+      clearToast(); lAnn.reset(); stopHC();
+      const { boardPointerId, controlsPointerId } = fsm.getSnapshot();
+      if (boardPointerId !== null && go.hasPointerCapture(boardPointerId)) go.releasePointerCapture(boardPointerId);
+      if (controlsPointerId !== null) for (const b of cb.values()) {
+        if (b.hasPointerCapture(controlsPointerId)) b.releasePointerCapture(controlsPointerId);
+      }
+      for (const id of ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) H(id, true);
+    },
     announce, resetAnnouncer: () => lAnn.reset(), getAnnouncerStats: () => lAnn.getStats(),
     showToast, clearToast, openDrawerUi, closeDrawerUi, syncVictoryCeremony, focusActiveCell: fAC,
     closeTopLayer,

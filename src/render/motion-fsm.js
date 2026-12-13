@@ -752,6 +752,22 @@ export function createMotionFsm(o = {}) {
     return { reducedMotion: nextEff, motionPref: pref, osPrefersReduced: osRm };
   }
 
+  function adoptDocument(st, osReduced) {
+    const open = st.drawerAutoPaused ? drawer : null;
+    runSystemBarrier('editionSwitch');
+    drawer = open;
+    sel = ov.focusCell = -1; selSrc = S.USER;
+    syncBoardActors(st);
+    setInputStyle(st.prefs.inputStyle);
+    const cover = st.screen === 'cover';
+    solved = !cover && st.solved;
+    expPaused = st.paused;
+    drwPaused = !!open && !cover && !solved && !expPaused;
+    prePause = st.firstMoveArmed ? P.DESK_ACTIVE : P.DESK_READY_MOVE0;
+    setPhase(cover ? P.COVER_IDLE : solved ? P.SOLVED_SUMMARY : expPaused || drwPaused ? P.PAUSED_CURTAIN : prePause);
+    syncReducedMotion(osReduced, st.prefs.motionPref);
+  }
+
   function setMotionPref(pref) {
     return (pref === 'system' || pref === 'reduced' || pref === 'full') ? ok(syncReducedMotion(undefined, pref)) : { ok: false };
   }
@@ -1056,7 +1072,7 @@ export function createMotionFsm(o = {}) {
     getShowPassivePencil: () => passivePencil,
     getInputClockMs: () => inputNowMs(),
     setModifier, clearModifiers, stepLive, animAt, scrubAt: animAt, isIdle,
-    setMotionPref, syncReducedMotion, attachMediaListeners, detachMediaListeners,
+    setMotionPref, syncReducedMotion, attachMediaListeners, detachMediaListeners, adoptDocument,
     setAutoFocus, selectCell, setInputStyle, setDigitFirstLock, toggleDigitLock, togglePencilMode,
     executeDigitOnCell, tapDigitPad, getLongPressState, handleEscape,
     shouldIgnoreSyntheticClick: () => (inputNowMs() - lastTouchMs) <= K.touchClickDedupMs,
