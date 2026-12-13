@@ -1121,7 +1121,10 @@ export function createBroadsheetUi(deps = {}) {
         wr.textContent = '';
         if (tc) for (const [ch, lb, cl] of [['load_latest', 'Load Latest', 'btn-primary-sm'], ['keep_local', 'Keep Local', '']]) {
           const b = E('button', `keycap keycap-sm ${cl}`.trim(), lb); b.type = 'button';
-          b.addEventListener('click', () => { uKcp('pressroom_conflict'); act.resolveTabConflict?.(ch); tryFocus(G('tab-settings')); }); wr.append(b);
+          b.addEventListener('click', () => {
+            if (gs.getState().saveStatus.tabConflict !== tc) return;
+            uKcp('pressroom_conflict'); act.resolveTabConflict?.(ch); tryFocus(G('tab-settings'));
+          }); wr.append(b);
         }
       }
     }

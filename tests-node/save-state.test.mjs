@@ -396,8 +396,11 @@ test('W6-S6-01: two-tab concurrency union-merge (ledgers, locks, clippings, atte
   docA.slots[0].moveCount = 3;
   docA.slots[0].grid[2] = 9;
 
+  const beforeChoice = sharedStorage.getItem(SAVE_KEY);
   const resA = tabA.saveNow(docA, { referenceDateKey: '2026-12-04' });
-  assert.equal(resA.saved, true);
+  assert.equal(resA.saved, false, 'do not replace the other draft before a choice');
+  assert.equal(resA.reason, 'tab_conflict');
+  assert.equal(sharedStorage.getItem(SAVE_KEY), beforeChoice);
   assert.equal(resA.conflictDetected, true);
   assert.equal(conflicts.length, 1);
   assert.equal(conflicts[0].message, TAB_CONFLICT_MESSAGE);
@@ -419,6 +422,12 @@ test('W6-S6-01: two-tab concurrency union-merge (ledgers, locks, clippings, atte
   const loadedLatest = tabA.resolveTabConflict('load_latest', m, '2026-12-04');
   assert.equal(loadedLatest.slots[0].grid[1], 7);
   assert.deepEqual(loadedLatest.clippings.unlocked, [1, 2]);
+  const afterChoice = JSON.parse(sharedStorage.getItem(SAVE_KEY));
+  assert.deepEqual(afterChoice.clippings.unlocked, [1, 2]);
+  assert.equal(afterChoice.slots[0].grid[1], 7);
+  assert.equal(afterChoice.slots[0].grid[2], 0);
+  assert.ok(afterChoice.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy']);
+  assert.ok(afterChoice.ledgers.vein.dailyFirstFinishLock['2026-12-04|hard']);
   assert.equal(tabA.getStatus().tabConflict, null);
 
   // Verify storage event handling from another tab

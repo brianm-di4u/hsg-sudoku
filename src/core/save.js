@@ -524,23 +524,9 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
   return merged;
 }
 
-function slotsDiffer(aSlots, bSlots) {
-  for (let i = 0; i < 3; i++) {
-    const a = aSlots && aSlots[i];
-    const b = bSlots && bSlots[i];
-    if (Boolean(a) !== Boolean(b)) return true;
-    if (!a || !b) continue;
-    if (
-      a.puzzleInstanceId !== b.puzzleInstanceId
-      || a.moveCount !== b.moveCount
-      || a.solved !== b.solved
-      || JSON.stringify(a.grid) !== JSON.stringify(b.grid)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+// Compare editable state, including pencil and elimination masks, rules, clean
+// snapshot and both histories. An elapsed second alone is not an edit.
+const draftKey = slot => slot && JSON.stringify({ ...sanitizeSlot(slot), elapsedMs: 0, updatedAt: 0 });
 
 export function pruneOldEntries(doc, nowMs = Date.now()) {
   const activeIds = new Set(), activeLocks = new Set();
@@ -669,6 +655,34 @@ export function createSaveManager(options = {}) {
     if (typeof options.onForwardSchema === 'function') options.onForwardSchema(foreignVersion, status.bannerMessage);
   }
 
+  let accepted = [null, null, null], writer;
+  function accept(doc) {
+    accepted = doc.slots.map(draftKey);
+    writer = doc.tabId;
+    status.lastSyncedRevision = doc.revision;
+    status.tabConflict = null;
+  }
+
+  function reconcile(local, disk, dateKey, choice) {
+    const latest = choice === 'load_latest';
+    const merged = latest ? unionMergeSaves(disk, local, dateKey) : unionMergeSaves(local, disk, dateKey);
+    const disputed = [];
+    merged.slots = local.slots.map((slot, i) => {
+      const mine = draftKey(slot), other = draftKey(disk.slots[i]);
+      if (mine === other || other === accepted[i]) return slot;
+      // A remote-only edit to a parked issue can be kept independently.
+      // Never replace the mounted draft while it is under the player's hand.
+      if (latest || (i !== local.activeSlotIndex && mine === accepted[i] && !status.tabConflict?.disputed.includes(i))) return sanitizeSlot(disk.slots[i]);
+      disputed.push(i);
+      return slot;
+    });
+    if (!choice && disputed.length) {
+      status.tabConflict = { detectedAt: nowFn(), message: TAB_CONFLICT_MESSAGE, diskRevision: disk.revision, diskTabId: disk.tabId, diskDoc: disk, disputed, actions: ['load_latest', 'keep_local'] };
+      options.onTabConflict?.(status.tabConflict, merged);
+    } else if (!choice) status.tabConflict = null;
+    return merged;
+  }
+
   function load() {
     const empty = () => ({ doc: createEmptySave(tabId, nowFn()), status: { ...status } });
     if (!storage) return empty();
@@ -678,11 +692,11 @@ export function createSaveManager(options = {}) {
     if (rec.kind === 'corrupt') { status.repaired = true; status.bannerMessage = CORRUPTED_SAVE_BANNER; status.lastSyncedRevision = 0; return empty(); }
     if (rec.kind === 'empty') { status.lastSyncedRevision = 0; return empty(); }
     const normalized = normalizeSave(rec.raw, tabId, nowFn());
-    status.lastSyncedRevision = normalized.revision;
+    accept(normalized);
     return { doc: normalized, status: { ...status } };
   }
 
-  function saveNow(doc, opts = {}) {
+  function saveNow(doc, opts = {}, choice = null) {
     const nowMs = nowFn();
     if (!storage || status.saveReadOnly) {
       return { saved: false, readOnly: true, reason: status.readOnlyReason || 'storage_unavailable', foreignSchemaVersion: status.foreignSchemaVersion, conflictDetected: false, compactedTier: 0, doc };
@@ -697,15 +711,23 @@ export function createSaveManager(options = {}) {
       return { saved: false, readOnly: true, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion, conflictDetected: false, compactedTier: 0, doc };
     }
 
-    let toWrite = doc, conflictDetected = false;
-    if (diskRec.kind === 'ok') {
-      const diskDoc = normalizeSave(diskRec.raw, diskRec.raw.tabId || 'remote', nowMs);
-      if (diskDoc.revision > status.lastSyncedRevision && diskDoc.tabId !== tabId) {
-        toWrite = unionMergeSaves(doc, diskDoc, opts.referenceDateKey || null);
-        conflictDetected = true;
-        if (slotsDiffer(doc.slots, diskDoc.slots)) {
-          status.tabConflict = { detectedAt: nowMs, message: TAB_CONFLICT_MESSAGE, diskRevision: diskDoc.revision, diskTabId: diskDoc.tabId, diskDoc, actions: ['load_latest', 'keep_local'] };
-          if (typeof options.onTabConflict === 'function') options.onTabConflict(status.tabConflict, toWrite);
+    const pending = status.tabConflict;
+    let toWrite = doc;
+    const conflictDetected = !!pending || (diskRec.kind === 'ok' &&
+      (diskRec.raw.revision !== status.lastSyncedRevision || diskRec.raw.tabId !== writer));
+    if (conflictDetected) {
+      const disk = diskRec.kind === 'ok' && normalizeSave(diskRec.raw, 'remote', nowMs);
+      // A click only authorizes the revision the player was offered.
+      const decision = choice && pending && disk && JSON.stringify(disk) === JSON.stringify(pending.diskDoc) ? choice : null;
+      if (disk) toWrite = reconcile(doc, disk, opts.referenceDateKey, decision);
+      if (!decision && (choice || status.tabConflict)) return { saved: false, reason: 'tab_conflict', conflictDetected, doc: toWrite, tabConflict: status.tabConflict };
+      if (decision === 'load_latest') {
+        // No write on ordinary adoption. A local award or independent draft
+        // still has to survive the subsequent reload.
+        const progress = s => JSON.stringify([s.slots.map(draftKey), s.ledgers, s.attemptFlags, s.clippings, s.freeIssueCounters]);
+        if (progress(toWrite) === progress(disk)) {
+          accept(disk);
+          return { saved: true, doc: toWrite };
         }
       }
     }
@@ -720,7 +742,7 @@ export function createSaveManager(options = {}) {
       else if (isQuota) { status.quotaExceeded = true; status.bannerMessage = QUOTA_EXCEEDED_BANNER; }
       return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: writeRes.doc, error: writeRes.error };
     }
-    status.lastSyncedRevision = nextRev; status.lastCompactedTier = writeRes.compactedTier;
+    accept(writeRes.doc); status.lastCompactedTier = writeRes.compactedTier;
     if (status.quotaExceeded) clearQuotaFlag();
     return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: writeRes.doc, tabConflict: status.tabConflict };
   }
@@ -730,7 +752,7 @@ export function createSaveManager(options = {}) {
     if (!event || (event.key !== null && event.key !== SAVE_KEY)) return null;
     if (event.newValue === null || event.newValue === undefined || event.newValue === '') {
       const fresh = createEmptySave(tabId, nowFn());
-      status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
+      accept(fresh); clearQuotaFlag();
       return { kind: 'cleared_remotely', action: 'cleared_remotely', doc: fresh, save: fresh };
     }
     let parsed;
@@ -742,38 +764,16 @@ export function createSaveManager(options = {}) {
       return { kind: 'forward_schema', foreignSchemaVersion: ver, doc: currentDoc };
     }
     const diskDoc = normalizeSave(parsed, parsed.tabId || 'remote', nowFn());
-    if (diskDoc.tabId === tabId) return null;
-    const merged = unionMergeSaves(currentDoc, diskDoc, referenceDateKey);
-    status.lastSyncedRevision = Math.max(status.lastSyncedRevision, diskDoc.revision);
-    const hasBoardDiff = slotsDiffer(currentDoc.slots, diskDoc.slots);
-    if (hasBoardDiff) {
-      status.tabConflict = { detectedAt: nowFn(), message: TAB_CONFLICT_MESSAGE, diskRevision: diskDoc.revision, diskTabId: diskDoc.tabId, diskDoc, actions: ['load_latest', 'keep_local'] };
-      if (typeof options.onTabConflict === 'function') options.onTabConflict(status.tabConflict, merged);
-    }
-    return { kind: hasBoardDiff ? 'tab_conflict' : 'monotonic_sync', doc: merged, tabConflict: status.tabConflict };
+    if (diskDoc.revision < (status.tabConflict?.diskRevision ?? status.lastSyncedRevision)) return null;
+    const merged = reconcile(currentDoc, diskDoc, referenceDateKey);
+    if (!status.tabConflict) accept(diskDoc);
+    return { kind: status.tabConflict ? 'tab_conflict' : 'monotonic_sync', doc: merged, tabConflict: status.tabConflict };
   }
 
   function resolveTabConflict(choice, currentDoc, referenceDateKey = null) {
-    const conflict = status.tabConflict;
-    if (!conflict || status.saveReadOnly) return currentDoc;
-    if (choice === 'load_latest') {
-      const disk = readDiskRecord(storage);
-      if (disk.kind === 'forward_schema') { enterForwardSchemaLock(disk.schemaVersion); return currentDoc; }
-      if (disk.kind === 'access_error') { markUnavailable(); return currentDoc; }
-      const merged = unionMergeSaves(conflict.diskDoc, currentDoc, referenceDateKey);
-      merged.slots = conflict.diskDoc.slots.map(cloneSlot);
-      merged.activeSlotIndex = conflict.diskDoc.activeSlotIndex;
-      // A storage notification normally points at the exact document already on
-      // disk. Only an intervening local write needs the chosen revision restored.
-      if (disk.raw?.tabId === tabId && !saveNow(merged, { referenceDateKey }).saved) return currentDoc;
-      status.lastSyncedRevision = Math.max(status.lastSyncedRevision, conflict.diskDoc.revision);
-      status.tabConflict = null;
-      return merged;
-    }
-    const kept = unionMergeSaves(currentDoc, conflict.diskDoc, referenceDateKey);
-    if (!saveNow(kept, { referenceDateKey }).saved) return currentDoc;
-    status.tabConflict = null;
-    return kept;
+    if (!status.tabConflict?.actions.includes(choice)) return currentDoc;
+    const result = saveNow(currentDoc, { referenceDateKey }, choice);
+    return result.saved ? result.doc : currentDoc;
   }
 
   function clearAllData() {
@@ -790,8 +790,9 @@ export function createSaveManager(options = {}) {
       try { storage.removeItem(SAVE_KEY); }
       catch { return { cleared: false, reason: 'remove_failed' }; }
     }
-    status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
-    return { cleared: true, doc: createEmptySave(tabId, nowFn()) };
+    const doc = createEmptySave(tabId, nowFn());
+    accept(doc); clearQuotaFlag();
+    return { cleared: true, doc };
   }
 
   function getStatus() {
