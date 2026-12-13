@@ -1055,11 +1055,15 @@ export function createBroadsheetUi(deps = {}) {
   function renderFN() {
     const dg = G('field-note-diagram'); if (!dg) return;
     const br = ALPHA_BRIDGES[aBr] || ALPHA_BRIDGES.r1, bS = new Set(br.cells);
+    const line = (br.lineKind === 'row' ? 'Row ' : 'Column ') + (br.lineIdx + 1);
+    SA(dg, 'aria-label', line + ' and the Thermal Vein');
+    T('bridge-key', `Keep both shared squares (+). Seven dashes mark the rest of ${line}. Seven dots mark the rest of the Vein.`);
     dg.textContent = '';
     for (let i = 0; i < CELL_COUNT; i++) {
-      const sq = E('div', 'fn-cell'), inL = br.lineKind === 'row' ? CELL_ROW[i] === br.lineIdx : CELL_COL[i] === br.lineIdx;
-      if (bS.has(i)) { sq.classList.add('is-bridge'); sq.textContent = '×'; } else if (IS_VEIN_CELL[i]) { sq.classList.add('is-vein'); sq.textContent = '•'; } else if (inL) sq.classList.add('is-line');
-      dg.append(sq);
+      const onLine = (br.lineKind === 'row' ? CELL_ROW : CELL_COL)[i] === br.lineIdx;
+      dg.append(bS.has(i) ? E('div', 'fn-cell is-bridge', '+') :
+        IS_VEIN_CELL[i] ? E('div', 'fn-cell is-vein', '•') :
+        onLine ? E('div', 'fn-cell is-line', '–') : E('div', 'fn-cell'));
     }
     T('field-note-caption', br.caption);
     for (const b of QA(doc, '.bridge-btn')) P(b, b.dataset.bridge === aBr);
@@ -1076,6 +1080,11 @@ export function createBroadsheetUi(deps = {}) {
     if (unl) {
       art?.mountBeatWoodcut?.(rd, cR.beat, { label: '', cropPos: cR.cropPos, cropScale: cR.cropScale, floatSide: cR.floatSide });
       rd.append(hd, E('h4', 'clip-reader-title', cR.headline), E('p', 'clip-reader-body', cR.body), E('p', 'clip-reader-source', `Source: ${cR.sourceLabel}`));
+      if (cR.id === 1) {
+        const link = G('ed-bridges-link').cloneNode(true);
+        link.removeAttribute('id');
+        rd.append(link);
+      }
     } else {
       const rw = E('div', 'slip-actions'), bk = E('button', 'keycap keycap-sm', lScr === 'cover' ? 'Return to Front Page' : 'Return to Desk');
       bk.type = 'button'; bk.dataset.act = 'closeDrawer'; rw.append(bk);

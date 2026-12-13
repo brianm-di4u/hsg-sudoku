@@ -749,9 +749,10 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
 .rule-card{border:1px solid var(--br);border-radius:2px;background:var(--cell);padding:8px 10px}
 .rule-card h4{margin:0 0 4px;font-family:var(--fd);font-size:calc(14.5px*var(--fs))}
 .rule-card p,.colophon-box p,.field-note-caption{font-family:var(--fb);font-size:calc(12.5px*var(--fs))}
-.bridge-btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.bridge-btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(7em,1fr));gap:4px}
+#field-note-example p+p{margin-top:.5em}
 .field-note-diagram{display:grid;grid-template-columns:repeat(9,1fr);gap:1px;width:198px;margin:4px auto;border:2px solid var(--rs);background:var(--rh)}
-.fn-cell{aspect-ratio:1;background:var(--cell);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800}
+.fn-cell{aspect-ratio:1;background:var(--cell);display:grid;place-items:center;font:bold 18px/1 serif}
 .fn-cell.is-vein{background:var(--vnb);color:var(--vn)}
 .fn-cell.is-line{background:var(--hnb)}
 .fn-cell.is-bridge{background:var(--vn);color:var(--ctf)}
@@ -767,6 +768,7 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
 }
 
 @media (forced-colors:active){
+  .fn-cell{outline:1px solid CanvasText}
   .veranda-table-img,.cover-hero-img,.cover-hero-scrim,.broadsheet-clasp-img,.desk-left-ghost,.desk-props-stage,.desk-prop-img,.archivist-seal-img,.pause-seal-img,.keepsake-seal-img{display:none!important}
   .cover-sheet,.desk-folio,.broadsheet-drawer,.pause-curtain,.desk-controls,.keycap,.keycap-digit,.keycap-action,.btn-primary,.press-switch{background-image:none!important;border-image:none!important;box-shadow:none!important}
   :is(#desk-rail,#desk-top-bar)[inert]{opacity:1;filter:none}
