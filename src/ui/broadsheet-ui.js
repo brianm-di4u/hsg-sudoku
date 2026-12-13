@@ -1208,6 +1208,7 @@ export function createBroadsheetUi(deps = {}) {
 
   function render(expSc) {
     const st = gs.getState(), sn = fsm.getSnapshot(), sc = expSc || lScr || st.screen || 'cover';
+    if (aCR && sn.controlsPointerId === null) { aCR = null; stopHC(); }
     if (sc !== lScr) clearToast();
     lScr = sc; const ic = sc === 'cover', ar = getActRules(st);
     H('front-cover', !ic); H('broadsheet-desk', ic);
@@ -1348,17 +1349,20 @@ export function createBroadsheetUi(deps = {}) {
     const r = fsm.controlsPointerDown({ pointerId: e.pointerId, controlId: cid, digit: d, x: e.clientX, y: e.clientY, pointerType: e.pointerType || 'touch' });
     if (r?.ok) { aCR = b.getBoundingClientRect(); try { b.setPointerCapture(e.pointerId); } catch {} if (cid === 'digit') startHC(); render(); }
   });
+  const keyPoint = ({ pointerId, clientX: x, clientY: y }) => ({
+    pointerId, x, y, insideButton: !!(aCR && x >= aCR.left - 8 && x <= aCR.right + 8 && y >= aCR.top - 8 && y <= aCR.bottom + 8),
+  });
   on(dc, 'pointermove', (e) => {
-    const ins = !!(aCR && e.clientX >= aCR.left - 8 && e.clientX <= aCR.right + 8 && e.clientY >= aCR.top - 8 && e.clientY <= aCR.bottom + 8);
-    if (fsm.controlsPointerMove({ pointerId: e.pointerId, x: e.clientX, y: e.clientY, insideButton: ins })?.cancelledBySlop) { aCR = null; stopHC(); render(); }
+    if (fsm.controlsPointerMove(keyPoint(e))?.cancelledBySlop && aCR) { aCR = null; stopHC(); render(); }
   });
   on(dc, 'pointerup', (e) => {
+    const r = fsm.controlsPointerUp(keyPoint(e));
+    if (r.ignored) return;
     aCR = null; stopHC();
-    const r = fsm.controlsPointerUp({ pointerId: e.pointerId });
     if ((!r?.ok && r?.reason !== 'peer_blocked') || r.cancelledBySlop) { render(); return; }
     if (r.action === 'control_tap') act.dispatchControl?.(r.controlId); else act.onBoardInteraction?.(r);
   });
-  on(dc, 'pointercancel', (e) => { aCR = null; stopHC(); fsm.controlsPointerCancel({ pointerId: e.pointerId }); render(); });
+  on(dc, 'pointercancel', (e) => { if (fsm.controlsPointerCancel({ pointerId: e.pointerId }).ok) render(); });
   on(win, 'blur', () => { aCR = null; stopHC(); });
   on(dc, 'click', (e) => {
     if (e.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;

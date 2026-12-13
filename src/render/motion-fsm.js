@@ -369,6 +369,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function openDrawer(name) {
+    resetPointers(); clearModifiers();
     drawer = name;
     if (solved || phase === P.SOLVED_SUMMARY) {
       if (inVic()) { flushToSettled('openDrawer'); vStart = -1; }
@@ -951,20 +952,22 @@ export function createMotionFsm(o = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
     const dist = Math.hypot(x - bPtr.sx, y - bPtr.sy);
     if (dist <= slopFor(bPtr.type) && !bPtr.glide && !bPtr.cancel) return ok({ withinSlop: true, dist });
-    if (dfLock > 0) { bPtr.cancel = true; return ok({ cancelledBySlop: true, dist, gliding: false }); }
+    if (dfLock > 0 || bPtr.cancel) { bPtr.cancel = true; return ok({ cancelledBySlop: true, dist, gliding: false }); }
     bPtr.glide = true;
     const hit = hitCell(cell, x, y, metrics);
     if (hit >= 0 && hit !== bPtr.lCell) { bPtr.lCell = hit; selectCell(hit, { source: S.USER, toggleDeselect: false }); }
     return ok({ gliding: true, cell: bPtr.lCell, dist });
   }
 
-  function boardPointerUp({ pointerId, x = 0, y = 0, cell, metrics = null } = {}) {
+  function boardPointerUp({ pointerId, x = bPtr.sx, y = bPtr.sy, cell, metrics = null } = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
-    const { type, glide, cancel, sCell, lCell, hitA, dismissedConflict, wasUserSelected } = bPtr;
+    const { type, cancel, sCell, lCell, hitA, dismissedConflict, wasUserSelected } = bPtr;
+    // The last move may have been coalesced, or may never arrive.
+    const glide = bPtr.glide || Math.hypot(x - bPtr.sx, y - bPtr.sy) > slopFor(type);
     const meta = { collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict };
     clearBPtr();
     if (type === 'touch') lastTouchMs = inputNowMs();
-    if (cancel) return ok({ cancelledBySlop: true, inscribed: false, ...meta });
+    if (cancel || (glide && dfLock > 0)) return ok({ cancelledBySlop: true, inscribed: false, ...meta });
     const hit = hitCell(cell, x, y, metrics), fin = hit >= 0 ? hit : (glide ? lCell : sCell);
     if (glide) {
       if (fin >= 0) selectCell(fin, { source: S.USER, toggleDeselect: false });
@@ -1010,23 +1013,22 @@ export function createMotionFsm(o = {}) {
     return ok({ controlsPointerId: pointerId, controlId, digit: d, depressed: true, boardPointerId: bPtr.id });
   }
 
-  function controlsPointerMove({ pointerId, x = 0, y = 0, insideButton } = {}) {
+  function controlsPointerMove({ pointerId, x = cPtr.sx, y = cPtr.sy, insideButton } = {}) {
     if (badPtr(cPtr, pointerId)) return ign;
     const dist = Math.hypot(x - cPtr.sx, y - cPtr.sy);
     const keepMouseInside = cPtr.type === 'mouse' && insideButton === true;
-    if (!keepMouseInside && dist > slopFor(cPtr.type)) { clearLpTimer(); cPtr.cancel = true; depCtrl = null; return ok({ cancelledBySlop: true, dist }); }
+    if (cPtr.cancel || (!keepMouseInside && dist > slopFor(cPtr.type))) { clearLpTimer(); cPtr.cancel = true; depCtrl = null; return ok({ cancelledBySlop: true, dist }); }
     return ok({ withinSlop: true, longPressLocked: checkCtrlLongPress(inputNowMs()) });
   }
 
-  function controlsPointerUp({ pointerId } = {}) {
-    if (badPtr(cPtr, pointerId)) return ign;
-    const it = inputNowMs();
-    const firedNow = checkCtrlLongPress(it);
+  function controlsPointerUp(point = {}) {
+    // Resolve a delayed hold only after the final position passes the move guard.
+    if (!controlsPointerMove(point).ok) return ign;
     const { type, cid, d, cancel, lpFired } = cPtr;
     clearCPtr();
-    if (type === 'touch') lastTouchMs = it;
+    if (type === 'touch') lastTouchMs = inputNowMs();
     if (cancel) return ok({ cancelledBySlop: true, controlId: cid });
-    if (lpFired || firedNow) return lockRes(d, 'long_press', { mutatesBoard: false, armsClock: false });
+    if (lpFired) return lockRes(d, 'long_press', { mutatesBoard: false, armsClock: false });
     return cid === 'digit' ? tapDigitPad(d) : ok({ action: 'control_tap', controlId: cid });
   }
 
