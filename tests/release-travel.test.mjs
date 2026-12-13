@@ -12,13 +12,19 @@ function travel({ pointerType, boardTests }) {
   // Freeze the input clock only during these synchronous event sequences. The hold
   // timer cannot dispatch in the middle of one sequence, even at 321 ms.
   let clock = performance.now();
-  const send = (target, type, dx = 0, id = target === key ? 42 : 41) => {
-    const r = target.getBoundingClientRect();
-    target.dispatchEvent(new PointerEvent('pointer' + type, {
+  // Pointer travel is relative to the original contact. Measuring the key again
+  // after it depresses would add the face's 2.5px movement to a horizontal drag.
+  const origins = new Map();
+  const send = (target, type, dx = 0, id = target === key ? 42 : 41, dy = 0) => {
+    if (type === 'down') origins.set(target, target.getBoundingClientRect());
+    const r = origins.get(target);
+    const event = new PointerEvent('pointer' + type, {
       bubbles: true, pointerId: id, pointerType,
       clientX: r.left + (target === key ? r.width / 2 : 18) + dx,
-      clientY: r.top + (target === key ? r.height / 2 : 18),
-    }));
+      clientY: r.top + (target === key ? r.height / 2 : 18) + dy,
+    });
+    target.dispatchEvent(event);
+    return [event.clientX, event.clientY];
   };
   const report = (name, owner, expectedLock) => {
     const s = g.getState();
@@ -89,10 +95,17 @@ function travel({ pointerType, boardTests }) {
       const boardOwner = snap().boardPointerId;
       send(cell, 'cancel');
       report('cancel key', boardOwner, 0);
-      send(key, 'down');
+      if (pointerType === 'touch') {
+        send(key, 'down');
+        const owner = snap().controlsPointerId;
+        send(key, 'up', 12, 42, 2.5);
+        report('key diagonal 12,2.5', owner, 0);
+      }
+      const from = send(key, 'down');
       // An unrelated release cannot clear the original key bounds.
       send(key, 'up', 200, 43);
-      send(key, 'up', pointerType === 'mouse' ? 18 : 12);
+      const to = send(key, 'up', pointerType === 'mouse' ? 18 : 12);
+      return { results, from, to };
     }
     return results;
   } finally { delete performance.now; }
@@ -143,7 +156,11 @@ export const tests = [
       if (t.viewport === 'mobile') await t.page.setViewportSize({ width: 320, height: 568 });
       await t.game('newGame', issue);
       await t.waitIdle();
-      check(t, await t.page.evaluate(travel, { pointerType: t.viewport === 'mobile' ? 'touch' : 'mouse' }));
+      const pointerType = t.viewport === 'mobile' ? 'touch' : 'mouse';
+      const { results, from, to } = await t.page.evaluate(travel, { pointerType });
+      check(t, results);
+      t.log('valid key', JSON.stringify({ from, to }));
+      t.equal([to[0] - from[0], to[1] - from[1]], [pointerType === 'touch' ? 12 : 18, 0], 'pure horizontal travel');
       singleMark(t, await t.state());
     },
   },
