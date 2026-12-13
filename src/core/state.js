@@ -416,7 +416,9 @@ export function createGameState(options = {}) {
   function persistNow() {
     flushWallClockTimer();
     const res = saveManager.saveNow(save, { referenceDateKey: todayKey() });
-    if (res?.doc) save = res.doc;
+    // An unsuccessful quota retry can return a stripped candidate. Keep the live
+    // draft intact until a write has actually committed.
+    if (res?.saved) save = res.doc;
     return res;
   }
 

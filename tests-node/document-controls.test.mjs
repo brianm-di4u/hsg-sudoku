@@ -68,6 +68,23 @@ test('Keep Local retains local settings and a retryable draft if writes fail', (
   assert.equal(JSON.parse(storage.getItem()).prefs.inputStyle, 'digit_first');
 });
 
+test('A rejected Keep Local and the first new edit cannot adopt an unsaved compacted document', () => {
+  const { a, storage, value } = fixture();
+  storage.blocked = true;
+  a.resolveTabConflict('keep_local');
+  a.setDrawerAutoPaused(false);
+  a.resume();
+  const cell = a.getState().grid.indexOf(0);
+  a.placeDigit(cell, 9);
+  const s = a.getState();
+  assert.ok(s.saveStatus.quotaExceeded);
+  assert.deepEqual([s.prefs.inputStyle, s.undoDepth, s.grid[cell]], ['digit_first', 2, 9]);
+  a.undo();
+  assert.equal(a.getState().undoDepth, 1);
+  assert.equal(a.getState().grid[cell], 0);
+  assert.equal(storage.getItem(), value);
+});
+
 test('No adoption or removal on a newer-schema visit with an earlier unresolved choice', () => {
   const { a, storage } = fixture();
   const bytes = '{"schemaVersion":99,"data":"untouched"}';
