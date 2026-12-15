@@ -237,8 +237,6 @@ export function getSealSummaryLabel(st) {
   return r ? 'Relaxed · Assisted' : 'Assisted';
 }
 
-const narrowSeal = (st) => (isPR(st) ? 'Replay' : (st?.restarted ? 'Restarted' : (st?.pureNewsprintEligible ? 'Pure Print' : (st?.cleanInkEligible ? 'Clean Ink' : 'Assisted'))));
-
 export function encodePressProofGrid(be = null, md = 'classic') {
   const vn = isVeinMode(md), ev = Array.isArray(be) || ArrayBuffer.isView(be) ? be : null, rs = [];
   for (let r = 0; r < 3; r++) {
@@ -807,7 +805,7 @@ export function createBroadsheetUi(deps = {}) {
       const ic = G(`${p}-mode-icon`); if (ic) { SA(Q(ic, 'use'), 'href', iV ? '#ic-vein-9dot' : '#ic-classic-grid'); ic.classList.toggle('icon-vein', iV); }
     }
     T('hdr-edition-l1', mB); T('hdr-edition-l2', st.isIntroSeed ? 'Alpha Primer' : dl);
-    H('hdr-pure-badge', !ar.pureNewsprint || iN); H('landscape-strip', !iL);
+    H('hdr-pure-badge', !ar.pureNewsprint); H('landscape-strip', !iL);
     T('land-ed-l1', iCL ? `${TC[st.tier] || 'Easy'} ▾` : mB); T('land-ed-l2', st.isIntroSeed ? 'Primer' : dl); H('land-ed-l2', iCL); H('land-vein-count', false);
 
     const iTS = cm?.hintDockMode === 'two_state', iHB = sn.deskPhase === DP.HINT_INSPECT_B && st.consultDock?.kind === 'HINT_A';
@@ -823,7 +821,7 @@ export function createBroadsheetUi(deps = {}) {
       for (const rid of ['solved-ribbon', 'landscape-solved-ribbon']) { const rE = G(rid); if (rE) rE.dataset.ribbonSettled = 'true'; }
       for (const sid of ['solved-ribbon-stamp', 'land-solved-stamp']) { const sE = G(sid); if (sE) { sE.style.opacity = ''; sE.dataset.stampVisible = 'true'; } }
     }
-    T('solved-ribbon-time', tm); T('land-solved-time', tm); T('solved-ribbon-seal', iN ? narrowSeal(st) : getSealSummaryLabel(st));
+    T('solved-ribbon-time', tm); T('land-solved-time', tm); T('solved-ribbon-seal', getSealSummaryLabel(st));
   }
 
   const hintSpot = (st) => {
