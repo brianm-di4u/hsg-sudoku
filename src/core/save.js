@@ -740,11 +740,12 @@ export function createSaveManager(options = {}) {
       const isQuota = isQuotaExceededError(writeRes.error);
       if (isSecurityError(writeRes.error)) markUnavailable();
       else if (isQuota) { status.quotaExceeded = true; status.bannerMessage = QUOTA_EXCEEDED_BANNER; }
-      return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: writeRes.doc, error: writeRes.error };
+      return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: toWrite, error: writeRes.error };
     }
+    // Compare remote changes against the actual disk copy. Never install its trimmed history in play.
     accept(writeRes.doc); status.lastCompactedTier = writeRes.compactedTier;
     if (status.quotaExceeded) clearQuotaFlag();
-    return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: writeRes.doc, tabConflict: status.tabConflict };
+    return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: toWrite, tabConflict: status.tabConflict };
   }
 
   // Handle cross-tab window 'storage' event without clobbering active board work.

@@ -504,16 +504,18 @@ test('W6-S6-01: QuotaExceededError tiered compaction preserves active board, str
   const res = mgr.saveNow(doc);
   assert.equal(res.saved, true, 'Tiered compaction must recover from QuotaExceededError');
   assert.ok(res.compactedTier >= 3, `Expected compactedTier >= 3, got ${res.compactedTier}`);
-  assert.equal(res.doc.slots[1].undoStack.length, 0, 'Inactive slot undoStack compacted');
-  assert.equal(res.doc.attemptFlags['free:classic:easy:old-0'], undefined, '>30d attemptFlags pruned');
-  assert.ok(res.doc.attemptFlags['daily:classic:2026-12-04:easy'], 'Active slot attemptFlag preserved');
-  assert.equal(res.doc.ledgers.classic.dailyCompleted['2024-01-01'], undefined, '>400d daily log pruned');
-  assert.ok(res.doc.ledgers.classic.dailyCompleted['2026-12-04'], 'Recent daily log preserved');
+  assert.equal(res.doc.slots[1].undoStack.length, 200, 'Live history survives');
+  const disk = JSON.parse(store.getItem(SAVE_KEY));
+  assert.equal(disk.slots[1].undoStack.length, 0, 'Inactive slot undoStack compacted');
+  assert.equal(disk.attemptFlags['free:classic:easy:old-0'], undefined, '>30d attemptFlags pruned');
+  assert.ok(disk.attemptFlags['daily:classic:2026-12-04:easy'], 'Active slot attemptFlag preserved');
+  assert.equal(disk.ledgers.classic.dailyCompleted['2024-01-01'], undefined, '>400d daily log pruned');
+  assert.ok(disk.ledgers.classic.dailyCompleted['2026-12-04'], 'Recent daily log preserved');
   // Core player progress NEVER dropped
-  assert.equal(res.doc.slots[0].grid[4], 8);
-  assert.equal(res.doc.ledgers.classic.bestStreak, 14);
-  assert.equal(res.doc.ledgers.classic.bestTimesMs.easy, 42000);
-  assert.deepEqual(res.doc.clippings.unlocked, [1, 2, 3, 4]);
+  assert.equal(disk.slots[0].grid[4], 8);
+  assert.equal(disk.ledgers.classic.bestStreak, 14);
+  assert.equal(disk.ledgers.classic.bestTimesMs.easy, 42000);
+  assert.deepEqual(disk.clippings.unlocked, [1, 2, 3, 4]);
 
   // Verify compact lastCleanBoardSnapshot serialization (~200-260 B)
   const snap = encodeCleanSnapshot({
