@@ -45,7 +45,27 @@ export async function paper(t, name, selector, textSelector = selector) {
   const clip = { x: Math.max(0, Math.floor(x)), y: Math.max(0, Math.floor(y)), width: Math.ceil(width), height: Math.ceil(height) };
   const shot = style => t.page.screenshot({ clip, style, scale: 'css' });
   const face = await shot();
-  const stock = await shot(textSelector + '{-webkit-text-fill-color:transparent!important;text-shadow:none!important}');
+  // Forced colors can override transparent text fill. Hide just the ink
+  // with a DOM Range wrapper, retaining the system button face and frame.
+  let stock;
+  if (await t.page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+    const masks = await t.page.evaluateHandle(sel => Array.from(document.querySelectorAll(sel), el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const mask = document.createElement('span');
+      mask.style.visibility = 'hidden';
+      range.surroundContents(mask);
+      return mask;
+    }), textSelector);
+    try {
+      stock = await shot();
+    } finally {
+      await masks.evaluate(spans => spans.forEach(s => s.replaceWith(...s.childNodes)));
+      await masks.dispose();
+    }
+  } else {
+    stock = await shot(textSelector + '{-webkit-text-fill-color:transparent!important;text-shadow:none!important}');
+  }
   if (expanded) {
     await fs.mkdir(t.shotDir, { recursive: true });
     await fs.writeFile(path.join(t.shotDir, name + '.png'), face);
