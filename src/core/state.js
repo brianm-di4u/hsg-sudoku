@@ -205,12 +205,18 @@ export function createGameState(options = {}) {
     for (const id of Object.keys(save.attemptFlags)) if (id.startsWith('free:') && !act.has(id)) delete save.attemptFlags[id];
   }
 
+  // Imported history and clean snapshots may predate the fixed-clue guard.
+  function restorePrint(s, givens) {
+    for (let i = 0; i < N; i++) if (givens[i]) s.grid[i] = givens[i];
+  }
+
   function ensureRt(si) {
     const s = save.slots[si];
     if (!s) { rtCache[si] = null; return null; }
     const c = rtCache[si];
     if (c && c.puzzleInstanceId === s.puzzleInstanceId) return c;
     const mat = materializePuzzle(s);
+    restorePrint(s, mat.givens);
     rtCache[si] = { puzzleInstanceId: s.puzzleInstanceId, givens: mat.givens, solution: mat.solution };
     return rtCache[si];
   }
@@ -812,7 +818,7 @@ export function createGameState(options = {}) {
     const isPureStale = hint.kind === 'stage0' && hint.stage0Kind === 'stale_notes' && isPure;
     if (hint.kind === 'stage0' && !isPureStale) {
       cancelPendingAction(DESK_PENDING_KINDS);
-      ui.activeHint = { stage: 0, hint, countedExplain: false };
+      ui.activeHint = { slot: s, revision: hintRevision(s), stage: 0, hint, countedExplain: false };
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint, suggestProofread: hint.stage0Kind === 'no_logical_step' };
       return { ok: true, stage: 0, cleanInkSafe: true, hint };
     }
@@ -835,21 +841,31 @@ export function createGameState(options = {}) {
     if (isPureStale) {
       for (const c of (hint.cells || [])) if (c >= 0 && c < N) s.boxEvents[BC[c]] = 2;
       const out = { ...hint, cleanInkSafe: false };
-      ui.activeHint = { stage: 0, hint: out, countedExplain: false };
+      ui.activeHint = { slot: s, revision: hintRevision(s), stage: 0, hint: out, countedExplain: false };
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint: out, suggestProofread: false };
       persistNow();
       return { ok: true, stage: 0, cleanInkSafe: false, hint: out };
     }
     markNudgeBox(s, hint);
-    ui.activeHint = { stage: 1, hint, countedExplain: false };
+    ui.activeHint = { slot: s, revision: hintRevision(s), stage: 1, hint, countedExplain: false };
     ui.consultDock = { kind: 'HINT_A', stage: 1, hint };
     persistNow();
     return { ok: true, stage: 1, cleanInkSafe: false, hint };
   }
 
+  const hintRevision = s => JSON.stringify([s.puzzleInstanceId, s.moveCount, s.grid, s.manualNotes,
+    s.hintEliminatedMask, getActiveRules(s).pureNewsprint]);
+
+  function currentHint(s) {
+    const step = ui.activeHint;
+    if (step && step.slot === s && step.revision === hintRevision(s)) return true;
+    if (step) clearConsult();
+    return false;
+  }
+
   function advanceHintToExplain() {
     const s = getActiveSlot();
-    if (!s || s.solved || !ui.activeHint || ui.activeHint.stage < 1) return { ok: false, reason: 'no_nudge_active' };
+    if (!s || s.solved || !currentHint(s) || ui.activeHint.stage < 1) return { ok: false, reason: 'no_nudge_active' };
     flushWallClockTimer();
     const { hint } = ui.activeHint;
     ui.activeHint.stage = 2;
@@ -864,13 +880,14 @@ export function createGameState(options = {}) {
 
   function applyActiveHint() {
     const s = getActiveSlot();
-    if (!s || s.solved || !ui.activeHint) return { ok: false, reason: 'no_active_hint' };
+    if (!s || s.solved || !currentHint(s)) return { ok: false, reason: 'no_active_hint' };
     const { hint } = ui.activeHint;
     if (hint.kind === 'stage0' && hint.stage0Kind !== 'stale_notes') return { ok: false, reason: 'not_applicable' };
     flushWallClockTimer();
     const isPure = getActiveRules(s).pureNewsprint;
     const pre = capturePre(s), prevBox = s.boxEvents.slice();
     const delta = applyHintStep({
+      givens: ensureRt(save.activeSlotIndex).givens,
       grid: s.grid, manualNotes: s.manualNotes, hintEliminatedMask: s.hintEliminatedMask, hint, pureNewsprint: isPure,
     });
     if (!delta.applied) return { ok: false, reason: 'noop' };
@@ -986,6 +1003,7 @@ export function createGameState(options = {}) {
     const pSnap = snapOf(s), nSnap = s.lastCleanBoardSnapshot;
     s.grid = Array.from(dec.grid); s.manualNotes = Array.from(dec.manualNotes);
     s.hintEliminatedMask = Array.from(dec.hintEliminatedMask); s.smudges = Array.from(dec.smudges);
+    restorePrint(s, ensureRt(save.activeSlotIndex).givens);
     s.moveCount = dec.moveCount; s.updatedAt = nowFn();
     ui.proofreadErrors.fill(0); ui.activeHint = null; cancelPendingAction(DESK_PENDING_KINDS); ui.consultDock = { ...IDLE_DOCK };
     markAssisted(s);
@@ -1034,6 +1052,7 @@ export function createGameState(options = {}) {
     const pre = capturePre(s), pG = s.grid.slice(), pN = s.manualNotes.slice(), pS = s.smudges.slice();
     const frame = from.pop();
     applyUndoFrame(s, frame, isRedo);
+    restorePrint(s, ensureRt(save.activeSlotIndex).givens);
     const cells = [];
     for (let i = 0; i < N; i++) if (pG[i] !== s.grid[i] || pN[i] !== s.manualNotes[i] || pS[i] !== s.smudges[i]) cells.push(i);
     if (!cells.length && frame) {

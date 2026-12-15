@@ -1149,7 +1149,7 @@ export function getSmartHint({ grid, manualNotes = null, hintEliminatedMask = nu
   };
 }
 
-export function applyHintStep({ grid, manualNotes = null, hintEliminatedMask = null, hint, pureNewsprint = false }) {
+export function applyHintStep({ grid, givens = null, manualNotes = null, hintEliminatedMask = null, hint, pureNewsprint = false }) {
   const delta = {
     applied: false, kind: hint ? (hint.stage0Kind === 'stale_notes' ? 'repair_notes' : hint.kind) : 'none',
     gridChanges: [], noteChanges: [], elimMaskChanges: [], targetNotesWereEmpty: false,
@@ -1164,6 +1164,7 @@ export function applyHintStep({ grid, manualNotes = null, hintEliminatedMask = n
     return delta;
   }
   if (hint.kind === 'placement' && hint.placements?.length) {
+    if (hint.placements.some(({ cell }) => givens?.[cell] || grid[cell] !== 0)) return delta;
     for (const { cell, digit } of hint.placements) {
       const prev = grid[cell] | 0;
       if (prev !== digit) { grid[cell] = digit; delta.gridChanges.push({ cell, prev, next: digit }); }
