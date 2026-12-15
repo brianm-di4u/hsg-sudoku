@@ -139,7 +139,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     gutterPx = 8;
     const sidePad = 4;
     // Right pane >= 248px (44px strip + 3x3 Digit Pad + 2x3 Actions)
-    if (usableH < 301 && usableW >= 752) navigatorWidth = 150;
+    if (usableH < 299 && usableW >= 752) navigatorWidth = 150;
     const minRightPane = Math.max(205, Math.min(248, usableW - 297 - 16));
     const tentativeBoardH = Math.max(180, usableH - 2 * boardMarginV);
     const maxBoardFromH = Math.floor((tentativeBoardH - totalGridLinePx) / BOARD_SIZE) * BOARD_SIZE + totalGridLinePx;

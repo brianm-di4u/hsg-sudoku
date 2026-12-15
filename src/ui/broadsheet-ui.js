@@ -681,7 +681,7 @@ export function createBroadsheetUi(deps = {}) {
 
   function syncOrder(bp0, m) {
     if (!dc) return;
-    const bp = bp0 === BP.MOBILE_LANDSCAPE && m?.emergencyCompact ? BP.MOBILE_PORTRAIT : bp0; // short landscape uses the portrait 5x3 tray (CSS)
+    const bp = bp0 === BP.MOBILE_LANDSCAPE && m?.emergencyCompact && m.viewportWidth > 600 ? BP.MOBILE_PORTRAIT : bp0; // short landscape uses the portrait 5x3 tray (CSS)
     const k = bp === BP.MOBILE_PORTRAIT ? 'p' : (bp === BP.TABLET_PORTRAIT ? 't' : 'd');
     if (k === oKey) return;
     oKey = k;

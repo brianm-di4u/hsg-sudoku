@@ -50,6 +50,21 @@ export const tests = [{
       } else t.expect(audit.min>=(width<414||height<=540?33:44),'grid minimum '+width);
       if (width>=345 && width<414) t.expect(Math.min(audit.left,audit.right)>=24,'feasible edge '+width);
       if ([320,414,768,863].includes(width)) await t.shot('grid-'+width);
+      if (width === 320) {
+        await t.game('act','pause',{instant:true});
+        const edges = await p.evaluate(()=>[...document.querySelectorAll('.pause-inner button')]
+          .filter(b=>b.getClientRects().length)
+          .map(b=>b.getBoundingClientRect()).filter(b=>b.width<innerWidth*.6)
+          .flatMap(b=>[b.left,innerWidth-b.right]));
+        t.expect(edges.length>0 && Math.min(...edges)>=32,'Pause keeps the full side guard');
+        await t.game('act','resume');
+      }
+      if (height === 256) {
+        await t.game('act','setPrefs',{largePrint:true});
+        await t.game('act','hint');
+        const bottom = await p.evaluate(()=>document.querySelector('#consult-actions').getBoundingClientRect().bottom);
+        t.expect(bottom>0 && bottom<=height-16,'consultation actions respect the bottom inset');
+      }
     }
   },
 }];
