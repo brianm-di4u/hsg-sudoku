@@ -71,7 +71,8 @@
 [data-high-contrast="true"][data-theme="daylight"]{--inp:#182A4D;--rh:#786F5D;--vn:#174B32;--bd:#2A2420}
 [data-high-contrast="true"][data-theme="night_lamp"]{--inp:#D8E7FA;--rh:#8E8475;--vn:#9EE0B9;--bd:#D8CCB4}
 [data-large-print="true"]{--fs:1.25}
-:is([data-motion="reduced"],html.l0-flush) :is(*,*::before,*::after){transition-duration:0ms!important;animation-duration:0ms!important;animation-iteration-count:1!important}
+:is([data-motion="reduced"],html.l0-flush){--dm:0ms;--ds:0ms;--dd:0ms}
+:is([data-motion="reduced"],html.l0-flush) *{transition-duration:0ms!important;animation-duration:0ms!important;animation-iteration-count:1!important}
 
 *,*::before,*::after{box-sizing:border-box}
 html{font-size:100%}
@@ -661,10 +662,10 @@ html:not([data-wide="true"]) .keepsake-clip-thumb{max-height:80px}
 .pica-slider{-webkit-appearance:none;appearance:none;flex:1 1 auto;width:100%;min-width:44px;height:44px;min-height:44px;margin:0;padding:0;background:transparent;cursor:pointer;touch-action:manipulation}
 .pica-slider::-webkit-slider-runnable-track{height:7px;border-radius:2px;border:1.5px solid var(--br);background:var(--ptr);box-shadow:inset 0 1px 2px rgb(0 0 0/.22)}
 .pica-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:24px;height:24px;margin-top:-10px;border-radius:3px;background:var(--pth);border:2px solid var(--f1);box-shadow:var(--ptsh);transition:transform var(--dm) var(--ep)}
-.pica-slider:active::-webkit-slider-thumb{transform:translate3d(0,1px,0)}
+html:not([data-motion="reduced"]) .pica-slider:active::-webkit-slider-thumb{transform:translate3d(0,1px,0)}
 .pica-slider::-moz-range-track{height:7px;border-radius:2px;border:1.5px solid var(--br);background:var(--ptr);box-shadow:inset 0 1px 2px rgb(0 0 0/.22)}
 .pica-slider::-moz-range-thumb{width:24px;height:24px;border-radius:3px;background:var(--pth);border:2px solid var(--f1);box-shadow:var(--ptsh);transition:transform var(--dm) var(--ep)}
-.pica-slider:active::-moz-range-thumb{transform:translate3d(0,1px,0)}
+html:not([data-motion="reduced"]) .pica-slider:active::-moz-range-thumb{transform:translate3d(0,1px,0)}
 .pica-val{min-width:38px;text-align:right;font-size:12px;font-weight:700;color:var(--inm);opacity:1}
 .pica-slider-wrap[data-muted="true"] .pica-val{color:var(--kdf);opacity:1}
 .pica-slider-wrap[data-muted="true"] .pica-slider::-webkit-slider-runnable-track{border-color:var(--bdd);background:var(--kdb);box-shadow:none}

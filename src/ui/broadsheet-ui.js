@@ -501,7 +501,11 @@ export function createBroadsheetUi(deps = {}) {
   const stopHC = () => { if (hRaf !== null && typeof win?.cancelAnimationFrame === 'function') win.cancelAnimationFrame(hRaf); hRaf = null; };
   function syncHC() {
     const lp = fsm.getLongPressState();
-    for (let d = 1; d <= 9; d++) { const ch = Q(cb.get(`digit:${d}`), '.digit-charge'); if (ch) ch.style.transform = `scaleX(${((lp.active && lp.digit === d && lp.activeBar) ? lp.charge : 0).toFixed(3)})`; }
+    const pending = lp.activeBar && !lp.locked ? (isRm() ? 1 : lp.charge) : 0;
+    for (let d = 1; d <= 9; d++) {
+      const bar = Q(cb.get(`digit:${d}`), '.digit-charge');
+      if (bar) bar.style.transform = `scaleX(${d === lp.digit ? pending.toFixed(3) : 0})`;
+    }
     return lp;
   }
   function startHC() {
