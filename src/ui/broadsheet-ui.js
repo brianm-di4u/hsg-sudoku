@@ -712,7 +712,7 @@ export function createBroadsheetUi(deps = {}) {
       bp, wide: `${iW}`, tabletop: `${!!m.showTabletop}`, hintDock: m.hintDockMode || 'right_rail',
       passivePencil: `${!!m.showPassivePencil}`, narrowHeader: `${!!m.emergencyNarrowHeader}`, emergencyCompact: `${!!m.emergencyCompact}`,
       compactDesktop: `${iW && m.usableH < 620}`, midDesktop: `${iW && m.usableH >= 620 && m.usableH < 760}`,
-      compactVeranda: `${bp === BP.TABLET_PORTRAIT && m.usableH <= 620}`, compactDock: `${isCompDock()}`, compactLandCover: `${bp === BP.MOBILE_LANDSCAPE && m.viewportWidth < 720}`,
+      compactVeranda: `${m.sideTray}`, compactDock: `${isCompDock()}`, compactLandCover: `${bp === BP.MOBILE_LANDSCAPE && m.viewportWidth < 720}`,
       compactLandStrip: `${isCompLand(m, gs?.getState?.().prefs)}`,
       shortCover: `${bp !== BP.MOBILE_LANDSCAPE && (m.viewportHeight <= 600 || m.viewportWidth <= 355)}`,
       scrollFallback: `${bp === BP.MOBILE_PORTRAIT && m.usableH < 500}`,
@@ -720,7 +720,10 @@ export function createBroadsheetUi(deps = {}) {
     for (const [k, v] of [['--board-px', `${m.boardPx}px`], ['--canvas-top-offset', `${-m.topBleedPx}px`], ['--right-pane-w', `${m.rightPaneWidthPx || 242}px`], ['--header-h', `${m.headerHeightPx}px`], ['--spare-h', `${Math.max(0, m.spareH || 0)}px`], ['--sheet-max-w', `${m.sheetMaxWidthPx}px`]]) root.style.setProperty(k, v);
     const wl = G('board-well'); if (wl) { wl.style.width = `${m.boardPx}px`; wl.style.height = `${m.boardPx}px`; }
     for (let i = 0; i < CELL_COUNT; i++) { const b = cells[i], vr = m.voronoiRect[i]; if (b && vr) Object.assign(b.style, { left: `${vr.x}px`, top: `${vr.y}px`, width: `${vr.width}px`, height: `${vr.height}px` }); }
-    syncOrder(bp, m); bindRib(); syncZoomTier();
+    const offset = m.boardScreenX - m.safeInsets.left - (m.usableW - m.boardPx) / 2;
+    G('board-well').style.left = bp === BP.MOBILE_PORTRAIT ? offset + 'px' : '';
+    root.dataset.navigator = String(!!m.navigatorWidth);
+    syncOrder(m.sideTray ? BP.DESKTOP_TWO_COL : bp, m); bindRib(); syncZoomTier();
   }
 
   function syncVictoryCeremony({ startMs, hasNewClipping = false } = {}) {
@@ -1003,6 +1006,11 @@ export function createBroadsheetUi(deps = {}) {
   function renderTray(st, sn, sc) {
     const iS = sc === 'solved' || !!st.solved, iP = sc === 'paused' || sn.deskPhase === DP.PAUSED_CURTAIN, bp = cm?.breakpoint, ar = getActRules(st);
     const shKT = iS && !uim?.getState?.().victoryPose?.beat1Active, pen = !!sn.pencilMode;
+    const nav = G('square-nav');
+    nav.inert = iP || iS || sn.deskPhase === DP.HINT_INSPECT_A;
+    const stamp = G('stamp-lock');
+    stamp.disabled = !sn.digitFirstLocked || sn.selectedCell < 0;
+    T('stamp-lock', sn.digitFirstLocked || '•');
     root.dataset.pencilMode = `${pen}`; if (dc) dc.dataset.pencilMode = `${pen}`;
     const aSt = !iS && (bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL || ((cm?.spareH ?? 0) >= 24 && bp !== BP.MOBILE_LANDSCAPE));
     const noK = isTouchOrNoSingleKey(st, cm, win), lV = noK ? 'Tap' : 'Click', rC = noK ? '(tap digit again to release)' : '(Esc to release)';
@@ -1339,6 +1347,17 @@ export function createBroadsheetUi(deps = {}) {
   const clns = [];
   const on = (t, ev, fn) => { if (t?.addEventListener) { t.addEventListener(ev, fn); clns.push(() => t.removeEventListener(ev, fn)); } };
   const gKs = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
+  on(G('square-nav'), 'click', e => {
+    const b = e.target.closest('button'), sn = fsm.getSnapshot();
+    if (!b || b.disabled || G('square-nav').inert || !cm.navigatorWidth) return;
+    if (b.id === 'stamp-lock') return actKbd(sn.selectedCell);
+    const i = sn.selectedCell >= 0 ? sn.selectedCell : 40;
+    const wrap = n => (n + 9) % 9;
+    const cell = 9 * wrap(CELL_ROW[i] + Number(b.dataset.row || 0)) + wrap(CELL_COL[i] + Number(b.dataset.col || 0));
+    fsm.selectCell(cell, { source: 'user', toggleDeselect: false });
+    act.onBoardInteraction?.({ selectedCell: cell });
+    announce('polite', cells[cell].getAttribute('aria-label'));
+  });
   on(Q(doc, '.skip-link'), 'click', (e) => { e.preventDefault(); if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); });
 
   const selTab = (t) => { forgetQuestions(); apTab = t || 'settings'; if (apTab === 'scrapbook') au?.enterScrapbookReprise?.(); else if (act.enterPauseMuffle) act.enterPauseMuffle(); else au?.enterPauseMuffle?.(); render(); };

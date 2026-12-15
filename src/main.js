@@ -169,8 +169,10 @@ function syncAu(st = S(), sn = SN()) {
 
 function safeInsets() {
   if (!doc?.documentElement || !win?.getComputedStyle) return { safeTop: 0, safeRight: 0, safeBottom: 0, safeLeft: 0 };
-  const cs = win.getComputedStyle(doc.documentElement), p = (k) => parseFloat(cs.getPropertyValue(k)) || 0, eg = p('--edge-shell');
-  return { safeTop: p('--safe-top'), safeRight: Math.max(p('--safe-right'), eg), safeBottom: p('--safe-bottom'), safeLeft: Math.max(p('--safe-left'), eg) };
+  const cs = win.getComputedStyle(doc.documentElement), p = (k) => parseFloat(cs.getPropertyValue(k)) || 0;
+  const physicalLeft = p('--safe-left'), physicalRight = p('--safe-right');
+  const eg = p('--edge-shell');
+  return { android: BG.android, physicalLeft, physicalRight, safeTop: p('--safe-top'), safeRight: Math.max(physicalRight, eg), safeBottom: p('--safe-bottom'), safeLeft: Math.max(physicalLeft, eg) };
 }
 
 function cAL(force = false) {
@@ -180,6 +182,7 @@ function cAL(force = false) {
   const nx = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1, zoomTier: zt, ...safeInsets() });
   const ch = force || !cm || nx.viewportWidth !== cm.viewportWidth || nx.viewportHeight !== cm.viewportHeight
     || nx.effectiveDpr !== cm.effectiveDpr || nx.boardPx !== cm.boardPx || nx.breakpoint !== cm.breakpoint
+    || nx.physicalLeft !== cm.physicalLeft || nx.physicalRight !== cm.physicalRight
     || nx.usableW !== cm.usableW || nx.usableH !== cm.usableH || nx.hintDockMode !== cm.hintDockMode || zt !== lZt;
   cm = nx; lVw = vw; lVh = vh; lZt = zt;
   if (ch) {

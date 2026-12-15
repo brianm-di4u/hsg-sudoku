@@ -491,7 +491,7 @@ test('W3-S1-03: integer BoardLayoutMetrics across 320x568, 375x553, 844x335, 768
     { label: '360x640', width: 360, height: 640, dpr: 3, bp: BREAKPOINTS.MOBILE_PORTRAIT, minC: 38, maxC: 38, dock: 'two_state', spare: 78 },
     { label: '844x335 (no insets)', width: 844, height: 335, dpr: 3, bp: BREAKPOINTS.MOBILE_LANDSCAPE, minC: 33, maxC: 36, dock: 'two_state' },
     { label: '844x335 (iOS lr44 sb21)', width: 844, height: 335, safeLeft: 44, safeRight: 44, safeBottom: 21, dpr: 3, bp: BREAKPOINTS.MOBILE_LANDSCAPE, minC: 33, maxC: 33, dock: 'two_state' },
-    { label: '768x541', width: 768, height: 541, dpr: 2, bp: BREAKPOINTS.TABLET_PORTRAIT, minC: 35, maxC: 40, dock: 'two_state' },
+    { label: '768x541', width: 768, height: 541, dpr: 2, bp: BREAKPOINTS.TABLET_PORTRAIT, minC: 43, maxC: 50, dock: 'two_state' },
     { label: '768x1024', width: 768, height: 1024, dpr: 2, bp: BREAKPOINTS.TABLET_PORTRAIT, minC: 62, maxC: 62, dock: 'inline' },
     { label: '840x541', width: 840, height: 541, dpr: 2, bp: BREAKPOINTS.DESKTOP_TWO_COL, minC: 48, maxC: 50, dock: 'right_rail' },
     { label: '1280x800', width: 1280, height: 800, dpr: 3, bp: BREAKPOINTS.DESKTOP_WIDE, minC: 62, maxC: 62, dock: 'right_rail', passivePencil: true },
