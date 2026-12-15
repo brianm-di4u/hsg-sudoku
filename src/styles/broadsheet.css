@@ -102,7 +102,7 @@ body{font-size:1rem}
 /* Sculpted Heritage Press Plaques & CTAs */
 .keycap,.btn-primary{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:44px;min-height:44px;padding:6px 11px;border-radius:3px;font-family:var(--fu);font-size:calc(13px*var(--fs));font-weight:700;letter-spacing:.02em;line-height:1.15;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:transform var(--dm) var(--ep),opacity var(--ds) var(--ep)}
 .keycap{background:var(--kbg) var(--kb);color:var(--ink);border:1.5px solid var(--br);box-shadow:var(--ksh)}
-.keycap:active,.keycap.is-depressed{background:var(--kp);transform:translate3d(0,1.5px,0);box-shadow:inset 0 1px 2px rgb(20 14 8/.2),0 .5px var(--bd)}
+.keycap:where(:active,.is-depressed){background:var(--kp);transform:translate3d(0,1.5px,0);box-shadow:inset 0 1px 2px rgb(20 14 8/.2),0 .5px var(--bd)}
 .keycap[aria-pressed="true"],.keycap[aria-selected="true"],.keycap[aria-checked="true"]{position:relative;background:var(--kab) var(--kac);color:var(--kaf);border:var(--kad);box-shadow:var(--kas)}
 .keycap:is([aria-pressed="true"],[aria-selected="true"],[aria-checked="true"]) .icon-vein{color:currentColor}
 .keycap:is([disabled],[aria-disabled="true"],.is-disabled){background:var(--kdb);color:var(--kdf);border-color:var(--bdd);box-shadow:none;cursor:not-allowed}
@@ -760,7 +760,8 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
 
 /* Touch Hover Isolation */
 @media (hover:hover) and (pointer:fine){
-  .keycap:hover:not([disabled]):not([aria-disabled="true"]):not(.is-disabled):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-checked="true"]):not(.keycap-digit):not(.keycap-action):not(.clip-card){background:var(--khg) var(--kh)}
+  .keycap:hover:not(:is([disabled],[aria-disabled="true"],.is-disabled,[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],.keycap-digit,.keycap-action,.clip-card,.btn-primary-sm,.keycap-danger,.drawer-header *)){background:var(--khg) var(--kh)}
+  .btn-primary-sm:hover{background:var(--phg) var(--cth)}
   .btn-primary:hover{background:var(--phg) var(--cth)}
   .keycap-digit:hover,.keycap-action:hover:not([disabled]):not([aria-disabled="true"]):not(.is-disabled){filter:brightness(1.04)}
   .clip-card:hover{background:transparent;box-shadow:none}
