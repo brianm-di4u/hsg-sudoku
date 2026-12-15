@@ -332,23 +332,22 @@ html:not([data-forced-colors="true"]) :is(#desk-rail,#desk-top-bar)[inert]{opaci
 /* Controls Tray, Digit & Action Keys */
 .desk-controls{display:grid;gap:7px;padding:8px 7px;border-radius:6px;background:linear-gradient(var(--t1),var(--t2));border:2px solid var(--t3);box-shadow:inset 0 4px 12px rgb(0 0 0/.64),inset 0 0 0 1px rgb(232 204 130/.24),0 4px 10px rgb(10 6 3/.36)}
 .keycap-digit{position:relative;flex-direction:column;gap:0;padding:2px;width:44px;height:44px;place-self:center;border-radius:50%;background:var(--dgg) var(--dgb);color:var(--dgc);border:2.5px solid var(--bm);box-shadow:var(--dgs)}
-.keycap-digit:active,.keycap-digit.is-depressed{transform:translate3d(0,2.5px,0) scale(.96);box-shadow:0 1px 3px rgb(6 3 1/.68)}
+.keycap-digit:active,.keycap-digit.is-depressed{transform:none;box-shadow:0 1px 3px rgb(6 3 1/.68)}
 .keycap-digit:is([data-locked="true"],[aria-pressed="true"]){background:radial-gradient(circle at 35% 28%,#395786,#284066 68%,#1B2D4B) #2B456B;color:#FBF6EA;border-color:var(--bh);box-shadow:0 0 0 2px var(--bh),0 2px 5px rgb(6 3 1/.65)}
 .digit-num{font:700 21px/1 var(--fd)}
 .digit-rem{font-size:11px;font-weight:700;color:var(--dgr);line-height:1;margin-top:1px}
-.keycap-digit:is([aria-pressed="true"],[data-locked="true"]) .digit-rem{color:#FBF6EA}
 [data-pure-newsprint="true"] .digit-rem{visibility:hidden}
 .keycap-digit[data-active-match="true"]:not([data-locked="true"]){box-shadow:0 0 0 2px var(--bh),0 4px 8px rgb(8 4 2/.64)}
 .keycap-digit.keycap--retired{background:var(--dgrb);color:var(--dgrc);border:1.5px dashed var(--dgrd);box-shadow:inset 0 1px 3px rgb(24 18 12/.22)}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-digit.keycap--retired{border:0;opacity:1;filter:var(--dgrf);background-color:var(--dgrab);background-image:var(--dgra);background-position:center;background-size:100% 100%,116% 116%;background-repeat:no-repeat;color:var(--dgrc);box-shadow:var(--dgrs)}
 .keycap-digit.keycap--retired .digit-num{text-decoration:line-through;text-decoration-thickness:1.75px}
-.keycap-digit.keycap--retired .digit-rem{color:currentColor}
 .keycap-digit.keycap--over .digit-rem{color:var(--dgo);font-weight:800}
-.keycap-digit.keycap--conflict{box-shadow:0 0 0 2px var(--err),0 4px 7px rgb(8 4 2/.6)}
-.digit-lock-pin{display:none;position:absolute;top:4px;left:50%;transform:translateX(-50%);width:6px;height:6px;border-radius:50%;background:var(--bh);box-shadow:0 0 0 1px rgb(18 12 6/.55)}
+.keycap-digit:is([data-locked="true"],.keycap--retired) .digit-rem{color:inherit}
+.keycap--conflict::after{content:'!';position:absolute;right:-1px;top:-1px;width:14px;height:14px;border-radius:50%;background:var(--dnbg);color:var(--dnc);font:700 12px/15px var(--fu);box-shadow:0 0 0 1px var(--cell)}
+.digit-lock-pin{display:none;position:absolute;top:5px;left:5px;width:6px;height:6px;border-radius:50%;background:var(--bh);box-shadow:0 0 0 1px rgb(18 12 6/.55)}
 .keycap-digit[data-locked="true"] .digit-lock-pin{display:block}
-.digit-charge{position:absolute;left:18%;right:18%;bottom:5px;height:4px;border-radius:2px;background:var(--bh);box-shadow:0 0 4px rgb(0 0 0/.6);transform-origin:left center;transform:scaleX(0);pointer-events:none}
-[data-pencil-mode="true"] .keycap-digit:not([data-locked="true"]):not(.keycap--retired)::before{content:'';position:absolute;inset:5px;border-radius:50%;border:1.5px dashed var(--inp);pointer-events:none;opacity:.85}
+.digit-charge{position:absolute;left:28%;right:28%;bottom:1px;height:3px;border-radius:2px;background:var(--bh);box-shadow:0 0 4px rgb(0 0 0/.6);transform-origin:left center;transform:scaleX(0);pointer-events:none}
+[data-pencil-mode="true"] .keycap-digit:not([data-locked="true"]):not(.keycap--retired)::before{content:'';position:absolute;inset:1px;border-radius:50%;border:1.5px dashed var(--inp);pointer-events:none}
 [data-pencil-mode="true"] .keycap-digit:not([data-locked="true"]):not(.keycap--retired) .digit-num{font-style:italic;color:var(--inp)}
 
 .keycap-action{position:relative;flex-direction:column;gap:2px;height:44px;padding:2px 4px;border-radius:5px;background:var(--akg) var(--akb);color:var(--akc);border:2px solid var(--akd);box-shadow:var(--aks)}
@@ -769,6 +768,8 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
 }
 
 @media (forced-colors:active){
+  .keycap--conflict::after{background:ButtonFace;color:ButtonText;border:1px solid;line-height:13px;forced-color-adjust:none}
+  .digit-lock-pin,.digit-charge{background:currentColor;forced-color-adjust:none}
   .fn-cell{outline:1px solid CanvasText}
   .veranda-table-img,.cover-hero-img,.cover-hero-scrim,.broadsheet-clasp-img,.desk-left-ghost,.desk-props-stage,.desk-prop-img,.archivist-seal-img,.pause-seal-img,.keepsake-seal-img{display:none!important}
   .cover-sheet,.desk-folio,.broadsheet-drawer,.pause-curtain,.desk-controls,.keycap,.keycap-digit,.keycap-action,.btn-primary,.press-switch{background-image:none!important;border-image:none!important;box-shadow:none!important}

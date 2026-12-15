@@ -950,20 +950,23 @@ export function createBroadsheetUi(deps = {}) {
         || dkK === 'PROOFREAD_ERRORS' || dkK === 'PROOFREAD_CLEAN' || dkK === 'BOARD_FULL_CONFLICT'
         || pKind(st, 'hint_pure_newsprint') || pKind(st, 'proofread_pure_newsprint') || pKind(st, 'rewind_clean');
       dc.hidden = shKT || (!iS && aCC && cm?.hintDockMode === 'two_state');
-      const lp = fsm.getLongPressState(), dep = sn.depressedControl;
+      syncHC();
+      const dep = sn.depressedControl;
       const sD = (sn.selectedCell >= 0 && sn.selectedCell < CELL_COUNT) ? (st.grid?.[sn.selectedCell] | 0) : 0;
       for (let d = 1; d <= 9; d++) {
         const b = cb.get(`digit:${d}`); if (!b) continue;
-        const inf = st.digitPad?.[d - 1] || { remaining: 9, overCount: 0, overCountBadge: '', conflictUnderline: false, retired: false, showCount: true };
+        const inf = st.digitPad?.[d - 1] || { remaining: 9, showCount: !ar.pureNewsprint };
+        const clash = inf.hasConflict && st.prefs.conflictFirst;
+        const excess = inf.showCount && inf.overCount > 0;
         const lk = sn.digitFirstLocked === d;
         b.removeAttribute('disabled');
-        b.classList.toggle('keycap--retired', !!inf.retired); b.classList.toggle('keycap--over', inf.overCount > 0);
-        b.classList.toggle('keycap--conflict', !!inf.conflictUnderline); b.classList.toggle('is-depressed', !!(dep && dep.controlId === 'digit' && dep.digit === d));
+        b.classList.toggle('keycap--retired', !!inf.retired); b.classList.toggle('keycap--over', excess);
+        b.classList.toggle('keycap--conflict', !!clash); b.classList.toggle('is-depressed', !!(dep && dep.controlId === 'digit' && dep.digit === d));
         b.dataset.retired = `${!!inf.retired}`; b.dataset.locked = `${lk}`;
         b.dataset.activeMatch = `${!lk && !iS && !iP && !ar.pureNewsprint && sD === d}`; P(b, lk);
         const rm = Q(b, '.digit-rem'); if (rm) rm.textContent = !inf.showCount ? '' : (inf.overCountBadge || (inf.retired ? '✓' : `${inf.remaining}`));
-        const ch = Q(b, '.digit-charge'); if (ch) ch.style.transform = `scaleX(${((lp.active && lp.digit === d && lp.activeBar) ? lp.charge : 0).toFixed(3)})`;
-        SA(b, 'aria-label', `Digit ${d}${lk ? ', locked' : ''}${inf.retired ? ', all 9 placed' : (inf.overCount > 0 ? `, ${inf.overCount} over` : (inf.showCount ? `, ${inf.remaining} remaining` : ''))}`);
+        const count = !inf.showCount ? '' : inf.retired ? ', all 9 placed' : excess ? `, ${inf.overCount} over` : `, ${inf.remaining} remaining`;
+        SA(b, 'aria-label', `Digit ${d}${lk ? ', locked' : ''}${clash ? ', duplicate' : ''}${count}`);
       }
       for (const [k, dis] of [['undo', st.undoDepth <= 0], ['redo', st.redoDepth <= 0]]) { const b = cb.get(k); if (b) { b.disabled = dis; b.classList.toggle('is-disabled', dis); } }
       const pnB = cb.get('pencil'); if (pnB) { P(pnB, pen); pnB.dataset.rung2Pulse = `${r2P && !pen}`; }
