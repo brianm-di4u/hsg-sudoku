@@ -37,7 +37,8 @@ async function trial(t, variant, pure) {
   const { page } = t, label = variant + (pure ? '-pure' : '-standard');
   const use = sel => t.viewport === 'mobile' ? page.tap(sel,{timeout:3000}) : page.click(sel,{timeout:3000});
   const act = (...a) => t.game('act',...a);
-  await page.evaluate(() => localStorage.clear());
+  // The outgoing sheet flushes on pagehide. Clear in the new document,
+  // before boot, so a legal ninth cannot leak into the next rule sample.
   await page.goto(t.origin + '/index.html?art=' + (variant.endsWith('plain') ? 0 : 1));
   await page.waitForFunction(() => !!window.__game);
   await act('setPrefs',{theme:variant.startsWith('day') ? 'daylight' : 'night_lamp',
@@ -85,6 +86,7 @@ async function trial(t, variant, pure) {
 export const tests = ['day','night'].map(light => ({
   name: light + ' signed tenth, conflict mark and lock coexist independently of retirement and Pure',
   reducedMotion:true,
+  initScript:()=>localStorage.clear(),
   async run(t) {
     for (const mode of expanded ? ['art','plain','forced'] : ['art']) {
       if (mode==='forced') await t.page.emulateMedia({forcedColors:'active',colorScheme:light==='night'?'dark':'light'});
