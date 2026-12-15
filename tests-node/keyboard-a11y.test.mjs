@@ -418,7 +418,7 @@ test('W6-S2-01 / W6-S2-02: Cover primary + bypass actions never duplicate, emit 
 
   // 7. Unfinished draft covers collapse unused slot to null cleanly with zero 'All Editions'
   const draftClassic = mkState({
-    slots: [{ mode: 'classic', tier: 'hard', dateKey: '2026-12-03', label: "Today's Classic Daily · Hard", placedCount: 3, notesCount: 0, filledCount: 33, solved: false }, null, null],
+    slots: [{ mode: 'classic', tier: 'hard', dateKey: '2026-12-03', label: "Today's Classic Daily · Hard", placedCount: 3, notesCount: 0, filledCount: 33, solved: false, hasDraft: true, rules: { relaxed: false, pureNewsprint: false } }, null, null],
     ledgers: {
       classic: { totalSolves: 2, dailyCompleted: {}, bestTimesMs: { medium: 90000 } },
       vein: { totalSolves: 1, veinSolves: 1, dailyCompleted: {}, bestTimesMs: { easy: 70000 } },

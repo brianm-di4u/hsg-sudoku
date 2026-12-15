@@ -421,20 +421,19 @@ export function createGameState(options = {}) {
     return res;
   }
 
-  function hasDraft(si) {
+  function hasDraft(si, progress) {
     const s = save.slots[si];
     if (!s || s.solved) return false;
-    const p = countProg(s, ensureRt(si)?.givens);
-    return p.placedCount > 0 || p.notesCount > 0;
+    const p = progress || countProg(s, ensureRt(si)?.givens);
+    return Boolean(s.firstMoveArmed || s.elapsedMs || s.moveCount || s.undoStack.length || s.redoStack.length ||
+      p.placedCount || p.notesCount || s.hintsUsed || s.nudgesUsed || s.proofreadCount || s.autoCheckUsed);
   }
 
   function markAbandoned(si) {
+    if (!hasDraft(si)) return;
     const s = save.slots[si];
-    if (!s) return;
-    const p = countProg(s, ensureRt(si)?.givens);
-    if (!(s.firstMoveArmed || p.placedCount || p.notesCount || s.hintsUsed || s.nudgesUsed || s.proofreadCount)) return;
     const f = getFlag(s.puzzleInstanceId);
-    if (!s.solved) f.everRestarted = true;
+    f.everRestarted = true;
     if (!s.cleanInkEligible || s.hintsUsed || s.nudgesUsed || s.proofreadCount) f.everAssisted = true;
     f.updatedAt = nowFn();
   }
@@ -463,17 +462,18 @@ export function createGameState(options = {}) {
     const ex = save.slots[si], prog = countProg(ex, ensureRt(si)?.givens), today = todayKey();
     const stale = Boolean(ex.dateKey && isStaleDateKey(ex.dateKey, today));
     const exT = TIER_DISP[ex.tier] || ex.tier, reqT = TIER_DISP[req.tier] || req.tier;
+    const modeName = s => s.mode === 'vein' ? 'Thermal Vein' : 'Classic';
     let message, keepLabel, confirmLabel;
     if (stale) {
       const oS = formatDateShort(ex.dateKey), nS = formatDateShort(req.dateKey || today);
-      message = `Start Today's ${nS} Edition and replace your unfinished ${oS} draft (${prog.filledCount}/81)?`;
+      message = `Start ${nS} ${modeName(req)} ${reqT} and replace your unfinished ${oS} ${exT} draft (${prog.filledCount}/81)?`;
       keepLabel = `Keep ${oS}`; confirmLabel = `Start ${nS}`;
     } else if (si === SLOT_CLASSIC_DAILY || si === SLOT_VEIN_DAILY) {
-      message = `Replace unfinished Today's ${exT} draft (${prog.filledCount}/81) with Today's ${reqT}?`;
+      message = `Replace today's unfinished ${modeName(ex)} ${exT} draft (${prog.filledCount}/81) with Today's ${reqT}?`;
       keepLabel = `Keep ${exT}`; confirmLabel = `Start ${reqT}`;
     } else {
-      const exN = ex.isIntroSeed ? 'Alpha Fault Primer' : `Free ${exT}`;
-      const tgN = req.kind === 'intro' ? 'Alpha Fault Primer' : `Free ${reqT}`;
+      const exN = ex.isIntroSeed ? 'Alpha Fault Primer' : `Free ${modeName(ex)} ${exT}`;
+      const tgN = req.kind === 'intro' ? 'Alpha Fault Primer' : `Free ${modeName(req)} ${reqT}`;
       message = `Replace unfinished ${exN} draft (${prog.filledCount}/81) with ${tgN}?`;
       keepLabel = `Keep ${exN}`; confirmLabel = `Start ${tgN}`;
     }
@@ -484,7 +484,7 @@ export function createGameState(options = {}) {
         isIntroSeed: ex.isIntroSeed, filledCount: prog.filledCount, placedCount: prog.placedCount,
         notesCount: prog.notesCount, isStaleDate: stale,
       },
-      requested: { ...req }, message, keepLabel, confirmLabel,
+      requested: { ...req }, message: message + ' Replacing clears its time and history. Returning counts as a restart.', keepLabel, confirmLabel,
     };
   }
 
@@ -537,7 +537,7 @@ export function createGameState(options = {}) {
     }
     return mountSlot(si, makeFreshSlot({
       puzzleInstanceId: INTRO_ALPHA_SEED_ID, seedIdx: 512, transformSeed: 0, mode: 'vein', tier: 'easy', dateKey: null, isIntroSeed: true,
-    }), { pruneFreeFlags: true });
+    })); // Retain the last Free attempt's flags until the next Free issue.
   }
 
   function switchToSlot(si) {
@@ -1264,7 +1264,7 @@ export function createGameState(options = {}) {
       const prog = countProg(s, ensureRt(i)?.givens), stale = Boolean(s.dateKey && isStaleDateKey(s.dateKey, today));
       const mName = s.mode === 'vein' ? 'Thermal Vein' : 'Classic';
       return {
-        slotIndex: i, puzzleInstanceId: s.puzzleInstanceId, mode: s.mode, tier: s.tier, dateKey: s.dateKey,
+        hasDraft: hasDraft(i, prog), slotIndex: i, puzzleInstanceId: s.puzzleInstanceId, mode: s.mode, tier: s.tier, dateKey: s.dateKey,
         isIntroSeed: s.isIntroSeed, isStaleDate: stale, rules: getActiveRules(s),
         label: s.isIntroSeed ? 'Alpha Fault Primer'
           : (s.dateKey ? `${stale ? formatDateShort(s.dateKey) : "Today's"} ${mName} Daily · ${TIER_DISP[s.tier]}` : `Free ${mName} · ${TIER_DISP[s.tier]}`),

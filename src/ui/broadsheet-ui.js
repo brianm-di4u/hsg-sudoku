@@ -25,12 +25,15 @@ const abM = {};
 for (const b of M_ALPHA_BRIDGES) abM[b.id] = F({ label: `${b.label} Bridge`, cells: b.cells, lineKind: b.kind, lineIdx: b.unitIndex, caption: BCAP[b.id] || '' });
 export const ALPHA_BRIDGES = F(abM);
 
+const savedRules = s => (s.rules.relaxed ? 'Relaxed' : 'Timed') + ' · ' +
+  (s.rules.pureNewsprint ? 'Pure Newsprint' : s.rules.autoCheck ? 'Auto-Check' : 'Standard');
+
 export function findUnfinishedDraftSlot(st) {
   const sl = st?.slots; if (!Array.isArray(sl)) return null;
   const ac = Number.isInteger(st.activeSlotIndex) ? st.activeSlotIndex : -1;
   const ord = ac >= 0 && ac < sl.length ? [ac] : [];
   for (let i = 0; i < sl.length; i++) if (i !== ac) ord.push(i);
-  for (const idx of ord) { const s = sl[idx]; if (s && !s.solved && (s.placedCount > 0 || s.notesCount > 0)) return { index: idx, slot: s }; }
+  for (const idx of ord) { const s = sl[idx]; if (s?.hasDraft) return { index: idx, slot: s }; }
   return null;
 }
 
@@ -73,7 +76,7 @@ function lastMode(st) {
 
 export function resolveCoverPrimaryAction(st) {
   const dr = findUnfinishedDraftSlot(st);
-  if (dr) return { kind: 'continue_slot', slotIndex: dr.index, mode: dr.slot.mode, tier: dr.slot.tier, label: `Continue · ${dr.slot.label} (${dr.slot.filledCount}/81)` };
+  if (dr) return { kind: 'continue_slot', slotIndex: dr.index, mode: dr.slot.mode, tier: dr.slot.tier, label: `Continue · ${dr.slot.label} (${dr.slot.filledCount}/81) · ${savedRules(dr.slot)}` };
   const tot = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   const vS = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
   if (tot === 0) return { kind: 'daily', mode: 'classic', tier: 'easy', label: "Start Here · Today's Easy Classic" };
@@ -800,9 +803,15 @@ export function createBroadsheetUi(deps = {}) {
   };
   const syncOvSlip = (pfx, pend) => {
     const sl = G(`${pfx}-confirm-slip`), hf = !!(!pend && sl && doc.activeElement && sl.contains(doc.activeElement));
+    const reveal = pend && sl?.hidden;
     H(`${pfx}-confirm-slip`, !pend);
     if (!pend) { if (hf) tryFocus(G(pfx === 'cover' ? 'cover-primary-cta' : (pfx === 'keepsake' ? 'keepsake-next-btn' : 'btn-close-editions'))); return; }
     T(`${pfx}-confirm-text`, pend.message); T(`${pfx}-confirm-keep`, pend.keepLabel || 'Keep Draft'); T(`${pfx}-confirm-go`, pend.confirmLabel || 'Replace Draft');
+    if (reveal) {
+      const keep = G(`${pfx}-confirm-keep`);
+      SA(keep, 'aria-describedby', `${pfx}-confirm-text`);
+      tryFocus(keep); sl.scrollIntoView({ block: 'nearest' });
+    }
   };
 
   function renderCover(st) {
@@ -1110,7 +1119,7 @@ export function createBroadsheetUi(deps = {}) {
       ['Desk Edition 1 · Classic', 'Desk Edition 2 · Thermal Vein', 'Desk Edition 3 · Free / Primer'].forEach((fb, i) => {
         const s = st.slots?.[i], b = E('button', 'keycap slot-btn'), mt = E('span', 'slot-meta');
         b.type = 'button'; b.disabled = !s; P(b, st.activeSlotIndex === i);
-        mt.append(E('span', 'slot-title', s ? s.label : fb), E('span', 'slot-sub tabular', s ? (s.solved ? 'Solved · 81/81' : `${s.filledCount}/81${s.isStaleDate ? ' · Prior day' : ''}`) : 'Available'));
+        mt.append(E('span', 'slot-title', s ? s.label : fb), E('span', 'slot-sub tabular', s ? (s.solved ? 'Solved · 81/81' : `${s.filledCount}/81 · ${savedRules(s)}${s.isStaleDate ? ' · Prior day' : ''}`) : 'Available'));
         b.append(mt); b.addEventListener('click', () => { if (s) { uKcp('editions_slot'); act.switchSlot?.(i); } }); sE.append(b);
       });
     }
