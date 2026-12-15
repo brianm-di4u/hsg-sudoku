@@ -552,7 +552,10 @@ test('W6-P-N04, W6-S2-02/03/07/08 & W6-S1-06: Inline slip focus return, Consult 
   assert.match(uiSrc, /const closeSlip = \(id\) => \{[\s\S]*if \(id === 'preview-pure-slip'\) pPt = null;[\s\S]*const ret = SLIP_RETURN_FOCUS\[id\]; if \(ret\) tryFocus\(G\(ret\)\);/);
 
   // W6-S2-03: Consult Dock preserves focus across action rebuild & announces Stage-2 / Confirm Rewind
-  assert.match(uiSrc, /const hf = !!\(doc\.activeElement && aE\.contains\(doc\.activeElement\)\);[\s\S]*if \(hf\) tryFocus\(Q\(aE, 'button'\)\);/);
+  // W5-S5-01: first-button restoration could turn Explain into Apply.
+  assert.ok(uiSrc.includes('if (previous === dockStep)') && uiSrc.includes('if (interactive && action === safe) dockFocus = b;'));
+  assert.ok(uiSrc.includes('else tryFocus(dockFocus);') && uiSrc.includes('if (!tryFocus(cb.get(dockCaller))) fAC(sn.selectedCell);'));
+  assert.ok(!uiSrc.includes("tryFocus(Q(aE, 'button'))"));
   assert.match(mainSrc, /advanceHint: \(\) => \{[\s\S]*if \(r\.hint\?\.stage2\?\.explainText\) ui\.announce\('polite', r\.hint\.stage2\.explainText\);/);
   assert.match(mainSrc, /rewindToLastClean\(pl\) \{[\s\S]*if \(r\.confirmation\?\.message\) ui\.announce\('polite', r\.confirmation\.message\);/);
 

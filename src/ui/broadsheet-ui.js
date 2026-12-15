@@ -625,6 +625,12 @@ export function createBroadsheetUi(deps = {}) {
       if (!wExP) { const ae = doc.activeElement; if (ae && ae !== doc.body && !G('pause-curtain')?.contains(ae)) pOpen = ae; wExP = true; tryFocus(G('btn-resume')); }
     } else {
       sI([dkE, cvE, sk, tb, go, rl], false);
+      if (dockFocus && sc !== 'cover') {
+        if (dockFocus === 'return') {
+          if (!tryFocus(cb.get(dockCaller))) fAC(sn.selectedCell);
+        } else tryFocus(dockFocus);
+        dockFocus = null;
+      }
       if (wExP) { wExP = false; const op = pOpen; pOpen = null; if (!tryFocus(op) && sc !== 'cover') fAC(); }
     }
   }
@@ -895,20 +901,40 @@ export function createBroadsheetUi(deps = {}) {
     }
   }
 
+  const clashActions = [['Jump to Clash', 'btn-primary-sm', () => act.jumpToFirstClash?.()], ['Proofread Board', '', () => act.proofread?.()]];
+  let dockStep, dockCaller, dockFocus;
   function renderDock(st, sn, sc) {
     const dE = G('consult-dock'), aE = G('consult-actions'); if (!dE || !aE) return;
     const iS = sc === 'solved' || !!st.solved, dk = st.consultDock || { kind: 'IDLE' }, iTS = cm?.hintDockMode === 'two_state';
+    dockFocus = null;
+    const previous = dockStep, active = doc.activeElement;
+    dockStep = null;
     if (iS || sn.deskPhase === DP.PAUSED_CURTAIN) { dE.hidden = true; dE.dataset.dockState = 'IDLE'; return; }
+    if (previous && dE.contains(active)) dockFocus = 'return';
     const cp = isCompDock();
-    const mnt = (ds, kk, bd, sb, btns, pf = '') => {
+    const mnt = (ds, kk, bd, sb, btns, pf = '', safe = btns.at(-1)) => {
       dE.hidden = false; dE.dataset.dockState = ds; T('consult-kicker', kk);
       const bE = G('consult-body');
       if (bE) { if (cp && pf) { bE.textContent = ''; bE.append(E('strong', 'consult-inline-prefix', `${pf}: `), doc.createTextNode(bd)); } else bE.textContent = bd; }
       H('consult-sub', !sb); if (sb) T('consult-sub', sb);
-      const hf = !!(doc.activeElement && aE.contains(doc.activeElement));
+      const interactive = ds !== 'ONBOARDING_WHISPER';
+      // Keep native focus and the same nodes on a passive repaint. All handlers
+      // dispatch current actions, except Focus Stale Cell which captures a cell.
+      dockStep = [st.puzzleInstanceId, ds, st.pendingConfirmation?.kind, dk.stage, dk.hint?.cells, bd, btns.map(b => b[0])].join('|');
+      if (previous === dockStep) { dockFocus = null; syncOvCue(); return; }
+      dockCaller = ds === 'HINT_A' ? 'hint' : 'proofread';
       aE.textContent = '';
-      for (const [lb, cl, fn] of btns) { const b = E('button', `keycap keycap-sm ${cl}`.trim(), lb); b.type = 'button'; b.addEventListener('click', () => { uKcp('consult'); fn(); }); aE.append(b); }
-      if (hf) tryFocus(Q(aE, 'button'));
+      for (const action of btns) {
+        const [lb, cl, fn] = action;
+        const b = E('button', `keycap keycap-sm ${cl}`.trim(), lb);
+        b.type = 'button';
+        SA(b, 'aria-describedby', sb ? 'consult-body consult-sub' : 'consult-body');
+        b.addEventListener('click', () => { if (aE.contains(b) && !dE.hidden) { uKcp('consult'); fn(); } });
+        aE.append(b);
+        // Prefer the non-mutating exit, or Jump on a clash-only diagnostic.
+        if (interactive && action === safe) dockFocus = b;
+      }
+      if (interactive) G('consult-body').parentElement.scrollTop = 0;
       syncOvCue();
     };
     if (dk.kind === 'HINT_A' && sn.deskPhase === DP.HINT_INSPECT_B && iTS) { dE.hidden = true; dE.dataset.dockState = 'HINT_B'; return; }
@@ -938,14 +964,14 @@ export function createBroadsheetUi(deps = {}) {
         const pL = (cp && h.applyWaivesSeals) ? 'Auto-Prune' : (h.applyLabel || 'Repair Notes');
         const bs = h.stage0Kind === 'stale_notes'
           ? [[pL, 'btn-primary-sm', () => act.applyHint?.({ stage0Repair: true })], ...(h.cells?.length ? [['Focus Stale Cell', '', () => act.focusStaleCell?.(h.cells[0])]] : []), ['Dismiss', '', () => act.dismissConsult?.()]]
-          : (h.isContradiction ? [['Jump to Clash', 'btn-primary-sm', () => act.jumpToFirstClash?.()], ['Proofread Board', '', () => act.proofread?.()]]
+          : (h.isContradiction ? clashActions
             : (h.stage0Kind === 'no_logical_step' ? [['Proofread Board', 'btn-primary-sm', () => act.proofread?.()], ...(st.undoDepth > 0 ? [['Undo Last Move', '', () => act.dispatchControl?.('undo')]] : []), ['Continue', '', () => act.dismissConsult?.()]] : [['Continue', '', () => act.dismissConsult?.()]]));
         const sN = h.stage0Kind === 'stale_notes' && ar.pureNewsprint
           ? (h.cleanInkSafe === false
             ? (cp ? 'Clean Ink & Pure waived.' : 'Square reveal recorded — Clean Ink & Pure Newsprint seals waived for this edition.')
             : (cp ? 'Auto-prune waives seals; clear manually to keep.' : 'Automated note pruning assists this issue and forfeits Clean Ink & Pure Newsprint seals.'))
           : (cp ? 'Clean Ink stays intact if fixed manually.' : 'Diagnostic only — Clean Ink stays intact if resolved manually or via Undo.');
-        return mnt('HINT_A', 'COPY-EDITOR DIAGNOSTIC', h.summary || '', cp ? sN : (h.detail ? `${h.detail} ${sN}` : sN), bs, h.isContradiction ? 'Conflict' : 'Diagnostic');
+        return mnt('HINT_A', 'COPY-EDITOR DIAGNOSTIC', h.summary || '', cp ? sN : (h.detail ? `${h.detail} ${sN}` : sN), bs, h.isContradiction ? 'Conflict' : 'Diagnostic', h.isContradiction ? bs[0] : undefined);
       }
       const s2 = (dk.stage ?? 1) >= 2, pn = ar.pureNewsprint ? ' and Pure Newsprint' : '';
       const sub = cp ? (ar.pureNewsprint ? 'Clean Ink & Pure waived.' : 'Clean Ink waived.')
@@ -962,7 +988,7 @@ export function createBroadsheetUi(deps = {}) {
       ], 'Proofread');
     }
     if (dk.kind === 'PROOFREAD_CLEAN') return mnt('PROOFREAD_CLEAN', 'EDITORIAL PROOFREAD', 'Proofread Clean — every entered digit matches the edition key so far.', '', [['Continue', '', () => act.dismissConsult?.()]], 'Proofread');
-    if (dk.kind === 'BOARD_FULL_CONFLICT') return mnt('BOARD_FULL_CONFLICT', 'DUPLICATE ON SHEET', 'All 81 squares are filled, but duplicate digits remain in at least one house.', '', [['Jump to Clash', 'btn-primary-sm', () => act.jumpToFirstClash?.()], ['Proofread Board', '', () => act.proofread?.()]], 'Duplicate');
+    if (dk.kind === 'BOARD_FULL_CONFLICT') return mnt('BOARD_FULL_CONFLICT', 'DUPLICATE ON SHEET', 'All 81 squares are filled, but duplicate digits remain in at least one house.', '', clashActions, 'Duplicate', clashActions[0]);
   }
 
   function renderTray(st, sn, sc) {
@@ -1467,6 +1493,7 @@ export function createBroadsheetUi(deps = {}) {
   const isEdT = (el) => !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || el.closest?.('[contenteditable="true"]')));
   const mMap = { Shift: 'shift', Control: 'ctrl', Meta: 'meta', Alt: 'alt' };
   on(doc, 'keydown', (e) => {
+    if (e.repeat && e.key === 'Enter' && e.target.closest?.('#consult-dock')) { e.preventDefault(); return; }
     if (mMap[e.key]) fsm.setModifier(mMap[e.key], true);
     const sn = fsm.getSnapshot(), st = gs.getState();
     const md = sn.activeDrawer === 'editions' ? G('drawer-editions') : (sn.activeDrawer ? G('drawer-pressroom') : (!G('pause-curtain')?.hidden ? G('pause-curtain') : null));
