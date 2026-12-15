@@ -21,7 +21,8 @@ export const tests = ['hint','proofread'].flatMap(command => [false,true].map(pu
           const box = el.getBoundingClientRect();
           const g = window.__game.getState();
           return [el.textContent.trim().slice(0,45),el.getAttribute('aria-describedby'),
-            document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('button')===el,
+            box.top>=0 && box.bottom<=innerHeight && box.left>=0 && box.right<=innerWidth &&
+              document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('button')===el,
             g.consultDock?.kind,g.pendingConfirmation?.kind,g.moveCount,box.toJSON()];
         });
         const ax = await dock.ariaSnapshot();
