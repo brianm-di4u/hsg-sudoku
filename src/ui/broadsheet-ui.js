@@ -734,7 +734,46 @@ export function createBroadsheetUi(deps = {}) {
       if (typeof bd.scrollTo === 'function') bd.scrollTo({ top, behavior: isRm() ? 'auto' : 'smooth' }); else bd.scrollTop = top;
     } else scrollInto(rd, 'start');
   };
+  const previews = ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip'];
+  const visible = el => el && !el.closest('[hidden],[inert]');
+  let question;
+  function forgetQuestions() {
+    if (question) H(question.id, true);
+    question = pPt = null;
+    pAcSlot = false;
+    for (const id of previews) H(id, true);
+  }
+  function ask(id) {
+    forgetQuestions();
+    const slip = G(id), opener = G(SLIP_RETURN_FOCUS[id]);
+    if (!visible(opener)) return;
+    const st = gs.getState(), copy = Q(slip, 'p');
+    copy.dataset.original ??= copy.textContent;
+    const label = st.puzzleInstanceId ? [isVeinMode(st.mode) ? 'Thermal Vein' : 'Classic', TL[st.tier], st.dateKey || 'Free ' + st.seedIdx].join(' · ') + '. ' : '';
+    copy.textContent = label + copy.dataset.original;
+    // A delayed click on an old control cannot accept a later request.
+    const actions = Q(slip, '.slip-actions');
+    actions.replaceWith(actions.cloneNode(true));
+    idC.clear();
+    question = { id, slip, current: gs.guardAttempt() };
+    H(id, false);
+    tryFocus(Q(slip, 'button'));
+    slip.scrollIntoView({ block: 'nearest' });
+  }
+  function accept(id, button) {
+    if (question?.id !== id || !question.slip.contains(button)) return false;
+    const valid = visible(question.slip) && question.current();
+    forgetQuestions();
+    return valid;
+  }
+  function dismissQuestion() {
+    const id = question?.id || previews.find(key => visible(G(key)));
+    if (!id || !visible(G(id))) return false;
+    closeSlip(id);
+    return true;
+  }
   const closeSlip = (id) => {
+    if (question?.id === id) question = null;
     if (!id) return;
     if (id === 'preview-pure-slip') pPt = null;
     if (id === 'preview-autocheck-slip') pAcSlot = false;
@@ -1196,7 +1235,7 @@ export function createBroadsheetUi(deps = {}) {
   }
 
   function openDrawerUi(name, op = null) {
-    clearToast();
+    forgetQuestions(); clearToast();
     const cd = op || (doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null);
     if (!cd?.closest?.('.broadsheet-drawer') || !dOpen) dOpen = cd;
     const iE = name === 'editions';
@@ -1212,8 +1251,8 @@ export function createBroadsheetUi(deps = {}) {
   }
 
   function closeDrawerUi() {
-    clearToast(); pPt = null; pAcSlot = false; cmtSl('sfx', 'qs-sfx-slider', 'sfxVolume'); cmtSl('music', 'qs-music-slider', 'musicVolume');
-    for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom', 'preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) H(id, true);
+    clearToast(); forgetQuestions(); cmtSl('sfx', 'qs-sfx-slider', 'sfxVolume'); cmtSl('music', 'qs-music-slider', 'musicVolume');
+    for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom']) H(id, true);
     const sn = fsm.getSnapshot(); syncFocus(lScr, sn);
     const op = dOpen; dOpen = null;
     if (!tryFocus(op)) { if (sn.deskPhase === DP.PAUSED_CURTAIN && lScr !== 'cover') tryFocus(G('btn-resume')); else if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); }
@@ -1222,7 +1261,7 @@ export function createBroadsheetUi(deps = {}) {
   function render(expSc) {
     const st = gs.getState(), sn = fsm.getSnapshot(), sc = expSc || lScr || st.screen || 'cover';
     if (aCR && sn.controlsPointerId === null) { aCR = null; stopHC(); }
-    if (sc !== lScr) clearToast();
+    if (sc !== lScr) { forgetQuestions(); clearToast(); }
     lScr = sc; const ic = sc === 'cover', ar = getActRules(st);
     H('front-cover', !ic); H('broadsheet-desk', ic);
     applyThemeAttrs(st.prefs, {
@@ -1244,6 +1283,7 @@ export function createBroadsheetUi(deps = {}) {
     if (!sn.activeDrawer) { if (!G('drawer-backdrop')?.hidden) closeDrawerUi(); }
     else { const iE = sn.activeDrawer === 'editions'; H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE); if (iE) renderEditions(st); else renderPressroom(st, sc); }
     syncArt(sc, st, sn); syncFocus(sc, sn);
+    if (question && (!question.current() || !visible(question.slip))) forgetQuestions();
   }
 
   const kdB = G('btn-kbd-disclosure');
@@ -1254,7 +1294,7 @@ export function createBroadsheetUi(deps = {}) {
   const gKs = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
   on(Q(doc, '.skip-link'), 'click', (e) => { e.preventDefault(); if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); });
 
-  const selTab = (t) => { apTab = t || 'settings'; if (apTab === 'scrapbook') au?.enterScrapbookReprise?.(); else if (act.enterPauseMuffle) act.enterPauseMuffle(); else au?.enterPauseMuffle?.(); render(); };
+  const selTab = (t) => { forgetQuestions(); apTab = t || 'settings'; if (apTab === 'scrapbook') au?.enterScrapbookReprise?.(); else if (act.enterPauseMuffle) act.enterPauseMuffle(); else au?.enterPauseMuffle?.(); render(); };
   on(Q(G('consult-dock'), '.consult-prose-scroll'), 'scroll', syncOvCue);
 
   on(G('app-shell'), 'click', (e) => {
@@ -1263,6 +1303,7 @@ export function createBroadsheetUi(deps = {}) {
     const br = e.target.closest?.('.bridge-btn[data-bridge]'); if (br) { uKcp('field_note_bridge'); aBr = br.dataset.bridge || 'r1'; renderFN(); return; }
     const tg = e.target.closest?.('[data-act]'); if (!tg || tg.disabled) return;
     const a = tg.dataset.act, ag = tg.dataset.arg;
+    if (['applySlotRule', 'requestPure', 'requestAutoCheck'].includes(a)) forgetQuestions();
     if (a !== 'toggleTheme') uKcp(a);
     const askPure = (nv, slotOnly) => {
       const st = gs.getState();
@@ -1287,8 +1328,8 @@ export function createBroadsheetUi(deps = {}) {
       openBridges: () => { act.openDrawer?.('colophon', tg); scrollInto(G('field-note-diagram')?.closest?.('section') || G('field-note-diagram'), 'start'); tryFocus(Q(doc, '#panel-colophon .bridge-btn[aria-pressed="true"]') || Q(doc, '#panel-colophon .bridge-btn')); },
       pause: () => act.pause?.(), resume: () => act.resume?.(), goToCover: () => { act.closeDrawer?.(); act.goToCover?.(); },
       reopenHint: () => act.reopenHintFromSwap?.(), dismissSwap: () => { we = false; act.dismissConsult?.(); },
-      showEl: () => { H(ag, false); if (ag in SLIP_RETURN_FOCUS) tryFocus(gFoc(G(ag))[0]); }, hideEl: () => closeSlip(ag),
-      confirmRestart: () => { H('pause-restart-confirm', true); H('set-restart-confirm', true); act.closeDrawer?.(); act.restart?.(); },
+      showEl: () => ask(ag), hideEl: () => closeSlip(ag),
+      confirmRestart: () => { if (accept(tg.closest('.inline-slip').id, tg)) { act.closeDrawer?.(); act.restart?.(); } },
       keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = newClip(st); if (cl !== null && !isPR(st)) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
       jumpLedgers: () => { scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start'); announce('polite', 'Jumped to Separated Edition Ledgers'); },
       keepsakeNext: () => gKs(() => act.startNextFromKeepsake?.()), keepsakeNew: () => gKs(() => act.openDrawer?.('editions', tg)),
@@ -1308,9 +1349,9 @@ export function createBroadsheetUi(deps = {}) {
       requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setPrefs?.({ autoCheck: false, applyToActiveSlot: false }); },
       confirmAutoCheck: () => { const so = pAcSlot; closeSlip('preview-autocheck-slip'); if (so) act.setActiveSlotRule?.('autoCheck', true); else act.setPrefs?.({ pureNewsprint: false, autoCheck: true, applyToActiveSlot: false }); },
       toggleKbd: () => { const op = tg.getAttribute('aria-expanded') === 'true'; SA(tg, 'aria-expanded', `${!op}`); H('kbd-settings-body', op); },
-      clearStep1: () => { H('set-clear-step1', false); H('set-clear-step2', true); tryFocus(gFoc(G('set-clear-step1'))[0]); },
-      clearStep2: () => { H('set-clear-step1', true); H('set-clear-step2', false); tryFocus(gFoc(G('set-clear-step2'))[0]); },
-      confirmClearAll: () => { selCl = null; asB = 'all'; H('set-clear-step2', true); act.clearAllData?.(); },
+      clearStep1: () => ask('set-clear-step1'),
+      clearStep2: () => { if (accept('set-clear-step1', tg)) ask('set-clear-step2'); },
+      confirmClearAll: () => { if (accept('set-clear-step2', tg)) { selCl = null; asB = 'all'; act.clearAllData?.(); } },
     };
     mp[a]?.();
   });
@@ -1386,9 +1427,8 @@ export function createBroadsheetUi(deps = {}) {
   // Android Back: close the top dialog layer (a confirmation slip, then a drawer) the way Escape does. Returns false when none is open.
   function closeTopLayer() {
     const sn = fsm.getSnapshot(), st = gs.getState(), vis = (id) => G(id) && !G(id).hidden;
-    if (vis('pause-restart-confirm')) { closeSlip('pause-restart-confirm'); return true; }
+    if (dismissQuestion()) return true;
     if (sn.activeDrawer === 'editions' && vis('editions-confirm-slip')) { act.cancelPendingEdition?.(); return true; }
-    if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (vis(sid)) { closeSlip(sid); return true; } }
     if (sn.activeDrawer) { act.closeDrawer?.(); return true; }
     if (vis('cover-confirm-slip') || vis('keepsake-confirm-slip')) { act.cancelPendingEdition?.(); return true; }
     if (vis('keepsake-share-slip')) { closeSlip('keepsake-share-slip'); return true; }
@@ -1420,9 +1460,8 @@ export function createBroadsheetUi(deps = {}) {
     e.preventDefault();
     const tp = cmD.type;
     if (tp === 'escape') {
-      if (!G('pause-restart-confirm')?.hidden) return closeSlip('pause-restart-confirm');
+      if (dismissQuestion()) return;
       if (sn.activeDrawer === 'editions' && !G('editions-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
-      if (sn.activeDrawer && sn.activeDrawer !== 'editions') { for (const sid of ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) if (!G(sid)?.hidden) return closeSlip(sid); }
       if (sn.activeDrawer) return void act.closeDrawer?.();
       if (!G('cover-confirm-slip')?.hidden || !G('keepsake-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
       if (sn.deskPhase === DP.PAUSED_CURTAIN && sn.explicitPaused) return void act.resume?.();
@@ -1467,7 +1506,7 @@ export function createBroadsheetUi(deps = {}) {
       if (controlsPointerId !== null) for (const b of cb.values()) {
         if (b.hasPointerCapture(controlsPointerId)) b.releasePointerCapture(controlsPointerId);
       }
-      for (const id of ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip', 'set-restart-confirm', 'set-clear-step1', 'set-clear-step2']) H(id, true);
+      forgetQuestions();
     },
     announce, resetAnnouncer: () => lAnn.reset(), getAnnouncerStats: () => lAnn.getStats(),
     showToast, clearToast, openDrawerUi, closeDrawerUi, syncVictoryCeremony, focusActiveCell: fAC,

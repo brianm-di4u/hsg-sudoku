@@ -1326,6 +1326,10 @@ export function createGameState(options = {}) {
   syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex);
 
   return {
+    guardAttempt() {
+      const document = save, slot = getActiveSlot(), grid = slot?.grid, moves = slot?.moveCount;
+      return () => document === save && slot === getActiveSlot() && grid === slot?.grid && moves === slot?.moveCount;
+    },
     getState, getActiveSlotIndex, getVisibleNotes, openDaily, openFreeIssue, openIntroAlpha,
     switchToSlot, restartIssue, confirmPendingAction, cancelPendingAction, placeDigit, toggleNote,
     eraseCell, requestHint, advanceHintToExplain, applyActiveHint, dismissConsultDock, proofreadBoard,

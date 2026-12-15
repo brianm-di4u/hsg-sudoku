@@ -64,8 +64,18 @@ function compare(choice, redo) {
       t.expect(!!(await t.state()).saveStatus.tabConflict && await bytes(b) === changed, 'detached old controls cannot resolve the new choice');
       await a.close();
       if (!redo) await t.shot('draft-' + choice);
+      let oldRestart;
+      if (choice === 'Load Latest') {
+        await b.click('#set-btn-restart');
+        oldRestart = await b.locator('#set-restart-confirm [data-act=confirmRestart]').elementHandle();
+      }
       const button = buttons.filter({ hasText: choice });
       if (t.viewport === 'mobile') await button.tap(); else await button.press('Enter');
+      if (oldRestart) {
+        const adopted = await bytes(b);
+        await oldRestart.evaluate(el => el.click());
+        t.expect(await bytes(b) === adopted && !(await t.state()).restarted, 'old Restart cannot touch adopted draft');
+      }
       const chosen = await t.state();
       t.equal(chosen.saveStatus.tabConflict, null, 'resolved on explicit choice');
       t.equal(chosen.prefs.theme, choice === 'Load Latest' ? 'night_lamp' : 'daylight', 'only adoption replaces preferences');
