@@ -44,13 +44,16 @@ export const tests = ['hard', 'vein', 'later', 'same'].map(kind => ({
     for (const name of ['manualNotes','undoDepth','hintsUsed','nudgesUsed','grid','hintEliminatedMask']) t.equal(after[name],loaded[name],name);
     t.log(JSON.stringify([kind,loaded.deskPhase,loaded.grid.slice(0,2),loaded.undoDepth,loaded.hintsUsed,await p.evaluate(()=>document.activeElement.id)]));
     await t.shot('loaded-' + kind);
-    if (kind === 'hard') await p.evaluate(k => {
+    // Install after pagehide's final save, immediately before hydration.
+    if (kind === 'hard') await p.addInitScript(k => {
       const doc = JSON.parse(localStorage.getItem(k));
       doc.slots[0].grid[0] = 9;
       localStorage.setItem(k, JSON.stringify(doc));
+      window.damagedClue = JSON.parse(localStorage.getItem(k)).slots[0].grid[0];
     }, key);
     await p.reload();
     await p.waitForFunction(() => !!window.__game);
+    if (kind === 'hard') t.equal(await p.evaluate(() => window.damagedClue), 9, 'damaged clue reached hydration');
     await t.game('act','openDesk');
     const restored = await t.state();
     t.equal(restored.grid, loaded.grid, 'printed values survive reload or repair');
