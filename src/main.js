@@ -678,8 +678,10 @@ const ACTS = {
   },
   clearAllData() {
     const r = gs.clearAllData();
-    if (r?.ok) adoptDocument();
-    else ui.render(scr);
+    if (r?.ok) {
+      adoptDocument();
+      ui.announce('polite', r.sessionOnly ? 'Session reset. Device storage was unavailable.' : 'Device data cleared.');
+    } else ui.render(scr);
     return r;
   },
   advanceIdleMs(pl) {

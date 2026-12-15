@@ -1236,7 +1236,7 @@ export function createGameState(options = {}) {
     const res = saveManager.clearAllData();
     if (!res?.cleared) return { ok: false, ...res };
     resetClearedDoc(res.doc);
-    return { ok: true, cleared: true };
+    return { ok: true, cleared: true, sessionOnly: res.sessionOnly };
   }
 
   function solveActiveDirectlyForTest() {

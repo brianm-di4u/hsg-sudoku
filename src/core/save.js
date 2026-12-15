@@ -626,7 +626,7 @@ export function createSaveManager(options = {}) {
 
   const status = {
     tabId,
-    storageAvailable: storageProbe.available,
+    storageAvailable: storageProbe.available, sessionOnly: !storage,
     saveReadOnly: !storageProbe.available,
     readOnlyReason: storageProbe.available ? null : 'storage_unavailable',
     foreignSchemaVersion: null,
@@ -792,7 +792,7 @@ export function createSaveManager(options = {}) {
     }
     const doc = createEmptySave(tabId, nowFn());
     accept(doc); clearQuotaFlag();
-    return { cleared: true, doc };
+    return { cleared: true, sessionOnly: !storage, doc };
   }
 
   function getStatus() {

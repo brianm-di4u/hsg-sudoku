@@ -572,12 +572,19 @@ export function createBroadsheetUi(deps = {}) {
         '<div class="device-actions"><button id="set-btn-restart" type="button" class="keycap full-width-btn" data-act="showEl" data-arg="set-restart-confirm">Restart Active Issue</button>',
         slH('set-restart-confirm', 'slip-danger', 'Restarting clears placed digits and forfeits Clean Ink, Pure Newsprint, and Best Time.', 'Keep Progress', 'hideEl', 'set-restart-confirm', 'Restart Issue', 'confirmRestart', 'keycap-danger'),
         '<button id="set-btn-clear-all" type="button" class="keycap keycap-danger-outline full-width-btn" data-act="clearStep1">Clear All Device Data</button>',
+        '<p id="clear-error" class="slip-text" hidden></p>',
         slH('set-clear-step1', 'slip-danger', 'Erase all saved puzzles, streaks, ledgers, and clippings on this device?', 'Cancel', 'hideEl', 'set-clear-step1', 'Continue to Final Confirm', 'clearStep2', 'keycap-danger'),
         slH('set-clear-step2', 'slip-danger', 'Final confirmation: permanently removes local progress and cannot be undone.', 'Keep My Data', 'hideEl', 'set-clear-step2', 'Erase Everything', 'confirmClearAll', 'keycap-danger', 'set-clear-confirm'),
         '</div>',
       ].join('')),
     ].join('');
     idC.clear();
+    if (gs.getState().saveStatus?.sessionOnly) {
+      T('set-btn-clear-all', 'Reset This Session');
+      Q(G('set-clear-step1'), 'p').textContent = 'Reset this session only? Device storage is unavailable.';
+      Q(G('set-clear-step2'), 'p').textContent = 'Discard this session? Any saved device data will stay untouched.';
+      T('set-clear-confirm', 'Reset Session');
+    }
   }
 
   uim?.bindElements?.({
@@ -739,6 +746,7 @@ export function createBroadsheetUi(deps = {}) {
   let question;
   function forgetQuestions() {
     if (question) H(question.id, true);
+    H('clear-error', true);
     question = pPt = null;
     pAcSlot = false;
     for (const id of previews) H(id, true);
@@ -1351,7 +1359,22 @@ export function createBroadsheetUi(deps = {}) {
       toggleKbd: () => { const op = tg.getAttribute('aria-expanded') === 'true'; SA(tg, 'aria-expanded', `${!op}`); H('kbd-settings-body', op); },
       clearStep1: () => ask('set-clear-step1'),
       clearStep2: () => { if (accept('set-clear-step1', tg)) ask('set-clear-step2'); },
-      confirmClearAll: () => { if (accept('set-clear-step2', tg)) { selCl = null; asB = 'all'; act.clearAllData?.(); } },
+      confirmClearAll: () => {
+        if (!accept('set-clear-step2', tg)) return;
+        const result = act.clearAllData();
+        if (result.ok) {
+          selCl = null; asB = 'all';
+          tryFocus(G('cover-primary-cta'));
+          return;
+        }
+        const message = result.reason === 'forward_schema'
+          ? 'Nothing erased. A newer save is protected.'
+          : 'Could not erase device data. Your progress is still here.';
+        T('clear-error', message); H('clear-error', false);
+        tryFocus(G('set-btn-clear-all'));
+        G('clear-error').scrollIntoView({ block: 'center' });
+        announce('assertive', message);
+      },
     };
     mp[a]?.();
   });
