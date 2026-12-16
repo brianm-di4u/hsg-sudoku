@@ -26,7 +26,7 @@ async function complete(page, move) {
 export const tests = [{
   name: 'Two different Free finishes retain independent credit, reader destinations and duplicate replay proof',
   reducedMotion: true,
-  initScript() {
+  initScript: () => {
     window.pressTime = new Date(2026, 11, 12, 10).valueOf();
     Date.now = () => window.pressTime;
     window.addEventListener('storage', e => e.stopImmediatePropagation(), true);
@@ -51,6 +51,7 @@ export const tests = [{
       t.equal([first.newlyUnlockedClippingId, distinct.newlyUnlockedClippingId, replay.newlyUnlockedClippingId],
         [1, 8, null], 'two grants then no grant');
       t.equal(save.ledgers.classic.totalSolves, 2, 'two first credits');
+      t.equal([first.elapsedMs, distinct.elapsedMs, replay.elapsedMs], [4000, 4000, 4000], 'every input used the controlled clock');
       t.equal(save.slots[2].puzzleInstanceId, first.puzzleInstanceId, 'conflicting Free slot left to its owner');
       t.equal(replay.practiceReplay, true, 'second 41 is practice');
       t.expect((await c.textContent('#keepsake-clip-title')).includes('Practice Replay'), 'no third clipping');
