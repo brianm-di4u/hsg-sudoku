@@ -1,3 +1,4 @@
+import { paper } from './press-faces.test.mjs';
 // Hold the actual hit owner at each corner. Freeze only the gesture clock.
 const issue = {mode:'classic',tier:'easy',dateKey:'2026-12-12'};
 export const tests = ['daylight','night_lamp'].map(theme => ({
@@ -65,6 +66,11 @@ export const tests = ['daylight','night_lamp'].map(theme => ({
             for(let c=0;c<4;c++){
               await check('down',0,c,true);
               if(c===0)await t.shot(tag+(digit?'-digit':'-action'));
+              if(c===0&&!digit){
+                const ink=await paper(t,tag+'-ink','#desk-controls','.keycap-action:not(:disabled) .act-label:not(.act-label-full)');
+                t.log(tag,JSON.stringify(ink.map(s=>[s.text,s.backings.length])));
+                t.expect(ink.length>=3&&ink.every(s=>s.backings.length>0),'action lettering visible through bezel');
+              }
               await check('cancel',40,c,false);
             }
             t.equal((await t.state()).grid,before,'cancel preserved grid');

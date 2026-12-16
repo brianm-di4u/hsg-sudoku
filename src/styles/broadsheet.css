@@ -371,7 +371,7 @@ html:not([data-forced-colors="true"]) :is(#desk-rail,#desk-top-bar)[inert]{opaci
 html:not([data-wide="true"]):not([data-zoom-tier="text_only"]) .keycap-action{gap:1px;padding:1px 4px}
 html:not([data-wide="true"]) .keycap-action .icon{width:14px;height:14px}
 /* Square contact beneath the round bezel. The light catches the upper left lip. */
-.key-seat{position:absolute;width:100%;height:100%;box-sizing:content-box;border:inherit;border-color:transparent;forced-color-adjust:none}
+.key-seat{position:absolute;width:100%;height:100%;box-sizing:content-box;border:solid transparent;border-width:inherit;forced-color-adjust:none}
 .key-seat::before{margin:-1px;content:'';position:absolute;inset:0;border-radius:6px;box-shadow:inset 1px 1px 1px #fff1c97a,inset -1px -2px 1px #30170180}
 .keycap-digit .key-seat::before{margin:0;border-radius:50%}
 .is-depressed .key-seat::before,:focus-visible:active .key-seat::before{box-shadow:inset 1px 3px 1px #190e05dc,inset -1px -2px #ffe297}
