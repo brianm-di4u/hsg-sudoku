@@ -437,17 +437,28 @@ const pressIssue = { mode: 'classic', tier: 'easy', dateKey: '2026-12-12' };
 const pressSizes = [[863,256], [640,360], [844,335], [320,568]];
 tests.push({
   name: 'Pressroom short settings stay inside the player from the desk and Pause',
-  viewports: ['mobile'], reducedMotion: true, initScript: pressInit,
+  viewports: ['mobile'], reducedMotion: true,
+  initScript: () => {
+    Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 16) Mobile' });
+    window.solveClock = new Date(2026, 11, 12, 9).getTime();
+    Date.now = () => window.solveClock;
+  },
   async run(t) {
     const p = t.page;
     await t.game('newGame', pressIssue);
     await t.game('act', 'toggleNote', { cell: 0, digit: 9 });
+    let activeMs = 0;
     for (const [width,height] of pressSizes) for (const hand of ['left','right']) {
       const label = 'press-' + width + '-' + hand;
       await pressSetup(t, width, height, hand);
       const menu = width > height ? 'btn-land-menu' : 'btn-menu';
+      // Separate real solving from the drawer interval and the resumed board.
+      await p.evaluate(() => { window.solveClock += 1300; });
       await p.tap('#' + menu, {timeout:2500});
       const before = await t.state();
+      activeMs += 1300;
+      t.equal(before.elapsedMs, activeMs, 'active time charged up to entry');
+      await p.evaluate(() => { window.solveClock += 9000; });
       await t.shot(label + '-start');
       await pressRoute(t, label);
       await p.tap('#btn-close-pressroom');
@@ -456,6 +467,7 @@ tests.push({
       await p.tap(width > height ? '#btn-land-pause' : '#btn-pause');
       await p.tap('#pause-btn-pressroom');
       const pause = await t.state();
+      await p.evaluate(() => { window.solveClock += 6000; });
       await touchRoute(t, label);
       const after = await t.state();
       t.equal([after.screen, after.elapsedMs, after.manualNotes, await p.evaluate(() => document.activeElement.id)],
