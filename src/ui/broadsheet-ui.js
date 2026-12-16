@@ -536,10 +536,11 @@ export function createBroadsheetUi(deps = {}) {
   const cb = new Map(), dc = G('desk-controls');
   if (dc) {
     const ps = [];
-    for (let d = 1; d <= 9; d++) ps.push(`<button type="button" class="keycap keycap-digit" data-ctrl="digit" data-digit="${d}" aria-label="Digit ${d}"><span class="digit-num tabular">${d}</span><span class="digit-rem tabular">9</span><span class="digit-lock-pin" aria-hidden="true"></span><span class="digit-charge" aria-hidden="true"></span></button>`);
+    const seat = '<span class="key-seat" aria-hidden="true"></span>';
+    for (let d = 1; d <= 9; d++) ps.push(`<button type="button" class="keycap keycap-digit" data-ctrl="digit" data-digit="${d}" aria-label="Digit ${d}">${seat}<span class="digit-num tabular">${d}</span><span class="digit-rem tabular">9</span><span class="digit-lock-pin" aria-hidden="true"></span><span class="digit-charge" aria-hidden="true"></span></button>`);
     for (const [id, ic, lb, cp, kb, ar, ex] of ACTION_BUTTON_DEFS) {
       const lbH = cp ? `<span class="act-label act-label-full">${lb}</span><span class="act-label act-label-compact" aria-hidden="true">${cp}</span>` : `<span class="act-label">${lb}</span>`;
-      ps.push(`<button type="button" class="keycap keycap-action ${ex}" data-ctrl="${id}" aria-label="${ar}"${id === 'pencil' ? ' aria-pressed="false"' : ''}><svg class="icon" aria-hidden="true"><use href="#${ic}"/></svg>${lbH}<span class="kbd-hint" aria-hidden="true">${kb}</span></button>`);
+      ps.push(`<button type="button" class="keycap keycap-action ${ex}" data-ctrl="${id}" aria-label="${ar}"${id === 'pencil' ? ' aria-pressed="false"' : ''}>${seat}<svg class="icon" aria-hidden="true"><use href="#${ic}"/></svg>${lbH}<span class="kbd-hint" aria-hidden="true">${kb}</span></button>`);
     }
     dc.innerHTML = ps.join('');
     for (const b of QA(dc, '[data-ctrl]')) cb.set(b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl, b);
@@ -1064,7 +1065,11 @@ export function createBroadsheetUi(deps = {}) {
       const pnB = cb.get('pencil'); if (pnB) { P(pnB, pen); pnB.dataset.rung2Pulse = `${r2P && !pen}`; }
       P(cb.get('hint'), sn.hintStage >= 1);
       const khM = getKbdHintsForPrefs(st.prefs);
-      for (const [id] of ACTION_BUTTON_DEFS) { const kh = Q(cb.get(id), '.kbd-hint'); if (kh) { const ch = khM[id] || ''; kh.textContent = ch; kh.hidden = !ch; } }
+      for (const [id] of ACTION_BUTTON_DEFS) {
+        const b = cb.get(id);
+        b?.classList.toggle('is-depressed', !b.disabled && dep?.controlId === id);
+        const kh = Q(b, '.kbd-hint'); if (kh) { const ch = khM[id] || ''; kh.textContent = ch; kh.hidden = !ch; }
+      }
     }
 
     H('keepsake-tray', !shKT);
@@ -1495,7 +1500,10 @@ export function createBroadsheetUi(deps = {}) {
     if (r.ignored) return;
     aCR = null; stopHC();
     if ((!r?.ok && r?.reason !== 'peer_blocked') || r.cancelledBySlop) { render(); return; }
-    if (r.action === 'control_tap') act.dispatchControl?.(r.controlId); else act.onBoardInteraction?.(r);
+    if (r.action === 'control_tap') {
+      cb.get(r.controlId)?.classList.remove('is-depressed');
+      act.dispatchControl?.(r.controlId);
+    } else act.onBoardInteraction?.(r);
   });
   on(dc, 'pointercancel', (e) => { if (fsm.controlsPointerCancel({ pointerId: e.pointerId }).ok) render(); });
   on(win, 'blur', () => { aCR = null; stopHC(); });
