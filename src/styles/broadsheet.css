@@ -186,7 +186,7 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 
 /* Compact Cover (Landscape & Short/Narrow Portrait) */
 @media (max-height:540px) and (min-aspect-ratio:6/5),(max-height:600px) and (max-aspect-ratio:6/5),(max-height:600px) and (min-height:541px),(max-width:355px){
-  .cover-almanac{font-size:calc(11px*var(--fs));padding:2px 0;letter-spacing:.04em}
+  .cover-almanac{font-size:calc(11px*var(--fs));padding:4px 0 2px;letter-spacing:.04em}
   .masthead-title{font-family:var(--fd);font-variant-caps:small-caps;letter-spacing:.02em;font-size:clamp(19px,5.4vw,24px)}
   .cover-subhead{padding-bottom:3px;font-size:calc(12px*var(--fs))}
   .cover-engraving{min-height:26px;max-height:36px;padding:0}

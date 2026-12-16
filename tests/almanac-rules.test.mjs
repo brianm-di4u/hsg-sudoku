@@ -68,7 +68,9 @@ export const tests = [{
       await t.game('act','setDate',issue);
       await page.evaluate(android => document.documentElement.classList.toggle('android',android),touch);
       if (blocked) {
-        await page.addStyleTag({content:'html{--safe-left:29px;--safe-right:9px}'});
+        await page.addStyleTag({content:'html:root{--safe-left:29px;--safe-right:9px}'});
+        t.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--safe-left').trim()),
+          '29px','asymmetric insets active');
         t.expect(await page.isVisible('#cover-wire-banner'), 'storage notice');
       }
       for (const theme of ['daylight','night_lamp']) for (const largePrint of [false,true]) {
