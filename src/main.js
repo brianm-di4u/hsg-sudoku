@@ -345,6 +345,7 @@ function emitMut(res, mut = null) {
 }
 
 function beginVic(comp, { overrideClipping } = {}) {
+  if (comp?.then) return comp.then(receipt => receipt && beginVic(receipt));
   stopTT(); disarmBG(); scr = 'solved'; ui.render('solved');
   const clip = overrideClipping !== undefined ? overrideClipping : (comp?.newlyUnlockedClipping ?? null), sn = SN();
   ui.syncVictoryCeremony({ startMs: sn.victoryStartMs >= 0 ? sn.victoryStartMs : rc.animClockMs, hasNewClipping: clip !== null });
@@ -596,7 +597,9 @@ const ACTS = {
       const ps = S(), gc = r.delta?.gridChanges || [], nc = r.delta?.noteChanges || [];
       if (r.completion) {
         const lg = gc[gc.length - 1];
-        fsm.triggerVictory({ cell: lg?.cell, digit: lg?.next, newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: ps.puzzleInstanceId || 'issue' });
+        const victory = receipt => receipt && fsm.triggerVictory({ cell: lg?.cell, digit: lg?.next, newlyUnlockedClipping: receipt.newlyUnlockedClipping, puzzleInstanceId: ps.puzzleInstanceId || 'issue' });
+        if (r.completion.then) r.completion.then(victory);
+        else victory(r.completion);
         syncCv(); beginVic(r.completion);
       } else {
         const dt = new Set();

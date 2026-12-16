@@ -419,7 +419,9 @@ export function createGameState(options = {}) {
   const stopTimer = () => { flushWallClockTimer(); ui.timerRunning = false; };
   const armOrFlush = (s) => { if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); } else flushWallClockTimer(); };
 
+  let pendingFinish;
   function persistNow() {
+    if (pendingFinish) return { saved: false, reason: 'finishing' };
     flushWallClockTimer();
     const res = saveManager.saveNow(save, { referenceDateKey: todayKey() });
     // A failed conflict resolution must not replace the live document.
@@ -628,13 +630,46 @@ export function createGameState(options = {}) {
     s.redoStack = [];
   }
 
-  function finalizeCompletion(s) {
+  function finalizeCompletion(s, direct = false) {
     stopTimer();
     const now = nowFn();
     s.solved = true; s.updatedAt = now;
     ui.screen = 'solved'; ui.consultDock = { ...IDLE_DOCK }; ui.activeHint = null; ui.proofreadErrors.fill(0);
     cancelPendingAction();
 
+    function commit() {
+      if (getActiveSlot() !== s || !s.solved) return null;
+      let receipt;
+      saveManager.saveNow(save, { referenceDateKey: todayKey(), finish(doc) {
+        save = doc;
+        return receipt = award(s, now);
+      } });
+      return receipt || award(s, now); // unavailable or read-only storage
+    }
+    // Stop time and lock edits synchronously. Publish only after the last
+    // shared claim has committed. A remote clear invalidates the queued slot.
+    if (!direct && !saveManager.getStatus().saveReadOnly) {
+      try {
+        const locks = options.locks || globalThis.window?.navigator?.locks;
+        if (locks) {
+          pendingFinish = s;
+          let started = false;
+          const finish = () => {
+            started = true;
+            pendingFinish = null;
+            return commit();
+          };
+          return locks.request('hsg-sudoku:finish', finish).catch(error => {
+            if (started) throw error;
+            return finish();
+          });
+        }
+      } catch { pendingFinish = null; } // locked-down origin
+    }
+    return commit();
+  }
+
+  function award(s, now) {
     const rules = getActiveRules(s);
     const f = getFlag(s.puzzleInstanceId);
     const everR = Boolean(f.everRestarted || s.restarted);
@@ -647,9 +682,15 @@ export function createGameState(options = {}) {
     const totBefore = save.ledgers.classic.totalSolves + save.ledgers.vein.totalSolves;
     const veinBefore = save.ledgers.vein.veinSolves;
     const lockKey = isDaily ? `${s.dateKey}|${s.tier}` : null;
-    const practiceReplay = Boolean((lockKey && ledger.dailyFirstFinishLock[lockKey]) || f.everSolved);
+    const practiceReplay = Boolean((lockKey && (ledger.dailyFirstFinishLock[lockKey] || ledger.dailyCompleted[s.dateKey]?.[s.tier])) ||
+      f.everSolved || save.freeWins.includes(s.puzzleInstanceId) || save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId));
+    s.cleanInkEligible = cleanInk;
+    s.pureNewsprintEligible = pureNewsprint;
+    s.restarted = everR;
 
     if (!practiceReplay) {
+      // The Free slot prunes superseded attempt flags on each deal.
+      if (!isDaily && !s.isIntroSeed) save.freeWins = [...save.freeWins, s.puzzleInstanceId].slice(-48);
       ledger.totalSolves += 1;
       if (s.mode === 'vein') ledger.veinSolves = ledger.totalSolves;
       (ledger.solvedTiers ||= { easy: false, medium: false, hard: false, expert: false })[s.tier] = true;
@@ -677,7 +718,7 @@ export function createGameState(options = {}) {
     syncLiveStreaks();
 
     let clip = null;
-    if (!f.clippingClaimed && !save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId)) {
+    if (!practiceReplay && !f.clippingClaimed) {
       clip = pickNextClippingId(save.clippings.unlocked, { mode: s.mode, totalSolvesBefore: totBefore, veinSolvesBefore: veinBefore });
       f.clippingClaimed = true; f.updatedAt = now;
       if (clip !== null) {
@@ -732,7 +773,7 @@ export function createGameState(options = {}) {
     }
     refreshClean(s);
     const post = evalPost(s, pre, true);
-    persistNow();
+    if (!post.completion) persistNow();
     return { ok: true, cell, prev, next: digit, completion: post.completion, conflicts: post.conflicts.count, events: post.events, consultDock: ui.consultDock };
   }
 
@@ -917,7 +958,7 @@ export function createGameState(options = {}) {
     refreshClean(s);
     syncAutoCheckErrors(s, save.activeSlotIndex);
     const post = evalPost(s, pre, delta.gridChanges.length > 0);
-    persistNow();
+    if (!post.completion) persistNow();
     return { ok: true, delta, assisted, targetNotesWereEmpty: Boolean(delta.targetNotesWereEmpty), completion: post.completion, events: post.events };
   }
 
@@ -1069,7 +1110,7 @@ export function createGameState(options = {}) {
     s.updatedAt = nowFn();
     refreshClean(s);
     const post = evalPost(s, pre, false);
-    persistNow();
+    if (!post.completion) persistNow();
     return { ok: true, frame, cells, events: post.events };
   }
 
@@ -1263,9 +1304,7 @@ export function createGameState(options = {}) {
     const sol = readSol(save.activeSlotIndex, 'test_solve');
     if (!s.firstMoveArmed) { s.firstMoveArmed = true; s.elapsedMs = Math.max(s.elapsedMs, 1000); }
     for (let i = 0; i < N; i++) s.grid[i] = sol[i];
-    const comp = finalizeCompletion(s);
-    persistNow();
-    return comp;
+    return finalizeCompletion(s, true);
   }
 
   function getVisibleNotes(cell) {

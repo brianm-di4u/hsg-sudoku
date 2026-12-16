@@ -124,6 +124,7 @@ export function createEmptySave(tabId = createTabId(), nowMs = Date.now()) {
     activeSlotIndex: 0,
     slots: [null, null, null],
     attemptFlags: {},
+    freeWins: [],
     ledgers: {
       classic: createEmptyLedger(false),
       vein: createEmptyLedger(true),
@@ -351,6 +352,7 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
     base.slots = [0, 1, 2].map((i) => sanitizeSlot(raw.slots[i], base.prefs));
   }
   base.attemptFlags = sanitizeAttemptFlags(raw.attemptFlags);
+  if (Array.isArray(raw.freeWins)) base.freeWins = raw.freeWins.filter(id => typeof id === 'string' && id.startsWith('free:')).slice(-48);
   base.ledgers = {
     classic: sanitizeLedger(raw.ledgers && raw.ledgers.classic, false),
     vein: sanitizeLedger(raw.ledgers && raw.ledgers.vein, true),
@@ -480,6 +482,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
       ])).slice(0, 28),
     },
     attemptFlags: {},
+    freeWins: [...new Set([...local.freeWins, ...disk.freeWins])].slice(-48),
     freeShuffleBags: { ...disk.freeShuffleBags, ...local.freeShuffleBags },
     freeIssueCounters: { ...local.freeIssueCounters },
     prefs: {
@@ -713,14 +716,15 @@ export function createSaveManager(options = {}) {
 
     const pending = status.tabConflict;
     let toWrite = doc;
+    // Finish against the actual document, even after a tab-id/revision collision.
     const conflictDetected = !!pending || (diskRec.kind === 'ok' &&
-      (diskRec.raw.revision !== status.lastSyncedRevision || diskRec.raw.tabId !== writer));
+      (!!opts.finish || diskRec.raw.revision !== status.lastSyncedRevision || diskRec.raw.tabId !== writer));
     if (conflictDetected) {
       const disk = diskRec.kind === 'ok' && normalizeSave(diskRec.raw, 'remote', nowMs);
       // A click only authorizes the revision the player was offered.
       const decision = choice && pending && disk && JSON.stringify(disk) === JSON.stringify(pending.diskDoc) ? choice : null;
       if (disk) toWrite = reconcile(doc, disk, opts.referenceDateKey, decision);
-      if (!decision && (choice || status.tabConflict)) return { saved: false, reason: 'tab_conflict', conflictDetected, doc: toWrite, tabConflict: status.tabConflict };
+      if (!decision && (choice || (status.tabConflict && !opts.finish))) return { saved: false, reason: 'tab_conflict', conflictDetected, doc: toWrite, tabConflict: status.tabConflict };
       if (decision === 'load_latest') {
         // No write on ordinary adoption. A local award or independent draft
         // still has to survive the subsequent reload.
@@ -732,10 +736,31 @@ export function createSaveManager(options = {}) {
       }
     }
 
+    // The lock orders competing finishes. Check once more after reconciliation
+    // for edits by ordinary writers, before mutating any totals or slot flags.
+    const disputed = status.tabConflict;
+    if (opts.finish) {
+      if (disputed && diskRec.kind !== 'ok') return { saved: false, reason: 'tab_conflict', doc };
+      const current = readDiskRecord(storage);
+      if (current.kind === 'access_error') {
+        markUnavailable();
+        return { saved: false, readOnly: true, reason: status.readOnlyReason, doc };
+      }
+      if (current.kind !== diskRec.kind || JSON.stringify(current.raw) !== JSON.stringify(diskRec.raw)) {
+        if (opts.retry) return { saved: false, reason: 'changed', doc };
+        return saveNow(doc, { ...opts, retry: true });
+      }
+      if (opts.finish(toWrite).practiceReplay && disputed) return { saved: false, reason: 'tab_conflict', doc: toWrite };
+    }
     const nextRev = Math.max(toWrite.revision || 0, status.lastSyncedRevision) + 1;
     toWrite.schemaVersion = APP_SCHEMA_VERSION; toWrite.revision = nextRev; toWrite.tabId = tabId; toWrite.updatedAt = nowMs;
 
-    const writeRes = writeWithCompaction(storage, toWrite, nowMs);
+    // Credit a distinct proof even during a conflict. Never elect a draft on
+    // behalf of the player. Leave the disputed boards exactly as stored.
+    const candidate = disputed && !choice ? { ...toWrite, activeSlotIndex: disputed.diskDoc.activeSlotIndex,
+      slots: toWrite.slots.map((slot, i) => disputed.disputed.includes(i) ? disputed.diskDoc.slots[i] : slot),
+    } : toWrite;
+    const writeRes = writeWithCompaction(storage, candidate, nowMs);
     if (!writeRes.saved) {
       const isQuota = isQuotaExceededError(writeRes.error);
       if (isSecurityError(writeRes.error)) markUnavailable();
@@ -743,7 +768,9 @@ export function createSaveManager(options = {}) {
       return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: toWrite, error: writeRes.error };
     }
     // Compare remote changes against the actual disk copy. Never install its trimmed history in play.
-    accept(writeRes.doc); status.lastCompactedTier = writeRes.compactedTier;
+    if (candidate === toWrite) accept(writeRes.doc);
+    else status.tabConflict = { ...disputed, diskDoc: normalizeSave(writeRes.doc), diskRevision: nextRev, diskTabId: tabId };
+    status.lastCompactedTier = writeRes.compactedTier;
     if (status.quotaExceeded) clearQuotaFlag();
     return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: toWrite, tabConflict: status.tabConflict };
   }

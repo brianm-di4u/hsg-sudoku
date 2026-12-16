@@ -46,6 +46,8 @@ Authoritative mechanics and systems reference distilled from locked `WF-1`, `WF-
 
 ## 4. Daily Determinism, 3 Checkpoint Slots & Canonical `hsg-sudoku:save:v1` (`daily.js`, `save.js`)
 
+The final legal digit stops active time. Before issuing the proof, cooperating browser tabs take an exclusive Web Lock, reconcile saved progress and recheck the current revision. A Daily belongs to its original date, variant and tier. Free uses the actual issue ID. A duplicate is practice, with no new article, solve credit or record. A distinct solve gets its own credit, even when a disputed draft must stay on disk until the player chooses. The optional v1 `freeWins` list remembers the last 48 Free wins after slot replacement, including finishes after the archive is full. Older saves retain all existing grants. Without shared writable storage, proof and progress are local to the session. With storage but no Web Locks, the recheck still covers delayed notifications, though simultaneous writes cannot be guaranteed atomic.
+
 - **Daily Schedule & DST-Safe UTC Streaks (`src/core/daily.js`)**:
   - Non-repeating 64-seed Feistel/LCG permutation cycles per `(mode, tier)` epoch (zero structural repeats across every 64-day sliding window; verified over `500` consecutive dates / `3,496` windows in `--m4`).
   - Streak day-diffs use `Math.floor(Date.UTC(y, m - 1, d) / 86400000)` (immune to DST spring-forward, fall-back, leap days, and year rollovers).

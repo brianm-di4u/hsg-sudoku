@@ -883,7 +883,11 @@ export function createMotionFsm(o = {}) {
       const r = runGs('placeDigit', cell, digit);
       if (r?.ok === false) return { ...r, ...base };
       if (!gs) bGrid[cell] = digit;
-      if (r?.completion) triggerVictory({ cell, digit, newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: info.puzzleInstanceId });
+      if (r?.completion) {
+        const victory = receipt => receipt && triggerVictory({ cell, digit, newlyUnlockedClipping: receipt.newlyUnlockedClipping, puzzleInstanceId: info.puzzleInstanceId });
+        if (r.completion.then) r.completion.then(victory);
+        else victory(r.completion);
+      }
       else commitDigitStroke({ cell, digit, replacing: plan.replacing, puzzleInstanceId: info.puzzleInstanceId });
       return ok({ ...base, stateResult: r });
     }
