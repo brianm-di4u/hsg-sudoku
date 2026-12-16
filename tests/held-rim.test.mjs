@@ -26,7 +26,7 @@ export const tests = ['daylight','night_lamp'].map(theme => ({
           const point=(r,c)=>[c&1?r.right-1:r.left+1,c&2?r.bottom-1:r.top+1];
           const [clientX,clientY]=point(r,corner);
           if(event==='down'){
-            window.startRim=performance.now();
+            window.startRim=Math.ceil(performance.now())+1048576; // keep interval boundaries exact
             window.owner=document.elementFromPoint(clientX,clientY);
           }
           if(event){
@@ -75,6 +75,7 @@ export const tests = ['daylight','night_lamp'].map(theme => ({
                 t.log(tag,ms,x.charge,x.locked);
                 t.equal(x.charge,ms===320?0:motionPref==='full'?(ms-120)/200:1,'pending '+ms);
                 t.equal(x.locked,String(ms===320),'lock '+ms);
+                if(ms===320)await t.shot(tag+'-locked');
               }
               await sample(true,'up',320);
               await act('lockDigit',0);
