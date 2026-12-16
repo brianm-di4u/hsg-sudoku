@@ -753,11 +753,16 @@ export function createBroadsheetUi(deps = {}) {
   const scrR = () => {
     const rd = G('scrapbook-reader'); if (!rd || rd.hidden) return;
     const bd = rd.closest?.('.drawer-body');
+    if (bd?.scrollHeight === bd?.clientHeight) return scrollInto(rd, 'start');
     if (bd && typeof bd.getBoundingClientRect === 'function' && typeof rd.getBoundingClientRect === 'function') {
       const top = Math.max(0, bd.scrollTop + (rd.getBoundingClientRect().top - bd.getBoundingClientRect().top) - 2);
       if (typeof bd.scrollTo === 'function') bd.scrollTo({ top, behavior: isRm() ? 'auto' : 'smooth' }); else bd.scrollTop = top;
     } else scrollInto(rd, 'start');
   };
+  function revealPreview(id) {
+    H(id, false);
+    tryFocus(Q(G(id), 'button'));
+  }
   const previews = ['preview-relaxed-slip', 'preview-pure-slip', 'preview-autocheck-slip'];
   const visible = el => el && !el.closest('[hidden],[inert]');
   let question;
@@ -1217,13 +1222,14 @@ export function createBroadsheetUi(deps = {}) {
     if (wm) {
       T('pressroom-wire-text', tc ? 'This edition was updated in another browser tab. Choose which draft to keep.' : wm);
       const wr = G('pressroom-wire-actions');
-      if (wr) {
+      if (wr && wr.conflict !== tc) {
+        wr.conflict = tc;
         wr.textContent = '';
         if (tc) for (const [ch, lb, cl] of [['load_latest', 'Load Latest', 'btn-primary-sm'], ['keep_local', 'Keep Local', '']]) {
           const b = E('button', `keycap keycap-sm ${cl}`.trim(), lb); b.type = 'button';
           b.addEventListener('click', () => {
             if (gs.getState().saveStatus.tabConflict !== tc) return;
-            uKcp('pressroom_conflict'); act.resolveTabConflict?.(ch); tryFocus(G('tab-settings'));
+            uKcp('pressroom_conflict'); act.resolveTabConflict?.(ch); tryFocus(G('tab-' + apTab));
           }); wr.append(b);
         }
       }
@@ -1268,7 +1274,7 @@ export function createBroadsheetUi(deps = {}) {
             renderReader(gs.getState());
             const rdE = G('scrapbook-reader'), bdE = rdE?.closest?.('.drawer-body');
             const rdR = rdE?.getBoundingClientRect?.(), bdR = bdE?.getBoundingClientRect?.();
-            if (id >= 5 || !rdR || !bdR || rdR.top < bdR.top || rdR.bottom > bdR.bottom) scrR();
+            if (bdE?.scrollHeight === bdE?.clientHeight || id >= 5 || !rdR || !bdR || rdR.top < bdR.top || rdR.bottom > bdR.bottom) scrR();
             const nm = `#${String(id).padStart(2, '0')}`;
             announce('polite', ok ? `Clipping ${nm}: ${cR.headline}` : `Clipping ${nm} locked. ${formatLockedMorgueStub(cR, bM)}`);
           });
@@ -1306,6 +1312,7 @@ export function createBroadsheetUi(deps = {}) {
     H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE);
     uim?.trackMicroTransition?.(`drawer_open_${name}`, 160); render();
     tryFocus(gFoc(G(iE ? 'drawer-editions' : 'drawer-pressroom'))[0]);
+    if (!iE) G('press-scroll').scrollTop = 0;
     if (name === 'ledgers') scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start');
     else if (name === 'scrapbook') { const bd = Q(G('drawer-pressroom'), '.drawer-body'); if (bd) bd.scrollTop = 0; }
   }
@@ -1339,7 +1346,7 @@ export function createBroadsheetUi(deps = {}) {
       if (tc || qe) { btn.dataset.alert = 'true'; SA(btn, 'aria-label', tc ? 'Open Pressroom menu (Edition updated in another tab)' : 'Open Pressroom menu (Storage full warning)'); }
       else { btn.removeAttribute('data-alert'); SA(btn, 'aria-label', 'Open Pressroom menu'); }
     }
-    if (!ic) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200); } else if (!aKey) lAk = ''; }
+    if (!ic && (!sn.activeDrawer || sn.activeDrawer === 'editions')) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200); } else if (!aKey) lAk = ''; }
     if (!sn.activeDrawer) { if (!G('drawer-backdrop')?.hidden) closeDrawerUi(); }
     else { const iE = sn.activeDrawer === 'editions'; H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE); if (iE) renderEditions(st); else renderPressroom(st, sc); }
     syncArt(sc, st, sn); syncFocus(sc, sn);
@@ -1365,7 +1372,20 @@ export function createBroadsheetUi(deps = {}) {
   });
   on(Q(doc, '.skip-link'), 'click', (e) => { e.preventDefault(); if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); });
 
-  const selTab = (t) => { forgetQuestions(); apTab = t || 'settings'; if (apTab === 'scrapbook') au?.enterScrapbookReprise?.(); else if (act.enterPauseMuffle) act.enterPauseMuffle(); else au?.enterPauseMuffle?.(); render(); };
+  on(G('press-scroll'), 'focusin', ({ target }) => {
+    target.closest('.inline-slip,.setting-row,.drawer-wire')?.scrollIntoView({ block: 'nearest' });
+    target.scrollIntoView({ block: 'nearest' });
+  });
+  const selTab = (t) => {
+    forgetQuestions();
+    apTab = t || 'settings';
+    if (apTab === 'scrapbook') au?.enterScrapbookReprise?.();
+    else if (act.enterPauseMuffle) act.enterPauseMuffle();
+    else au?.enterPauseMuffle?.();
+    render();
+    Q(G('press-scroll'), '.drawer-body').scrollTop = 0;
+    G('pressroom-tabs').scrollIntoView({ block: 'start' });
+  };
   on(Q(G('consult-dock'), '.consult-prose-scroll'), 'scroll', syncOvCue);
 
   on(G('app-shell'), 'click', (e) => {
@@ -1378,7 +1398,7 @@ export function createBroadsheetUi(deps = {}) {
     if (a !== 'toggleTheme') uKcp(a);
     const askPure = (nv, slotOnly) => {
       const st = gs.getState();
-      if (st.firstMoveArmed && !st.solved) { pPt = { value: nv, slotOnly }; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); H('preview-pure-slip', false); tryFocus(gFoc(G('preview-pure-slip'))[0]); }
+      if (st.firstMoveArmed && !st.solved) { pPt = { value: nv, slotOnly }; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); revealPreview('preview-pure-slip'); }
       else if (slotOnly) act.setActiveSlotRule?.('pureNewsprint', nv); else act.setPrefs?.({ pureNewsprint: nv });
     };
     const mp = {
@@ -1387,11 +1407,11 @@ export function createBroadsheetUi(deps = {}) {
         const st = gs.getState(), p = st.prefs, ar = getActRules(st);
         if (ag === 'relaxed') {
           const nv = !!p.relaxedDefault;
-          if (nv && !ar.relaxed && !st.solved && (st.firstMoveArmed || (st.moveCount | 0) > 0)) { H('preview-relaxed-slip', false); tryFocus(gFoc(G('preview-relaxed-slip'))[0]); }
+          if (nv && !ar.relaxed && !st.solved && (st.firstMoveArmed || (st.moveCount | 0) > 0)) { revealPreview('preview-relaxed-slip'); }
           else act.setActiveSlotRule?.('relaxed', nv);
         }
         else if (ag === 'pureNewsprint') askPure(!!p.pureNewsprint, true);
-        else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setActiveSlotRule?.('autoCheck', false); }
+        else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; revealPreview('preview-autocheck-slip'); } else act.setActiveSlotRule?.('autoCheck', false); }
       },
       startPrimary: () => act.startPrimaryFromCover?.(), startFeatured: () => act.startFeaturedFromCover?.(tg), startVein: () => act.startVeinFromCover?.(tg),
       togglePref: () => { if (ag === 'relaxedDefault') H('preview-relaxed-slip', true); act.togglePref?.(ag); }, toggleTheme: () => act.toggleTheme?.({ tugLamp: true }),
@@ -1417,7 +1437,7 @@ export function createBroadsheetUi(deps = {}) {
       confirmRelaxed: () => { closeSlip('preview-relaxed-slip'); act.setActiveSlotRule?.('relaxed', true); },
       requestPure: () => { H('preview-pure-slip', true); pPt = null; act.setPrefs?.({ pureNewsprint: !gs.getState().prefs.pureNewsprint, applyToActiveSlot: false }); }, cancelPure: () => closeSlip('preview-pure-slip'),
       confirmPure: () => { const t = pPt; closeSlip('preview-pure-slip'); if (t !== null) (t.slotOnly ? act.setActiveSlotRule?.('pureNewsprint', t.value) : act.setPrefs?.({ pureNewsprint: t.value, applyToActiveSlot: false })); },
-      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { H('preview-autocheck-slip', false); tryFocus(gFoc(G('preview-autocheck-slip'))[0]); } else act.setPrefs?.({ autoCheck: false, applyToActiveSlot: false }); },
+      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { revealPreview('preview-autocheck-slip'); } else act.setPrefs?.({ autoCheck: false, applyToActiveSlot: false }); },
       confirmAutoCheck: () => { const so = pAcSlot; closeSlip('preview-autocheck-slip'); if (so) act.setActiveSlotRule?.('autoCheck', true); else act.setPrefs?.({ pureNewsprint: false, autoCheck: true, applyToActiveSlot: false }); },
       toggleKbd: () => { const op = tg.getAttribute('aria-expanded') === 'true'; SA(tg, 'aria-expanded', `${!op}`); H('kbd-settings-body', op); },
       clearStep1: () => ask('set-clear-step1'),
