@@ -1,5 +1,6 @@
 // Layer 5: Render-on-Demand 2-Buffer Broadsheet Canvas Engine (0 Hz idle rAF, 0 shadowBlur, <= 35 peak draws).
 import { BUDGETS, DPR_LOD_RULES, MATERIAL_CONFIG, computeRadialGeometry, getPalette } from '../core/config.js';
+import { isHouseVisiblyComplete } from '../core/state.js';
 import { createRng } from '../core/prng.js';
 import { rigContext } from '../core/rig-context.js';
 import {
@@ -1066,8 +1067,9 @@ export function createBroadsheetCanvas(options = {}) {
       const sw = sweepPool[i];
       if (!sw.active) continue;
       const el = clockMs - sw.startMs;
-      if (el >= sw.durationMs || el < 0) { sw.active = false; continue; }
+      if (el >= sw.durationMs) { sw.active = false; continue; }
       activeSweeps++; activeCount++;
+      if (el < 0) continue;
       const p = el / sw.durationMs;
       ctx.save();
       ctx.globalAlpha = (rig.reducedMotion ? 0.85 : (p < 0.64 ? 1 : M.max(0, 1 - (p - 0.64) / 0.36))) * sw.alphaScale;
@@ -1286,7 +1288,14 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function setBoardState(nextState, opts = {}) {
+    const changedIssue = boardState?.puzzleInstanceId !== nextState?.puzzleInstanceId;
     boardState = nextState;
+    for (const sw of sweepPool) {
+      if (sw.active && (sw.kind === 'house' || sw.kind === 'vein9')) {
+        sw.active = !changedIssue && !rig.pureNewsprint && !nextState?.solved && !!nextState?.grid
+          && isHouseVisiblyComplete(nextState.grid, sw.houseIndex, nextState.conflicts);
+      }
+    }
     if (!metrics) return;
     if (!settledCanvas || !boardCanvas.width || !boardCanvas.height) ensureBuffers(metrics);
     else { syncMaterialCaches(); updateVramStats(); }
@@ -1472,6 +1481,7 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function triggerVictoryStamp(startMs, label = 'EXTRA! SOLVED', opts = {}) {
+    cancelSweep();
     Object.assign(victoryState, { active: !rig.reducedMotion, startMs, label });
     if (victoryState.active) { ensureVictoryStampCanvas(); if (!opts.noStartLoop) startLoop(); }
     else renderAt(startMs);
