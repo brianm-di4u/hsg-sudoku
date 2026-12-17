@@ -391,19 +391,21 @@ async function touchRoute(t, label) {
   const rect = await port.boundingBox();
   if (!rect || rect.height < 90) throw new Error('No usable vertical scrollport: ' + JSON.stringify(rect));
   const session = await p.context().newCDPSession(p);
+  // Observe real displacement before lifting. Cancel the contact to prevent
+  // inertial scrolling from swallowing the first independent tap.
   const send = (type, dy) => session.send('Input.dispatchTouchEvent', { type,
     touchPoints: dy ? [{ x: rect.x + 18, y: rect.y + dy }] : [] });
-  await port.evaluate(el => {
-    window.dragFinished = false;
-    el.addEventListener('scrollend', () => { window.dragFinished = true; }, { once: true });
-  });
-  await send('touchStart', rect.height - 12);
-  await send('touchMove', rect.height / 2);
-  await send('touchMove', 18);
-  await p.waitForFunction(() => document.querySelector('#press-scroll, #drawer-pressroom .drawer-body').scrollTop > 0, null, { timeout: 2000 });
-  await send('touchEnd');
-  await p.waitForFunction(() => window.dragFinished, null, { timeout: 3000 });
-  await session.detach();
+  try {
+    await send('touchStart', rect.height - 12);
+    await send('touchMove', rect.height / 2);
+    await send('touchMove', 18);
+    await p.waitForFunction(() => document.querySelector('#press-scroll, #drawer-pressroom .drawer-body').scrollTop > 0,
+      null, { timeout: 2500 });
+    await send('touchCancel');
+    t.log('Touch drag ended at ' + await port.evaluate(el => el.scrollTop));
+  } finally {
+    await session.detach();
+  }
   const tap = async selector => {
     await p.locator(selector).scrollIntoViewIfNeeded({ timeout: 2500 });
     await pressTarget(t, selector);
