@@ -388,9 +388,8 @@ function hBI(res) {
     }
   }
   const aw = ui.getOnboardingWhisper();
-  if (aw?.kind === 'rung1_conflict') { if (!st.conflictPairs?.length) ui.setOnboardingWhisper(null); }
-  else if (aw?.kind === 'rung2') { if (st.notesToggledEver || nTs || SN().pencilMode) { ui.setOnboardingWhisper(null); ui.setRung2Pulse(false); } }
-  else if (st.firstMoveArmed && aw) ui.setOnboardingWhisper(null);
+  if (aw?.kind === 'rung2') { if (st.notesToggledEver || nTs || SN().pencilMode) { ui.setOnboardingWhisper(null); ui.setRung2Pulse(false); } }
+  else if (st.firstMoveArmed && aw && aw.kind !== 'rung1_conflict') ui.setOnboardingWhisper(null);
   rf(isInt(res?.cell) ? [res.cell] : undefined);
 }
 

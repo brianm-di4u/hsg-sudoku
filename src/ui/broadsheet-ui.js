@@ -411,7 +411,17 @@ export function createLiveAnnouncer({
   }
   function reset() { for (const k of ['polite', 'assertive']) { if (ch[k].tm) { clearTimeoutFn(ch[k].tm); ch[k].tm = null; } ch[k].le = -Infinity; ch[k].pd = null; } }
   const sn = (c) => ({ emitCount: c.ec, throttledCount: c.tc, lastText: c.lt, hasPending: c.pd !== null });
-  return { announce, reset, getStats: () => ({ polite: sn(ch.polite), assertive: sn(ch.assertive) }), dispose: reset };
+  function retractClash() {
+    const stale = text => /^Duplicate [1-9]|, Conflict(?: with |$|,)/.test(text);
+    const s = ch.polite;
+    if (stale(s.pd)) { clearTimeoutFn(s.tm); s.pd = s.tm = null; }
+    if (stale(s.lt)) {
+      const el = getTarget?.('polite');
+      if (el?.textContent === s.lt) el.textContent = '';
+      s.lt = '';
+    }
+  }
+  return { announce, reset, retractClash, getStats: () => ({ polite: sn(ch.polite), assertive: sn(ch.assertive) }), dispose: reset };
 }
 
 const gFoc = (el) => (el
@@ -1346,8 +1356,25 @@ export function createBroadsheetUi(deps = {}) {
     if (!tryFocus(op)) { if (sn.deskPhase === DP.PAUSED_CURTAIN && lScr !== 'cover') tryFocus(G('btn-resume')); else if (lScr === 'cover') tryFocus(G('cover-primary-cta')); else fAC(); }
   }
 
+  let notesTimeout = null;
+  function syncLessons(st) {
+    if (!st.prefs.conflictFirst || !st.conflictPairs.length) {
+      if (ow?.kind === 'rung1_conflict') { ow = null; we = false; }
+      lAnn.retractClash();
+    }
+    if (ow?.kind !== 'rung2' || we || cm?.hintDockMode !== 'two_state') {
+      clearTimeout(notesTimeout); notesTimeout = null;
+    } else if (st.grid.some((v, i) => v && !st.givens[i])) {
+      ow = null;
+      clearTimeout(notesTimeout); notesTimeout = null;
+    } else if (!notesTimeout) {
+      notesTimeout = setTimeout(() => { notesTimeout = null; ow = null; render(); }, 10000);
+    }
+  }
+
   function render(expSc) {
     const st = gs.getState(), sn = fsm.getSnapshot(), sc = expSc || lScr || st.screen || 'cover';
+    syncLessons(st);
     if (aCR && sn.controlsPointerId === null) { aCR = null; stopHC(); }
     if (sc !== lScr) { forgetQuestions(); clearToast(); }
     lScr = sc; const ic = sc === 'cover', ar = getActRules(st);
@@ -1708,6 +1735,6 @@ export function createBroadsheetUi(deps = {}) {
     setRung2Pulse(a) { r2P = !!a; render(); },
     getCellButtons: () => cells,
     getControlButtonsOrder: () => (dc ? Array.from(QA(dc, '[data-ctrl]')).map((b) => (b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl)) : []),
-    dispose() { stopHC(); lAnn.dispose(); fcPr?.remove?.(); fcPr = null; if (tTmr) clearTimeout(tTmr); for (const fn of clns) fn(); clns.length = 0; },
+    dispose() { clearTimeout(notesTimeout); stopHC(); lAnn.dispose(); fcPr?.remove?.(); fcPr = null; if (tTmr) clearTimeout(tTmr); for (const fn of clns) fn(); clns.length = 0; },
   };
 }
