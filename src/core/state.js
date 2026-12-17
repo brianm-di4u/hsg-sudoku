@@ -181,7 +181,7 @@ export function createGameState(options = {}) {
     screen: 'cover', selectedCell: -1, selectionSource: 'auto', pencilMode: false, digitFirstLocked: 0,
     paused: false, drawerOpen: null, drawerAutoPaused: false, pendingConfirmation: null, pendingActionPayload: null,
     consultDock: { ...IDLE_DOCK }, activeHint: null, proofreadErrors: new Uint8Array(N),
-    lastCompletion: null, lastEvents: [], timerRunning: false, timerAnchorMs: 0,
+    lastEvents: [], timerRunning: false, timerAnchorMs: 0,
   };
 
   const getActiveSlotIndex = () => save.activeSlotIndex;
@@ -353,12 +353,11 @@ export function createGameState(options = {}) {
     return { ok: false, needsConfirmation: true, confirmation };
   }
 
-  function resetUi(clearComp = false, clearErr = true) {
+  function resetUi(clearErr = true) {
     ui.paused = false; ui.drawerAutoPaused = false;
     ui.pendingConfirmation = null; ui.pendingActionPayload = null;
     ui.consultDock = { ...IDLE_DOCK }; ui.activeHint = null;
     if (clearErr) ui.proofreadErrors.fill(0);
-    if (clearComp) ui.lastCompletion = null;
     ui.lastEvents = [];
     sweepLast.fill(-Infinity);
   }
@@ -459,22 +458,27 @@ export function createGameState(options = {}) {
 
   function makeFreshSlot({ puzzleInstanceId, seedIdx, transformSeed: xSeed, mode, tier, dateKey, isIntroSeed }) {
     const mat = materializePuzzle({ mode, tier, seedIdx, transformSeed: xSeed, isIntroSeed });
-    const f = save.attemptFlags[puzzleInstanceId];
-    const everR = Boolean(f?.everRestarted), everA = Boolean(f?.everAssisted), clean = !everR && !everA, rules = defaultRules();
-    const grid = Array.from(mat.givens);
     const slot = {
       puzzleInstanceId, seedIdx, transformSeed: xSeed >>> 0, mode: normalizeMode(mode), tier: normalizeTier(tier),
       dateKey: dateKey || null, isIntroSeed: Boolean(isIntroSeed), playerIssue: !options.testInput?.(),
-      grid, manualNotes: z81(), hintEliminatedMask: z81(), smudges: z81(),
+    };
+    initializeAttempt(slot, mat.givens);
+    return { slot, runtime: { puzzleInstanceId, givens: mat.givens, solution: mat.solution } };
+  }
+
+  function initializeAttempt(slot, givens) {
+    const f = save.attemptFlags[slot.puzzleInstanceId], rules = defaultRules();
+    const everR = Boolean(f?.everRestarted), clean = !everR && !f?.everAssisted;
+    Object.assign(slot, {
+      grid: Array.from(givens), manualNotes: z81(), hintEliminatedMask: z81(), smudges: z81(),
       undoStack: [], redoStack: [], lastCleanBoardSnapshot: null,
       elapsedMs: 0, firstMoveArmed: false, cleanInkEligible: clean,
       pureNewsprintEligible: rules.pureNewsprint && clean,
       relaxedTouched: rules.relaxed, restarted: everR, rules, autoCheckUsed: false,
       hintsUsed: 0, nudgesUsed: 0, proofreadCount: 0, boxEvents: new Array(9).fill(0),
       solved: false, practiceReplay: false, newlyUnlockedClippingId: null, moveCount: 0, updatedAt: nowFn(),
-    };
+    });
     slot.lastCleanBoardSnapshot = encodeCleanSnapshot(slot);
-    return { slot, runtime: { puzzleInstanceId, givens: mat.givens, solution: mat.solution } };
   }
 
   function buildOverwriteConf(si, req) {
@@ -515,7 +519,7 @@ export function createGameState(options = {}) {
     save.activeSlotIndex = si;
     if (opts.pruneFreeFlags) pruneSupersededFreeFlags();
     ui.screen = opts.screen || 'desk';
-    resetUi(true, true);
+    resetUi();
     if (fresh.slot.isIntroSeed) { ui.selectedCell = M_ALPHA_CENTER_CELL; ui.selectionSource = 'auto'; }
     syncRig();
     startTimer();
@@ -565,7 +569,7 @@ export function createGameState(options = {}) {
     save.activeSlotIndex = si;
     ensureRt(si);
     ui.screen = save.slots[si].solved ? 'solved' : 'desk';
-    resetUi(false, false);
+    resetUi(false);
     syncRig();
     syncAutoCheckErrors(save.slots[si], si, { clearWhenOff: true });
     startTimer();
@@ -589,20 +593,11 @@ export function createGameState(options = {}) {
     if (!s.cleanInkEligible || s.hintsUsed || s.nudgesUsed || s.proofreadCount) f.everAssisted = true;
     f.updatedAt = nowFn();
 
-    const rules = defaultRules();
     earned.delete(s);
-    s.grid = Array.from(rt.givens);
-    s.manualNotes = z81(); s.hintEliminatedMask = z81(); s.smudges = z81();
-    s.undoStack = []; s.redoStack = [];
-    s.elapsedMs = 0; s.firstMoveArmed = false; s.cleanInkEligible = false; s.pureNewsprintEligible = false;
-    s.rules = rules; s.autoCheckUsed = false; s.relaxedTouched = rules.relaxed;
-    s.restarted = true; s.hintsUsed = 0; s.nudgesUsed = 0; s.proofreadCount = 0;
-    s.boxEvents = new Array(9).fill(0); s.solved = false; s.practiceReplay = false;
-    s.newlyUnlockedClippingId = null; s.moveCount = 0; s.updatedAt = nowFn();
-    s.lastCleanBoardSnapshot = encodeCleanSnapshot(s);
+    initializeAttempt(s, rt.givens);
 
     ui.screen = 'desk';
-    resetUi(true, true);
+    resetUi();
     syncRig();
     startTimer();
     persistNow();
@@ -701,7 +696,7 @@ export function createGameState(options = {}) {
       repeatFree || f.everSolved || save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId));
     s.cleanInkEligible = cleanInk;
     s.pureNewsprintEligible = pureNewsprint;
-    s.restarted = everR;
+    s.restarted = everR; s.relaxedTouched = relaxed;
 
     if (!practiceReplay) {
       ledger.totalSolves += 1;
@@ -744,6 +739,14 @@ export function createGameState(options = {}) {
     }
     s.practiceReplay = practiceReplay; s.newlyUnlockedClippingId = clip;
 
+    return receiptFor(s);
+  }
+
+  // The offline receipt is reproducible from a settled slot. The public
+  // score capability remains private to the original winning attempt.
+  function receiptFor(s) {
+    const { practiceReplay, restarted: everR, cleanInkEligible: cleanInk,
+      pureNewsprintEligible: pureNewsprint, relaxedTouched: relaxed, newlyUnlockedClippingId: clip } = s;
     const badges = [];
     if (practiceReplay) badges.push('Practice Replay');
     if (everR) badges.push('Restarted Edition');
@@ -751,11 +754,11 @@ export function createGameState(options = {}) {
     if (cleanInk) badges.push('Clean Ink');
     if (pureNewsprint) badges.push('Pure Newsprint');
 
-    return (ui.lastCompletion = {
+    return Object.freeze({
       puzzleInstanceId: s.puzzleInstanceId, mode: s.mode, tier: s.tier, dateKey: s.dateKey,
       elapsedMs: relaxed ? null : s.elapsedMs, cleanInk, pureNewsprint, relaxed, restarted: everR, practiceReplay,
-      hintsUsed: s.hintsUsed, nudgesUsed: s.nudgesUsed, proofreadCount: s.proofreadCount, autoCheckUsed: Boolean(s.autoCheckUsed), badges,
-      newlyUnlockedClipping: clip, newlyUnlockedClippingId: clip, boxEvents: s.boxEvents.slice(),
+      hintsUsed: s.hintsUsed, nudgesUsed: s.nudgesUsed, proofreadCount: s.proofreadCount, autoCheckUsed: Boolean(s.autoCheckUsed), badges: Object.freeze(badges),
+      newlyUnlockedClipping: clip, newlyUnlockedClippingId: clip, boxEvents: Object.freeze(s.boxEvents.slice()),
     });
   }
 
@@ -1253,7 +1256,7 @@ export function createGameState(options = {}) {
     save = doc; rtCache[0] = rtCache[1] = rtCache[2] = null;
     ui.screen = 'cover'; ui.selectedCell = -1; ui.selectionSource = 'user';
     ui.digitFirstLocked = 0; ui.pencilMode = false; ui.drawerOpen = null;
-    resetUi(true, true);
+    resetUi();
     syncLiveStreaks(); syncRig();
   }
 
@@ -1352,7 +1355,6 @@ export function createGameState(options = {}) {
     const veinProgressDetail = computeVeinProgress(s ? s.grid : zU, cf.cells);
     let emp = 0;
     if (s) for (let i = 0; i < N; i++) if (!s.grid[i]) emp++;
-    const lc = ui.lastCompletion && s && ui.lastCompletion.puzzleInstanceId === s.puzzleInstanceId ? ui.lastCompletion : null;
     return {
       screen: ui.screen, activeSlotIndex: save.activeSlotIndex,
       mode: s ? s.mode : 'classic', tier: s ? s.tier : getFeaturedTierForDate(todayKey()),
@@ -1369,8 +1371,8 @@ export function createGameState(options = {}) {
       digitFirstLocked: ui.digitFirstLocked, pencilMode: ui.pencilMode, drawerOpen: ui.drawerOpen,
       drawerAutoPaused: ui.drawerAutoPaused, paused: ui.paused,
       solved: s ? s.solved : false, moveCount: s ? s.moveCount : 0,
-      practiceReplay: Boolean(s?.practiceReplay || lc?.practiceReplay),
-      newlyUnlockedClippingId: s?.newlyUnlockedClippingId ?? lc?.newlyUnlockedClippingId ?? lc?.newlyUnlockedClipping ?? null,
+      practiceReplay: Boolean(s?.practiceReplay),
+      newlyUnlockedClippingId: s?.newlyUnlockedClippingId ?? null,
       notesToggledEver: Boolean(p.notesToggledEver), elapsedMs: s ? s.elapsedMs : 0,
       timerRunning: ui.timerRunning, firstMoveArmed: s ? s.firstMoveArmed : false,
       cleanInkEligible: s ? s.cleanInkEligible : true, pureNewsprintEligible: Boolean(s && s.pureNewsprintEligible && isPure),
@@ -1379,7 +1381,7 @@ export function createGameState(options = {}) {
       hintsUsed: s ? s.hintsUsed : 0, nudgesUsed: s ? s.nudgesUsed : 0, proofreadCount: s ? s.proofreadCount : 0,
       boxEvents: s ? s.boxEvents.slice() : new Array(9).fill(0),
       dailyFirstFinishLocked: Boolean(s?.dateKey && save.ledgers[s.mode].dailyFirstFinishLock[`${s.dateKey}|${s.tier}`]),
-      pendingConfirmation: ui.pendingConfirmation, consultDock: ui.consultDock, lastCompletion: ui.lastCompletion,
+      pendingConfirmation: ui.pendingConfirmation, consultDock: ui.consultDock, lastCompletion: s?.solved && s !== pendingFinish ? receiptFor(s) : null,
       slots: getSlotSummaries(), attemptFlags: { ...save.attemptFlags }, ledgers: save.ledgers, prefs: { ...p },
       theme: p.theme, highContrast: p.highContrast, largePrint: p.largePrint, motionPref: p.motionPref,
       sfxEnabled: p.sfxEnabled, musicEnabled: p.musicEnabled, saveReadOnly: saveStatus.saveReadOnly, saveStatus,

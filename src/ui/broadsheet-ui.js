@@ -225,15 +225,12 @@ export function formatTimerClock(ms) {
   return h > 0 ? `${h}:${m < 10 ? `0${m}` : m}:${s2}` : `${m}:${s2}`;
 }
 
-const isPR = (st) => !!(st?.practiceReplay || st?.lastCompletion?.practiceReplay);
-const newClip = (st) => (st?.lastCompletion?.newlyUnlockedClipping ?? st?.newlyUnlockedClippingId ?? null);
-
 export function getCraftSealLabel(st) {
-  return isPR(st) ? 'Practice Replay' : (st?.restarted ? 'Restarted Edition' : (st?.pureNewsprintEligible ? 'Pure Newsprint' : (st?.cleanInkEligible ? 'Clean Ink' : 'Assisted')));
+  return st?.practiceReplay ? 'Practice Replay' : (st?.restarted ? 'Restarted Edition' : (st?.pureNewsprintEligible ? 'Pure Newsprint' : (st?.cleanInkEligible ? 'Clean Ink' : 'Assisted')));
 }
 
 export function getSealSummaryLabel(st) {
-  if (isPR(st)) return 'Practice Replay';
+  if (st?.practiceReplay) return 'Practice Replay';
   const r = !!st?.relaxedTouched;
   if (st?.restarted) return r ? 'Restarted · Relaxed' : 'Restarted Edition';
   if (st?.pureNewsprintEligible) return r ? 'Pure Newsprint · Relaxed' : 'Pure Newsprint';
@@ -287,11 +284,11 @@ export function buildOfflineShareCard(st) {
   if ((st.nudgesUsed | 0) > 0) as.push(`Nudges: ${st.nudgesUsed | 0}`);
   if ((st.hintsUsed | 0) > 0) as.push(`Hints: ${st.hintsUsed | 0}`);
   if ((st.proofreadCount | 0) > 0) as.push(`Proofread: ${st.proofreadCount | 0}`);
-  if (!as.length && (st.autoCheckUsed || st.lastCompletion?.autoCheckUsed)) as.push('Auto-Check');
+  if (!as.length && st.autoCheckUsed) as.push('Auto-Check');
   return [
     `The Central Avenue Press · ${dl}`,
     `${vn ? 'Thermal Vein' : 'Classic'} (${TL[st.tier] || st.tier}) · ${tl} · ${getCraftSealLabel(st)}${as.length ? ` · ${as.join(' · ')}` : ''}`,
-    ...encodePressProofGrid(st.lastCompletion?.boxEvents || st.boxEvents || null, st.mode),
+    ...encodePressProofGrid(st.boxEvents, st.mode),
     vn ? 'Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted' : 'Key: ■ Clean · ◩ Rubbed · ◪ Assisted',
     'Central Avenue Sudoku · Hot Springs, Ark.',
   ].join('\n');
@@ -1110,7 +1107,7 @@ export function createBroadsheetUi(deps = {}) {
         if (lKs?.currentStreak > 0 && !shC) sls.append(E('span', 'seal-pill', `${lKs.currentStreak}-Day Streak`));
         sls.hidden = !sls.childNodes.length;
       }
-      const cl = newClip(st), cR = cl !== null ? getClippingById(cl) : null, iPR = isPR(st), tE = G('keepsake-clip-thumb');
+      const cl = st.newlyUnlockedClippingId, cR = cl !== null ? getClippingById(cl) : null, iPR = st?.practiceReplay, tE = G('keepsake-clip-thumb');
       if (tE) {
         const src = ((iW || (cm?.spareH || 0) >= 220) && aOk && !!cR && !iPR) ? art?.getAssetSrc?.(BK[cR.beat] || 'clip-geology') : null;
         if (!src) tE.hidden = true;
@@ -1498,7 +1495,7 @@ export function createBroadsheetUi(deps = {}) {
       reopenHint: () => act.reopenHintFromSwap?.(), dismissSwap: () => { we = false; act.dismissConsult?.(); },
       showEl: () => ask(ag), hideEl: () => closeSlip(ag),
       confirmRestart: () => { if (accept(tg.closest('.inline-slip').id, tg)) { act.closeDrawer?.(); act.restart?.(); } },
-      keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = newClip(st); if (cl !== null && !isPR(st)) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
+      keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = st.newlyUnlockedClippingId; if (cl !== null && !st?.practiceReplay) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
       jumpLedgers: () => { scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start'); announce('polite', 'Jumped to Separated Edition Ledgers'); },
       keepsakeNext: () => gKs(() => act.startNextFromKeepsake?.()), keepsakeNew: () => gKs(() => act.openDrawer?.('editions', tg)),
       openScores: () => e.isTrusted && scores.open(tg), shareScore: () => e.isTrusted && gKs(scores.share),
