@@ -1217,6 +1217,22 @@ export function createBroadsheetUi(deps = {}) {
     for (const b of QA(doc, '.bridge-btn')) P(b, b.dataset.bridge === aBr);
   }
 
+  function selectSection(tab) {
+    const beat = tab.dataset.beat;
+    if (beat !== asB) {
+      uKcp('scrapbook_filter');
+      asB = beat;
+      if (beat !== 'all' && String(getClippingById(selCl)?.beat) !== beat) selCl = null;
+      render();
+    }
+    tryFocus(tab);
+  }
+
+  function markCurrent(card, current) {
+    card.classList.toggle('is-selected', current);
+    SA(card, 'aria-current', String(current));
+  }
+
   function renderReader(st) {
     const rd = G('scrapbook-reader'); if (!rd) return;
     if (!selCl) { rd.hidden = true; return; }
@@ -1300,7 +1316,8 @@ export function createBroadsheetUi(deps = {}) {
         for (const cR of PRESS_CLIPPINGS) {
           const id = cR.id, bM = CLIPPING_BEATS[cR.beat - 1];
           if (asB !== 'all' && `${cR.beat}` !== asB) continue;
-          const ok = uS.has(id), un = ok && !rS.has(id), c = E('button', `keycap clip-card ${ok ? 'is-unlocked' : 'is-locked'}${selCl === id ? ' is-selected' : ''}`);
+          const ok = uS.has(id), un = ok && !rS.has(id), c = E('button', `keycap clip-card ${ok ? 'is-unlocked' : 'is-locked'}`);
+          markCurrent(c, selCl === id);
           c.type = 'button'; c.dataset.clipId = `${id}`; c.dataset.deckle = `${cR.deckleIdx}`; c.dataset.cant = `${cR.cantDeg}`;
           c.style.setProperty('--clip-cant', `${cR.cantDeg}deg`);
           const pp = E('span', `clip-card-paper clip-deckle-${cR.deckleIdx}${cR.deckleMirror ? ' is-mirrored' : ''}`), eR = E('span', 'clip-era-row');
@@ -1311,8 +1328,8 @@ export function createBroadsheetUi(deps = {}) {
           c.append(pp);
           c.addEventListener('click', () => {
             uKcp('scrapbook_card'); selCl = id;
-            for (const o of QA(gE, '.clip-card.is-selected')) o.classList.remove('is-selected');
-            c.classList.add('is-selected');
+            for (const o of QA(gE, '.clip-card.is-selected')) markCurrent(o, false);
+            markCurrent(c, true);
             if (ok && !rS.has(id)) { rS.add(id); Q(c, '.clip-unread-tag')?.remove(); act.markClippingRead?.(id); }
             renderReader(gs.getState());
             const rdE = G('scrapbook-reader'), bdE = rdE?.closest?.('.drawer-body');
@@ -1502,7 +1519,7 @@ export function createBroadsheetUi(deps = {}) {
 
   on(G('app-shell'), 'click', (e) => {
     const sg = e.target.closest?.('.seg-btn[data-pref]'); if (sg) { uKcp('seg_pref'); act.setPrefs?.({ [sg.dataset.pref]: sg.dataset.val }); return; }
-    const fl = e.target.closest?.('.chip-filter[data-beat]'); if (fl) { uKcp('scrapbook_filter'); asB = fl.dataset.beat || 'all'; render(); return; }
+    const fl = e.target.closest?.('.chip-filter[data-beat]'); if (fl) return selectSection(fl);
     const br = e.target.closest?.('.bridge-btn[data-bridge]'); if (br) { uKcp('field_note_bridge'); aBr = br.dataset.bridge || 'r1'; renderFN(); return; }
     const tg = e.target.closest?.('[data-act]'); if (!tg || tg.disabled) return;
     if (tg.closest('#keepsake-tray') && (G('keepsake-tray').inert || !fsm.isKeepsakeCtaArmed())) return;
@@ -1582,7 +1599,7 @@ export function createBroadsheetUi(deps = {}) {
     if (ni >= 0) { e.preventDefault(); pick(ts[ni]); tryFocus(ts[ni]); }
   });
   bindTabs(G('pressroom-tabs') || Q(doc, '.pressroom-tabs'), (t) => { uKcp('pressroom_tab'); selTab(t.dataset.arg || 'settings'); });
-  bindTabs(G('scrapbook-filters'), (t) => { asB = t.dataset.beat || 'all'; render(); });
+  bindTabs(G('scrapbook-filters'), selectSection);
 
   for (const [k, sId, vId, pK] of [['sfx', 'qs-sfx-slider', 'qs-sfx-val', 'sfxVolume'], ['music', 'qs-music-slider', 'qs-music-val', 'musicVolume']]) {
     const sl = G(sId);
