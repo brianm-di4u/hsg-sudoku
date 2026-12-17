@@ -110,16 +110,20 @@ export const tests = [
         window.__game.scene('scrapbook');
       });
       await t.page.click('[data-clip-id="1"]');
+      const heading = await t.page.locator('#scrapbook-reader .clip-reader-title').elementHandle();
+      t.expect(await heading.evaluate(el => document.activeElement === el), 'intentional article jump takes focus');
       await t.page.waitForFunction(() => {
         const img = document.querySelector('#scrapbook-reader .clip-woodcut-img');
         return Boolean(img && img.complete && img.naturalWidth === 768);
       }, { timeout: 3000 });
+      t.expect(await heading.evaluate(el => document.activeElement === el), 'lazy woodcut keeps the original article heading focused');
+      await t.page.keyboard.press('Shift+Tab');
       const clipCheck = await t.page.evaluate(() => ({
         focusedClipId: document.activeElement?.dataset?.clipId || null,
         clipFilter: getComputedStyle(document.querySelector('#scrapbook-reader .clip-woodcut-img')).filter,
         loadedIds: window.__game.getState().artStatus.loadedIds,
       }));
-      t.equal(clipCheck.focusedClipId, '1', 'lazy woodcut decode must not steal DOM focus from clipping card');
+      t.equal(clipCheck.focusedClipId, '1', 'after lazy woodcut decode, reverse Tab returns focus to the original clipping card');
       t.expect(clipCheck.loadedIds.includes('clip-geology'), 'clip-geology recorded in loadedIds');
       await t.shot(`w3s302-scrapbook-clip1-${t.viewport}`);
     },
@@ -156,6 +160,8 @@ export const tests = [
         window.__game.scene('scrapbook');
       });
       await t.page.click('[data-clip-id="1"]');
+      const heading = await t.page.locator('#scrapbook-reader .clip-reader-title').elementHandle();
+      t.expect(await heading.evaluate(el => document.activeElement === el), 'intentional article jump takes focus');
       const scrap = await t.page.evaluate(() => ({
         hasFallbackSvg: Boolean(document.querySelector('#scrapbook-reader .clip-fallback-svg')),
         webps: performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.includes('.webp')),
