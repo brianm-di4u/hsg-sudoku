@@ -284,12 +284,15 @@ export function buildOfflineShareCard(st) {
   if ((st.nudgesUsed | 0) > 0) as.push(`Nudges: ${st.nudgesUsed | 0}`);
   if ((st.hintsUsed | 0) > 0) as.push(`Hints: ${st.hintsUsed | 0}`);
   if ((st.proofreadCount | 0) > 0) as.push(`Proofread: ${st.proofreadCount | 0}`);
-  if (!as.length && st.autoCheckUsed) as.push('Auto-Check');
+  if (st.autoCheckUsed) as.push('Auto-Check');
+  const unlocated = (as.length || getCraftSealLabel(st) === 'Assisted') && !st.boxEvents?.includes(2);
+  const grid = encodePressProofGrid(st.boxEvents, st.mode);
+  const key = vn ? 'Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted' : 'Key: ■ Clean · ◩ Rubbed · ◪ Assisted';
   return [
     `The Central Avenue Press · ${dl}`,
     `${vn ? 'Thermal Vein' : 'Classic'} (${TL[st.tier] || st.tier}) · ${tl} · ${getCraftSealLabel(st)}${as.length ? ` · ${as.join(' · ')}` : ''}`,
-    ...encodePressProofGrid(st.boxEvents, st.mode),
-    vn ? 'Key: ◆ Vein Clean · ◈ Hub · ◩ Rubbed · ◪ Assisted' : 'Key: ■ Clean · ◩ Rubbed · ◪ Assisted',
+    ...(unlocated ? grid.map(row => row.replace(/[■◆◈]/g, '·')) : grid),
+    unlocated ? 'Sheet assisted · No box recorded for assistance. ◩ Rubbed' : key,
     'Central Avenue Sudoku · Hot Springs, Ark.',
   ].join('\n');
 }

@@ -254,6 +254,12 @@ export function createGameState(options = {}) {
     f.updatedAt = nowFn();
   }
 
+  // A comparison belongs on the proof even when it needs no correction.
+  function compareEntry(s, i, sol) {
+    s.boxEvents[BC[i]] = 2;
+    return (ui.proofreadErrors[i] = Number(s.grid[i] !== sol[i]));
+  }
+
   function syncAutoCheckErrors(s = getActiveSlot(), si = save.activeSlotIndex, { clearWhenOff = false } = {}) {
     const rules = getActiveRules(s);
     if (!rules.autoCheck || rules.pureNewsprint) {
@@ -273,10 +279,7 @@ export function createGameState(options = {}) {
     const sol = readSol(si, 'auto_check');
     markAssisted(s);
     s.autoCheckUsed = true;
-    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i]) {
-      s.boxEvents[BC[i]] = 2;
-      if (s.grid[i] !== sol[i]) ui.proofreadErrors[i] = 1;
-    }
+    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i]) compareEntry(s, i, sol);
     return true;
   }
 
@@ -786,8 +789,7 @@ export function createGameState(options = {}) {
       const sol = readSol(save.activeSlotIndex, 'auto_check');
       markAssisted(s);
       s.autoCheckUsed = true;
-      s.boxEvents[BC[cell]] = 2;
-      if (digit !== sol[cell]) ui.proofreadErrors[cell] = 1;
+      compareEntry(s, cell, sol);
     }
     refreshClean(s);
     const post = evalPost(s, pre, true);
@@ -1008,9 +1010,7 @@ export function createGameState(options = {}) {
     s.proofreadCount += 1; s.updatedAt = nowFn();
     ui.proofreadErrors.fill(0);
     const wrongCells = [];
-    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i] && s.grid[i] !== sol[i]) {
-      ui.proofreadErrors[i] = 1; wrongCells.push(i); s.boxEvents[BC[i]] = 2;
-    }
+    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i] && compareEntry(s, i, sol)) wrongCells.push(i);
     const dec = decodeCleanSnapshot(s.lastCleanBoardSnapshot);
     const rewindDeltaMoves = countCleanDiff(s, dec);
     ui.activeHint = null;
@@ -1085,7 +1085,7 @@ export function createGameState(options = {}) {
       applyList(s.grid, fr.g, isRedo, ui.proofreadErrors);
       applyList(s.manualNotes, fr.n, isRedo);
       applyList(s.hintEliminatedMask, fr.e, isRedo);
-      if (fr.pb && fr.nb) s.boxEvents = (isRedo ? fr.nb : fr.pb).slice();
+      if (fr.nb && isRedo) s.boxEvents = s.boxEvents.map((v, i) => Math.max(v, fr.nb[i] || 0));
     } else if (k === 'c') {
       applyList(s.grid, fr.g, isRedo);
       applyList(s.smudges, fr.s, isRedo);
