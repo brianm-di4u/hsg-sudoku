@@ -810,16 +810,17 @@ export function createBroadsheetUi(deps = {}) {
     H(id, true);
     const ret = SLIP_RETURN_FOCUS[id]; if (ret) tryFocus(G(ret));
   };
-  const syncOvSlip = (pfx, pend) => {
+  const syncOvSlip = (pfx, pend, fresh = false) => {
     const sl = G(`${pfx}-confirm-slip`), hf = !!(!pend && sl && doc.activeElement && sl.contains(doc.activeElement));
-    const reveal = pend && sl?.hidden;
+    const reveal = pend && (fresh || sl?.hidden);
     H(`${pfx}-confirm-slip`, !pend);
-    if (!pend) { if (hf) tryFocus(G(pfx === 'cover' ? 'cover-primary-cta' : (pfx === 'keepsake' ? 'keepsake-next-btn' : 'btn-close-editions'))); return; }
+    if (!pend) { if (hf && pfx !== 'editions') tryFocus(G(pfx === 'cover' ? 'cover-primary-cta' : 'keepsake-next-btn')); return; }
     T(`${pfx}-confirm-text`, pend.message); T(`${pfx}-confirm-keep`, pend.keepLabel || 'Keep Draft'); T(`${pfx}-confirm-go`, pend.confirmLabel || 'Replace Draft');
     if (reveal) {
       const keep = G(`${pfx}-confirm-keep`);
       SA(keep, 'aria-describedby', `${pfx}-confirm-text`);
       tryFocus(keep); sl.scrollIntoView({ block: 'nearest' });
+      if (fresh) keep.scrollIntoView({ block: 'nearest' });
     }
   };
 
@@ -1125,12 +1126,19 @@ export function createBroadsheetUi(deps = {}) {
     P(G('pause-sfx-toggle'), st.prefs.sfxEnabled); P(G('pause-music-toggle'), st.prefs.musicEnabled); P(G('pause-lamp-toggle'), st.prefs.theme === 'night_lamp');
   }
 
+  let editionRequest, returnMode;
   function renderEditions(st) {
     if (G('drawer-editions')?.hidden) return;
+    const request = pKind(st, 'overwrite_slot') ? st.pendingConfirmation : null;
+    const prior = editionRequest?.requested;
+    const cancel = prior && !request;
+    if (cancel) aEdM = returnMode;
+    const fresh = request !== editionRequest;
+    if (fresh && request) returnMode = aEdM;
+    editionRequest = request;
     const iV = aEdM === 'vein';
     P(G('ed-mode-classic'), !iV); P(G('ed-mode-vein'), iV);
     T('ed-vein-summary', iV ? '9 chamfered sage squares form one extra 1–9 group' : 'Pure 9×9 logic — every row, column, and 3×3 box holds 1–9');
-    syncOvSlip('editions', pKind(st, 'overwrite_slot') ? st.pendingConfirmation : null);
     const sE = G('editions-slots');
     if (sE) {
       sE.textContent = '';
@@ -1144,17 +1152,26 @@ export function createBroadsheetUi(deps = {}) {
     const dn = new Set(getTodayCompletedTiers(st, aEdM)), ft = getFeaturedTierForDate(st.todayDateKey);
     T('ed-daily-heading', `${formatDateShort(st.todayDateKey)} ${iV ? 'Thermal Vein' : 'Classic'} · ${dn.size}/4 Sweep`);
     const fT = (id, iD) => {
-      const bx = G(id); if (!bx) return; bx.textContent = '';
-      for (const tr of DAILY_TIERS) {
-        const b = E('button', 'keycap'); b.type = 'button';
-        b.append(doc.createTextNode(iD ? `${TL[tr]}${tr === ft ? ' ★' : ''}` : `Free ${TL[tr]}`));
+      const bx = G(id); if (!bx) return;
+      for (const [i, tr] of DAILY_TIERS.entries()) {
+        let b = bx.children[i];
+        if (!b) {
+          b = E('button', 'keycap'); b.type = 'button';
+          b.addEventListener('click', () => { uKcp('editions_tier'); (iD ? act.openDailyEdition : act.openFreeEdition)?.(aEdM, tr); });
+          bx.append(b);
+        }
+        b.textContent = iD ? `${TL[tr]}${tr === ft ? ' ★' : ''}` : `Free ${TL[tr]}`;
+        delete b.dataset.solved;
         if (iD && dn.has(tr)) { b.dataset.solved = 'true'; const ck = E('span', iV ? 'tier-solved-badge is-vein' : 'tier-solved-badge', '✓'); SA(ck, 'aria-label', 'Solved'); b.append(ck); }
         if (iD) P(b, !!st.puzzleInstanceId && st.dateKey === st.todayDateKey && st.mode === aEdM && st.tier === tr);
-        b.addEventListener('click', () => { uKcp('editions_tier'); (iD ? act.openDailyEdition : act.openFreeEdition)?.(aEdM, tr); });
-        bx.append(b);
       }
     };
     fT('ed-daily-tiers', true); fT('ed-free-tiers', false);
+    syncOvSlip('editions', request, fresh);
+    if (cancel) {
+      const target = prior.kind === 'intro' ? G('ed-intro-alpha-btn') : G(`ed-${prior.kind}-tiers`).children[DAILY_TIERS.indexOf(prior.tier)];
+      if (tryFocus(target)) target.scrollIntoView({ block: 'center' });
+    }
   }
 
   function renderFN() {
@@ -1305,7 +1322,7 @@ export function createBroadsheetUi(deps = {}) {
     const cd = op || (doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null);
     if (!cd?.closest?.('.broadsheet-drawer') || !dOpen) dOpen = cd;
     const iE = name === 'editions';
-    if (iE) aEdM = isVeinMode(gs.getState().mode) ? 'vein' : 'classic';
+    if (iE) { editionRequest = null; aEdM = isVeinMode(gs.getState().mode) ? 'vein' : 'classic'; }
     if (name === 'scrapbook' || name === 'ledgers') apTab = 'scrapbook';
     else if (name === 'colophon') apTab = 'colophon';
     else if (name === 'settings' || name === 'pressroom') apTab = 'settings';
