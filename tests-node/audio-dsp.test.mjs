@@ -1785,3 +1785,60 @@ test('Opening on all sheets and exact timed Flow boundary', async t => {
       assert.equal(phase({progress:.9,emptyCells,pureNewsprint,relaxedMode,conflicts}),flow?'S3':'S2');
     }
 });
+
+test('A scheduled bar cannot cross a desk, room, cover or platen boundary', () => {
+  for (const theme of ['daylight','night_lamp']) for (const mode of ['classic','vein'])
+    for (const offset of [.08,1.6,3.1]) for (const reduced of [true,false]) {
+      const { FakeAudioContext, instances } = createFakeAudioContextClass({initialState:'running'});
+      let tick;
+      const engine = createWebAudioEngine({AudioContext:FakeAudioContext,theme,mode,musicEnabled:true,
+        setTimeout:fn=>tick=fn,clearTimeout:()=>{}});
+      engine.unlock();
+      const ctx=instances[0], graph=engine.getGraph();
+      const flow=()=>engine.updateGameContext({emptyCells:1,progress:.98});
+      const bar=()=>{
+        const start=ctx.nodes.length;
+        tick();
+        const notes=ctx.nodes.slice(start).filter(n=>n.kind==='oscillator');
+        assert.ok(notes.length>5 && notes.some(n=>n.startedAt<ctx.currentTime+.1),'fresh downbeat');
+        return graph.musicBus;
+      };
+      ctx.currentTime=1;
+      flow();
+      const opening=bar();
+      flow();
+      engine.applyTheme(theme);
+      assert.equal(graph.musicBus,opening,'compatible refresh');
+      const change = action => {
+        const old=graph.musicBus;
+        action();
+        assert.equal(old.gain.value,0,'outgoing group muted');
+        assert.notEqual(graph.musicBus,old);
+        assert.equal(graph.musicBus.gain.value,.4);
+      };
+      ctx.currentTime+=.5;
+      change(()=>engine.enterPauseMuffle());
+      bar();
+      change(()=>engine.applyTheme(theme==='daylight'?'night_lamp':'daylight'));
+      bar();
+      change(()=>engine.exitPauseOrDrawer());
+      const first=ctx.nodes.length;
+      const tension=bar();
+      ctx.currentTime+=offset;
+      const outgoing=ctx.nodes.slice(first).filter(n=>n.kind==='oscillator' && n.startedAt>=ctx.currentTime);
+      if(offset<1) assert.ok(outgoing.length>0);
+      if(!reduced) {
+        engine.updateGameContext({phase:'VICTORY_ANTICIPATE'});
+        ctx.currentTime+=.275;
+      }
+      change(()=>engine.playCue('sfx_stamp_victory',{immediate:reduced}));
+      assert.ok(tension.gain.ops.at(-1).t<=ctx.currentTime);
+      engine.enterScrapbookReprise();
+      engine.exitPauseOrDrawer();
+      assert.equal(engine.audioTrace().filter(e=>e.cueId==='music_victory_tag').length,1);
+      bar();
+      change(()=>engine.updateGameContext({phase:'COVER_IDLE'}));
+      assert.equal(engine.getState().ambienceActive,false);
+      engine.dispose();
+    }
+});

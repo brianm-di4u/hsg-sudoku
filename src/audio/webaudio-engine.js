@@ -20,19 +20,19 @@ export const LIMITER_CURVE_POINTS = 4096;
 export const LIMITER_OVERSAMPLE = '2x';
 export const LIMITER_WORST_GIBBS_FACTOR = 1.0895;
 const BT = F({ sfx: .62, ui: .45, music: .3, ambience: .3, roomReturn: .2 });
-export const BUS_TRIMS = BT;
+export { BT as BUS_TRIMS };
 export const AUDIO_DEFAULTS = F({ sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV });
 const mkRm = (t, lpfHz, wet) => F({ tapsMs: F(t), hpfHz: 240, lpfHz, wet });
 export const ROOM_PROFILES = F({ [DL]: mkRm([6.8, 14, 23, 34], 3600, .14), [NL]: mkRm([5.2, 11, 19, 29], 2400, .2) });
 const MAJ = F([0, 2, 4, 5, 7, 9, 11]), AEOL = F([0, 2, 3, 5, 7, 8, 10]);
 const mkKey = (id, name, rootMidi, bassRootMidi, bpmBase, musicLpHz) => F({ id, name, rootMidi, bassRootMidi, major: MAJ, aeolian: AEOL, bpmBase, musicLpHz });
 const AK = F({ [DL]: mkKey(DL, 'D Major / B Aeolian', 62, 38, 68, 4200), [NL]: mkKey(NL, 'G Major / E Aeolian', 67, 43, 66, 2600) });
-export const ACTIVE_KEY_REGISTRY = AK;
+export { AK as ACTIVE_KEY_REGISTRY };
 const [S0, S1, S2, S3, S4, S5a, S5b, S5c] = 'S0_COVER_STILLNESS S1_OPENING_BREEZE S2_DEEP_FOCUS S3_DOMINO_FLOW S4_EDITION_RESOLVED S5a_PAUSED_MUFFLE S5b_AUDIO_AUDITION S5c_SCRAPBOOK_REPRISE'.split(' ');
 export const AUDIO_MUSIC_STATES = F(O.fromEntries([S0, S1, S2, S3, S4, S5a, S5b, S5c].map((k) => [k, k])));
 const mkS5 = (db, lpfHz, rampMs) => F({ db, gain: +dbG(db).toFixed(6), lpfHz, rampMs });
 const S5 = F({ [S5a]: mkS5(-10, 900, 250), [S5b]: mkS5(0, 20000, 150), [S5c]: mkS5(-6, 3200, 220) });
-export const S5_PROFILES = S5;
+export { S5 as S5_PROFILES };
 export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, ui: 2, protected: 2, engineTotal: 10 });
 export const SLIDER_AUDITION_THROTTLE_MS = 180;
 export const VEIN_HUM_COOLDOWN_MS = 180;
@@ -45,12 +45,12 @@ export const SUSPEND_RAMP_MS = 30;
 export const RESUME_RAMP_MS = 40;
 export const THEME_CROSSFADE_MS = 250;
 const MT = F(['veranda_day', 'study_night', 'crux_focus', 'victory_suite']), AM = F(['veranda_breeze', 'lamp_hum', 'sfx_foley_reel']);
-export const MUSIC_TRACK_IDS = MT;
-export const AMBIENCE_IDS = AM;
+export { MT as MUSIC_TRACK_IDS };
+export { AM as AMBIENCE_IDS };
 const SX = F('inscribe_digit pencil_note_add pencil_note_remove eraser_rub eraser_bulk_rub given_refusal conflict_duplicate conflict_vein_arc proofread_clean proofread_error undo_redo cell_select vein_focus_hum digit_retire house_complete vein_complete hint_nudge hint_explain paper_fold ui_keycap pencil_toggle lamp_pullchain stamp_victory clipping_shear'.split(' ').map((s) => `sfx_${s}`));
-export const CANONICAL_SFX_IDS = SX;
+export { SX as CANONICAL_SFX_IDS };
 const MX = F(['mix:victory_cascade', 'mix:rapid_notes_music']);
-export const STRESS_MIX_IDS = MX;
+export { MX as STRESS_MIX_IDS };
 const LANE_OF = {
   inscribe_digit: 'graphite', pencil_note_add: 'note', pencil_note_remove: 'note',
   eraser_rub: 'eraser', eraser_bulk_rub: 'eraser',
@@ -77,7 +77,7 @@ const rp = (p, v, dur, t0) => {
   p.cancelScheduledValues?.(t); sv(p, Number.isFinite(p.value) ? p.value : v, t);
   d <= 0 || !p.linearRampToValueAtTime ? (p.setValueAtTime ? sv(p, v, t) : (p.value = v)) : lr(p, v, t + d);
 };
-export const rampParam = rp;
+export { rp as rampParam };
 
 const mkG = (c, v, d) => { const g = c.createGain(); g.gain.value = v; d && g.connect(d); return g; };
 const mkF = (c, ty, f, q, gd, d) => { const n = c.createBiquadFilter(); n.type = FT[ty] || ty; n.frequency.value = f; q != null && n.Q && (n.Q.value = q); gd != null && n.gain && (n.gain.value = gd); d && n.connect(d); return n; };
@@ -116,7 +116,7 @@ export function buildAudioGraph(ctx, lv = {}, opts = {}) {
     ctx, sampleRate: ctx.sampleRate, hasConvolver: false, ragBuffer: createRagGrainBuffer(ctx, opts.seed ?? 0x5A3D1924),
     sfxBus: sb, stampBus: st, uiBus: ub, get musicBus() { return mb; }, ambienceBus: ab0, sfxTrim: sxT, uiTrim: uiT, musicTrim: mT, ambienceTrim: aT,
     // Scheduled notes stay on the old, fading bus even if music is immediately enabled again.
-    retirePhrase() { rp(mb.gain, 0, .03, ct(ctx)); mb = g0(0, musicEq); },
+    retirePhrase(level, fade) { rp(mb.gain, 0, fade, ct(ctx)); mb = g0(level, musicEq); },
     roomReturnTrim: rT, roomDay: rD, roomNight: rN, musicPolarityLpf: mp, musicStateFilter: mf, musicStateGain: ms, musicDuckGain: md,
     compressor: cp, preScaleGain: ps, limiter: lm, masterGate: mg, getTheme: () => th,
     setLevels(nx = {}, rs = .02) {
@@ -380,7 +380,11 @@ export function createWebAudioEngine(o0 = {}) {
     if (!mTm && !vAnt && mEn && mV > 0 && ctx?.state === 'running' && mSt !== S0) { mTm = sT(tickM, 50); mTm?.unref?.(); }
   };
   const lvObj = () => ({ sfxEnabled: sEn, sfx: sEn ? sV : 0, musicEnabled: mEn, music: mEn ? mV : 0, ambienceEnabled: mEn, ambience: mEn ? mV : 0, theme: th });
-  const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && mV > 0 && ctx?.state === 'running' ? startMT() : (stopMT(), stopAmb(.04)); };
+  const retire = (fade = .03) => {
+    nT = -1;
+    g?.retirePhrase(mEn ? mV : 0, fade);
+  };
+  const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && mV > 0 && ctx?.state === 'running' ? startMT() : (stopMT(), stopAmb(.04), retire(r)); };
   const resolveLiveConfig = () => {
     if (mSt === S0) return null;
     const isV = gMode === 'vein', vBell = isV ? .28 : 0;
@@ -397,6 +401,7 @@ export function createWebAudioEngine(o0 = {}) {
     return [base[0], base[1], base[2], base[3], base[4] * thin, gv, base[6] * thin, bl, base[8], idleThin ? 1 : 0];
   };
   const resetMusicPhraseState = ({ keepTag = false, resetIdle = false } = {}) => {
+    retire(mSt === S4 ? 0 : .03);
     liveSn.fill(0); mP1 = -1; mP2 = -1; mB = 0; vAnt = false;
     if (!keepTag) vTagPlayed = false;
     if (resetIdle) gIdleMs = 0;
@@ -407,8 +412,8 @@ export function createWebAudioEngine(o0 = {}) {
     if (!cf || !cf[8]) return false;
     vTagPlayed = true;
     const tn = ct(ctx);
-    const tagT = nT < tn + .12 ? (nT < tn - .05 ? tn + .03 : nT) : tn + .05;
-    nT = mx(nT, tagT + schedVictoryTag(g, cf, th, tagT));
+    const tagT = tn + .03;
+    nT = tagT + schedVictoryTag(g, cf, th, tagT);
     mB++;
     rec({ cueId: 'music_victory_tag', theme: th });
     return true;
@@ -469,7 +474,7 @@ export function createWebAudioEngine(o0 = {}) {
       pA = nx === S5a ? monoNow() : 0;
       prevHintActive = false;
       const keepTag = consume || (nx in S5) || (nx === S4 && (prev in S5));
-      if (!(nx === S5a || nx === S5b)) resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
+      resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
     }
     apStF(nx, rM ?? null);
     if (nx === S0) { stopMT(); stopAmb(.06); }
@@ -546,7 +551,7 @@ export function createWebAudioEngine(o0 = {}) {
     return { epoch: e, immediate: imm };
   };
   const ret = () => (!g ? { epoch: ++ep } : (resG(), nRes = ctx.state !== 'running', { epoch: ep }));
-  const apTh = (nx, ms = 250) => { th = nTh(nx); g?.setTheme(th, ms); syncAmb(); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
+  const apTh = (nx, ms = 250) => { if (th !== nTh(nx)) retire(); th = nTh(nx); g?.setTheme(th, ms); syncAmb(); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
   const setRm = (v) => { rm = !!v; rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
   const setP = (id, k, v, r, au) => { au && mAud(1); syncLv(r); rec({ cueId: id, [k]: v }); return au !== undefined ? { [k]: v, musicState: mSt } : { [k]: v }; };
   const playCue = (id, p = {}) => {
@@ -582,7 +587,7 @@ export function createWebAudioEngine(o0 = {}) {
     adoptDocument(st) {
       stopMT(); stopAmb(.03); pendingCues.length = 0;
       for (const voices of O.values(ln)) while (voices.length) stopV(voices.pop());
-      resetMusicPhraseState({ resetIdle: true }); nT = -1; prevHintActive = false;
+      resetMusicPhraseState({ resetIdle: true }); prevHintActive = false;
       const p = st.prefs;
       sEn = p.sfxEnabled; sV = cl01(p.sfxVolume); mEn = p.musicEnabled; mV = cl01(p.musicVolume);
       pn = st.screen === 'cover' ? p.pureNewsprint : st.activeRules.pureNewsprint;
@@ -591,7 +596,7 @@ export function createWebAudioEngine(o0 = {}) {
       vTagPlayed = pSt === S4;
       mSt = st.paused || st.drawerAutoPaused ? S5a : pSt;
       pA = mSt === S5a ? monoNow() : 0;
-      g?.retirePhrase(); g?.setLevels(lvObj()); apStF(mSt);
+      g?.setLevels(lvObj()); apStF(mSt);
     },
     attachLifecycleListeners(env = {}) {
       us?.();
