@@ -5,10 +5,10 @@
 // and wall-clock Date.now() elapsedMs flush on mutation / visibilitychange / blur / pagehide.
 
 import { APP_META, BUDGETS, DEFAULT_PREFS } from './config.js';
-import { INTRO_ALPHA_SEED_ID } from '../data/seeds-packed.js';
+import { INTRO_ALPHA_SEED_ID, getSeedCount } from '../data/seeds-packed.js';
 import {
-  MS_PER_DAY,
   computeDailyStreak,
+  MS_PER_DAY, resolveDailyEdition, makeFreeInstanceId, getFreeTransformSeed,
   dateKeyToUtcDay,
   isValidDateKey,
 } from './daily.js';
@@ -43,8 +43,8 @@ const PREF_ENUMS = {
 };
 const VALID_MODES = new Set(['classic', 'vein']);
 const VALID_TIERS = new Set(['easy', 'medium', 'hard', 'expert']);
-const posInt = (v) => Math.max(0, Number(v) | 0);
-const finNum = (v, fb = 0) => (Number.isFinite(Number(v)) ? Number(v) : fb);
+const finNum = (v, fb = 0) => (typeof v !== 'object' && Number.isFinite(Number(v)) ? Number(v) : fb);
+const posInt = (v) => Math.max(0, finNum(v) | 0);
 const validDk = (v) => (typeof v === 'string' && isValidDateKey(v) ? v : null);
 
 let tabSeq = 0;
@@ -140,86 +140,118 @@ export function createEmptySave(tabId = createTabId(), nowMs = Date.now()) {
   };
 }
 
+const bounded = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+const vector = (a, max, length = 81) => Array.isArray(a) && a.length === length && a.every(v => bounded(v, max));
 function sanitizeIntArray(arr, len, maxVal) {
-  const out = new Array(len).fill(0);
-  if (!arr || typeof arr.length !== 'number') return out;
-  const n = Math.min(len, arr.length);
-  for (let i = 0; i < n; i++) {
-    const v = Number(arr[i]) | 0;
-    out[i] = v >= 0 && v <= maxVal ? v : 0;
-  }
-  return out;
+  return Array.from({ length: len }, (_, i) => bounded(arr?.[i], maxVal) ? arr[i] : 0);
 }
 
-function parseSparseMask(sp, arr) {
-  const out = new Array(81).fill(0);
-  if (Array.isArray(sp)) {
-    for (let i = 0; i < sp.length; i++) {
-      const p = sp[i];
-      if (Array.isArray(p) && p.length >= 2) { const idx = p[0] | 0; if (idx >= 0 && idx < 81) out[idx] = p[1] & 0x1ff; }
-    }
-  } else if (Array.isArray(arr)) {
-    for (let i = 0; i < Math.min(81, arr.length); i++) out[i] = arr[i] & 0x1ff;
+function readMask(sparse, full) {
+  if (sparse === undefined) return full === undefined ? new Uint16Array(81) : vector(full, 511) && Uint16Array.from(full);
+  if (!Array.isArray(sparse) || sparse.length > 81) return null;
+  const mask = new Uint16Array(81);
+  for (const pair of sparse) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !bounded(pair[0], 80) || !bounded(pair[1], 511) || mask[pair[0]]) return null;
+    mask[pair[0]] = pair[1];
   }
-  return out;
+  return mask;
 }
 
-function sanitizeCleanSnapshot(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  // Supports compact string/sparse encoding (~250 B) or raw 81-element arrays
-  let grid;
-  if (typeof raw.g === 'string' && raw.g.length === 81) {
-    grid = Array.from({ length: 81 }, (_, i) => { const d = raw.g.charCodeAt(i) - 48; return d >= 0 && d <= 9 ? d : 0; });
-  } else if (Array.isArray(raw.grid)) grid = sanitizeIntArray(raw.grid, 81, 9);
-  else return null;
-  const smudges = (typeof raw.s === 'string' && raw.s.length === 81)
-    ? Array.from({ length: 81 }, (_, i) => (raw.s.charCodeAt(i) === 49 ? 1 : 0))
-    : sanitizeIntArray(raw.smudges, 81, 1);
-  return encodeCleanSnapshot({
-    grid, smudges,
-    manualNotes: parseSparseMask(raw.n, raw.manualNotes),
-    hintEliminatedMask: parseSparseMask(raw.e, raw.hintEliminatedMask),
-    moveCount: posInt(raw.m ?? raw.moveCount),
-  });
+export function decodeCleanSnapshot(raw) {
+  if (!raw) return null;
+  const grid = typeof raw.g === 'string' && /^\d{81}$/.test(raw.g) ? Uint8Array.from(raw.g, Number) : vector(raw.grid, 9) && Uint8Array.from(raw.grid);
+  const smudges = typeof raw.s === 'string' && /^[01]{81}$/.test(raw.s) ? Uint8Array.from(raw.s, Number) : vector(raw.smudges, 1) && Uint8Array.from(raw.smudges);
+  const manualNotes = readMask(raw.n, raw.manualNotes), hintEliminatedMask = readMask(raw.e, raw.hintEliminatedMask);
+  const moveCount = raw.m ?? raw.moveCount;
+  return grid && smudges && manualNotes && hintEliminatedMask && bounded(moveCount, Number.MAX_SAFE_INTEGER)
+    ? { grid, smudges, manualNotes, hintEliminatedMask, moveCount } : null;
 }
 
 // Compact ~200-260 B representation of lastCleanBoardSnapshot (WF-6 Section 2.6).
 export function encodeCleanSnapshot(snap) {
   if (!snap) return null;
-  let g = '';
-  let s = '';
-  const n = [];
-  const e = [];
-  for (let i = 0; i < 81; i++) {
-    const gv = (snap.grid[i] | 0);
-    g += (gv >= 0 && gv <= 9) ? String(gv) : '0';
-    s += snap.smudges && snap.smudges[i] ? '1' : '0';
-    const nv = snap.manualNotes ? (snap.manualNotes[i] & 0x1ff) : 0;
-    if (nv !== 0) n.push([i, nv]);
-    const ev = snap.hintEliminatedMask ? (snap.hintEliminatedMask[i] & 0x1ff) : 0;
-    if (ev !== 0) e.push([i, ev]);
+  const out = {
+    g: Array.from(snap.grid, v => bounded(v, 9) ? v : 0).join(''),
+    s: Array.from({ length: 81 }, (_, i) => snap.smudges?.[i] ? 1 : 0).join(''),
+    m: posInt(snap.moveCount),
+  };
+  for (const [key, mask] of [['n', snap.manualNotes], ['e', snap.hintEliminatedMask]]) {
+    mask?.forEach((v, i) => { if (v & 511) (out[key] ||= []).push([i, v & 511]); });
   }
-  const out = { g, s, m: Math.max(0, Number(snap.moveCount) | 0) };
-  if (n.length > 0) out.n = n;
-  if (e.length > 0) out.e = e;
   return out;
 }
 
-export function decodeCleanSnapshot(compact) {
-  if (!compact || typeof compact !== 'object') return null;
-  const norm = sanitizeCleanSnapshot(compact);
-  if (!norm) return null;
-  const grid = new Uint8Array(81);
-  const smudges = new Uint8Array(81);
-  const manualNotes = new Uint16Array(81);
-  const hintEliminatedMask = new Uint16Array(81);
-  for (let i = 0; i < 81; i++) {
-    grid[i] = norm.g.charCodeAt(i) - 48;
-    smudges[i] = norm.s.charCodeAt(i) === 49 ? 1 : 0;
+// Only external documents need puzzle materialization. Internal copies already
+// crossed this boundary, including parked drafts adopted from another tab.
+function recoverSlot(slot, raw, index, materialize, notice) {
+  const reject = () => { notice(); return null; };
+  if (!slot || ['mode', 'tier', 'seedIdx', 'transformSeed', 'dateKey'].some(k => raw[k] !== slot[k])) return reject();
+  const { mode, tier, dateKey, seedIdx, transformSeed, puzzleInstanceId: id } = slot;
+  if (slot.isIntroSeed) {
+    if (index !== 2 || dateKey || mode !== 'vein' || tier !== 'easy' || id !== INTRO_ALPHA_SEED_ID || seedIdx !== 512 || transformSeed) return reject();
+  } else {
+    const count = getSeedCount(mode, tier);
+    if (!bounded(seedIdx, count - 1)) return reject();
+    if (dateKey) {
+      const daily = resolveDailyEdition(dateKey, mode, tier, count);
+      if (index !== (mode === 'vein' ? 1 : 0) || daily.puzzleInstanceId !== id || daily.seedIdx !== seedIdx || daily.transformSeed !== transformSeed) return reject();
+    } else {
+      const issue = Number(id.split(':')[3]);
+      if (index !== 2 || !bounded(issue, Number.MAX_SAFE_INTEGER) || makeFreeInstanceId(mode, tier, issue) !== id || getFreeTransformSeed(mode, tier, issue) !== transformSeed) return reject();
+    }
   }
-  if (norm.n) for (let i = 0; i < norm.n.length; i++) manualNotes[norm.n[i][0]] = norm.n[i][1];
-  if (norm.e) for (let i = 0; i < norm.e.length; i++) hintEliminatedMask[norm.e[i][0]] = norm.e[i][1];
-  return { grid, manualNotes, hintEliminatedMask, smudges, moveCount: norm.m };
+  const { givens, solution } = materialize(slot);
+  const repair = () => { slot.cleanInkEligible = slot.pureNewsprintEligible = false; notice(); };
+  if (!vector(raw.grid, 9) || !vector(raw.smudges, 1) || !vector(raw.manualNotes, 511) ||
+      !vector(raw.hintEliminatedMask, 511) || !vector(raw.boxEvents, 2, 9) ||
+      ['elapsedMs', 'moveCount', 'hintsUsed', 'nudgesUsed', 'proofreadCount'].some(k => raw[k] != null && raw[k] !== slot[k])) repair();
+  givens.forEach((digit, i) => {
+    if (digit && digit !== slot.grid[i]) { slot.grid[i] = digit; repair(); }
+  });
+  const complete = solution.every((digit, i) => slot.grid[i] === digit);
+  if (slot.solved !== complete) {
+    slot.solved = complete;
+    slot.practiceReplay = slot.solved;
+    slot.newlyUnlockedClippingId = null;
+    repair();
+  }
+  const safeSnapshot = (value, clean) => {
+    const snap = decodeCleanSnapshot(value);
+    return snap && givens.every((digit, i) => (!digit || snap.grid[i] === digit) &&
+      (!clean || (snap.grid[i] ? snap.grid[i] === solution[i] : !(snap.hintEliminatedMask[i] & (1 << (solution[i] - 1))))));
+  };
+  if (raw.lastCleanBoardSnapshot != null && !safeSnapshot(slot.lastCleanBoardSnapshot, true)) {
+    slot.lastCleanBoardSnapshot = null;
+    repair();
+  }
+  const editable = c => bounded(c, 80) && !givens[c];
+  const changes = (list, max) => Array.isArray(list) && list.length <= 81 &&
+    list.every(ch => editable(ch?.cell) && bounded(ch.prev, max) && bounded(ch.next, max));
+  const note = ch => editable(ch?.c) && bounded(ch.p, 511) && bounded(ch.n, 511);
+  function valid(frame) {
+    switch (frame?.k) {
+      case 'd': case 'e':
+        return editable(frame.c) && bounded(frame.p, 9) &&
+          (frame.k === 'd' ? bounded(frame.n, 9) && frame.n > 0 : frame.p > 0 && bounded(frame.ps, 1)) &&
+          (frame.e === undefined || changes(frame.e, 511));
+      case 'n': return note(frame);
+      case 'b': return Array.isArray(frame.ch) && frame.ch.length <= 81 && frame.ch.every(note);
+      case 'c': return changes(frame.g, 9) && changes(frame.s, 1) && changes(frame.e, 511);
+      case 'h': return changes(frame.g, 9) && changes(frame.n, 511) && changes(frame.e, 511) &&
+        ((!frame.pb && !frame.nb) || (vector(frame.pb, 2, 9) && vector(frame.nb, 2, 9)));
+      case 'w': return safeSnapshot(frame.p, false) && safeSnapshot(frame.n, true);
+      default: return false;
+    }
+  }
+  for (const key of ['undoStack', 'redoStack']) {
+    const stack = slot[key];
+    if (!Array.isArray(raw[key])) repair();
+    // Only the contiguous suffix above the first broken link remains usable.
+    for (let i = stack.length - 1; i >= 0; i--) if (!valid(stack[i])) {
+      stack.splice(0, i + 1); repair(); break;
+    }
+  }
+  return slot;
 }
 
 function sanitizeSlot(raw, prefs = null) {
@@ -248,7 +280,7 @@ function sanitizeSlot(raw, prefs = null) {
     smudges: sanitizeIntArray(raw.smudges, 81, 1),
     undoStack: Array.isArray(raw.undoStack) ? raw.undoStack.slice(-lim) : [],
     redoStack: Array.isArray(raw.redoStack) ? raw.redoStack.slice(-lim) : [],
-    lastCleanBoardSnapshot: sanitizeCleanSnapshot(raw.lastCleanBoardSnapshot),
+    lastCleanBoardSnapshot: encodeCleanSnapshot(decodeCleanSnapshot(raw.lastCleanBoardSnapshot)),
     elapsedMs: Math.max(0, Math.floor(finNum(raw.elapsedMs))),
     firstMoveArmed: Boolean(raw.firstMoveArmed),
     cleanInkEligible: raw.cleanInkEligible !== false,
@@ -341,7 +373,7 @@ function sanitizePrefs(raw) {
   return out;
 }
 
-export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
+export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now(), materialize, notice) {
   const base = createEmptySave(tabId, nowMs);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   base.schemaVersion = APP_SCHEMA_VERSION;
@@ -350,18 +382,22 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
   base.updatedAt = Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : nowMs;
   base.activeSlotIndex = [0, 1, 2].includes(raw.activeSlotIndex) ? raw.activeSlotIndex : 0;
   base.prefs = sanitizePrefs(raw.prefs);
-  if (Array.isArray(raw.slots)) {
-    base.slots = [0, 1, 2].map((i) => sanitizeSlot(raw.slots[i], base.prefs));
-  }
   base.attemptFlags = sanitizeAttemptFlags(raw.attemptFlags);
   if (Array.isArray(raw.freeWins)) base.freeWins = raw.freeWins.filter(id => typeof id === 'string' && id.startsWith('free:')).slice(-48);
   base.ledgers = {
     classic: sanitizeLedger(raw.ledgers && raw.ledgers.classic, false),
     vein: sanitizeLedger(raw.ledgers && raw.ledgers.vein, true),
   };
-  for (const s of base.slots) {
-    if (s && s.solved && VALID_TIERS.has(s.tier)) base.ledgers[s.mode].solvedTiers[s.tier] = true;
-  }
+  if (materialize && raw.slots != null && !Array.isArray(raw.slots)) notice();
+  base.slots = base.slots.map((_, i) => {
+    const source = Array.isArray(raw.slots) ? raw.slots[i] : null;
+    const slot = sanitizeSlot(source, base.prefs);
+    // Preserve historic tier unlocks from v1 before the ledger carried them.
+    const legacy = slot?.solved && !raw.ledgers?.[slot.mode]?.solvedTiers;
+    const checked = materialize && source != null ? recoverSlot(slot, source, i, materialize, notice) : slot;
+    if (legacy || checked?.solved) base.ledgers[slot.mode].solvedTiers[slot.tier] = true;
+    return checked;
+  });
   base.clippings = sanitizeClippings(raw.clippings);
   if (raw.freeShuffleBags && typeof raw.freeShuffleBags === 'object') {
     for (const [k, v] of Object.entries(raw.freeShuffleBags)) {
@@ -641,15 +677,21 @@ export function createSaveManager(options = {}) {
     return merged;
   }
 
+  function repairNotice() {
+    status.repaired = true;
+    status.bannerMessage = CORRUPTED_SAVE_BANNER;
+  }
+  const importSave = (raw, id, now) => normalizeSave(raw, id, now, options.materialize, repairNotice);
+
   function load() {
     const empty = () => ({ doc: createEmptySave(tabId, nowFn()), status: { ...status } });
     if (!storage) return empty();
     const rec = readDiskRecord(storage);
     if (rec.kind === 'access_error') { markUnavailable(); return empty(); }
     if (rec.kind === 'forward_schema') { enterForwardSchemaLock(rec.schemaVersion); return empty(); }
-    if (rec.kind === 'corrupt') { status.repaired = true; status.bannerMessage = CORRUPTED_SAVE_BANNER; status.lastSyncedRevision = 0; return empty(); }
+    if (rec.kind === 'corrupt') { repairNotice(); status.lastSyncedRevision = 0; return empty(); }
     if (rec.kind === 'empty') { status.lastSyncedRevision = 0; return empty(); }
-    const normalized = normalizeSave(rec.raw, tabId, nowFn());
+    const normalized = importSave(rec.raw, tabId, nowFn());
     accept(normalized);
     return { doc: normalized, status: { ...status } };
   }
@@ -675,7 +717,7 @@ export function createSaveManager(options = {}) {
     const conflictDetected = !!pending || (diskRec.kind === 'ok' &&
       (!!opts.finish || diskRec.raw.revision !== status.lastSyncedRevision || diskRec.raw.tabId !== writer));
     if (conflictDetected) {
-      const disk = diskRec.kind === 'ok' && normalizeSave(diskRec.raw, 'remote', nowMs);
+      const disk = diskRec.kind === 'ok' && importSave(diskRec.raw, 'remote', nowMs);
       // A click only authorizes the revision the player was offered.
       const decision = choice && pending && disk && JSON.stringify(disk) === JSON.stringify(pending.diskDoc) ? choice : null;
       if (disk) toWrite = reconcile(doc, disk, opts.referenceDateKey, decision);
@@ -746,7 +788,7 @@ export function createSaveManager(options = {}) {
       enterForwardSchemaLock(ver);
       return { kind: 'forward_schema', foreignSchemaVersion: ver, doc: currentDoc };
     }
-    const diskDoc = normalizeSave(parsed, parsed.tabId || 'remote', nowFn());
+    const diskDoc = importSave(parsed, parsed.tabId || 'remote', nowFn());
     if (diskDoc.revision < (status.tabConflict?.diskRevision ?? status.lastSyncedRevision)) return null;
     const merged = reconcile(currentDoc, diskDoc, referenceDateKey);
     if (!status.tabConflict) accept(diskDoc);

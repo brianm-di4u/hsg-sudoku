@@ -53,6 +53,120 @@ import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 import { buildOfflineShareCard } from '../src/ui/broadsheet-ui.js';
 
+function recoveryFixture() {
+  const storage = createMemoryStorage(), dateKey = '2026-12-12';
+  const open = () => createGameState({ storage, dateKey, nowFn: () => Date.UTC(2026, 11, 12, 12) });
+  const game = open();
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  finishByPlacement(game);
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const { grid } = game.getState(), cell = grid.indexOf(0);
+  assert.equal(grid[4], 1);
+  game.placeDigit(cell, solveMvr(grid, 'classic')[cell]);
+  const doc = JSON.parse(storage.getItem(SAVE_KEY));
+  const reload = () => {
+    const bytes = JSON.stringify(doc);
+    storage.setItem(SAVE_KEY, bytes);
+    const loaded = open();
+    assert.equal(storage.getItem(SAVE_KEY), bytes, 'read only on boot');
+    return loaded;
+  };
+  return { doc, slot: doc.slots[0], reload, cell, storage };
+}
+
+for (const [damage, corrupt] of Object.entries({
+  omitted: s => delete s.grid,
+  blank: s => delete s.grid[4],
+  overwritten: s => s.grid[4] = 7,
+  undo: s => s.undoStack.push(null),
+  redo: s => s.redoStack.push({ k: 'd', c: 4, p: 1, n: 7 }),
+  hint: s => s.undoStack.push({ k: 'h', g: [{ cell: 4, prev: 7, next: 1 }], n: [], e: [] }),
+  clear: s => s.redoStack.push({ k: 'c', g: [], s: [null], e: [] }),
+  notes: s => s.undoStack.push({ k: 'n', c: 0, p: 512, n: 1 }),
+  erase: s => s.undoStack.push({ k: 'e', c: 0, p: 7, ps: 2 }),
+  bake: s => s.undoStack.push({ k: 'b', ch: [null] }),
+  rewind: s => s.undoStack.push({ k: 'w', n: s.lastCleanBoardSnapshot, p: {} }),
+  snapshot: s => s.lastCleanBoardSnapshot.g = '0'.repeat(81),
+  mask: s => s.lastCleanBoardSnapshot.e = [[81, 2]],
+  negativeTimer: s => s.elapsedMs = -10,
+  overflowHints: s => s.hintsUsed = 4294967296,
+  falseWin: s => s.solved = true,
+  wrongDigit: s => s.grid[0] = { toString: 5 },
+})) test('damaged slot: ' + damage, () => {
+  const { doc, slot, reload, cell, storage } = recoveryFixture();
+  corrupt(slot);
+  const game = reload(), state = game.getState();
+  assert.equal(state.saveStatus.bannerMessage, CORRUPTED_SAVE_BANNER);
+  assert.equal(state.cleanInkEligible, false);
+  assert.equal(state.solved, false);
+  assert.equal(state.ledgers.classic.solvedTiers.easy, false);
+  assert.deepEqual(state.unlockedClippings, doc.clippings.unlocked);
+  if (!['omitted', 'wrongDigit'].includes(damage)) assert.equal(state.grid[cell], slot.grid[cell]);
+  for (const op of ['undo', 'redo', 'rewindToLastClean']) {
+    game[op]();
+    assert.equal(game.getState().grid[4], 1);
+    assert.equal(game.getState().solved, false);
+  }
+  game.persistNow();
+  const repaired = JSON.parse(storage.getItem(SAVE_KEY));
+  assert.deepEqual(repaired.slots[1], doc.slots[1]);
+  assert.deepEqual(repaired.ledgers.vein, doc.ledgers.vein);
+  const result = finishByPlacement(game);
+  assert.equal(result.cleanInk, false);
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.easy, null);
+});
+
+test('damaged slot: mismatched edition, bank, slot and transform never mount', () => {
+  for (const patch of [{ seedIdx: 999 }, { transformSeed: 14 }, { mode: 'vein' }, { tier: 'foreign' },
+    { dateKey: '2026-12-11' }, { isIntroSeed: true }, { puzzleInstanceId: 'bogus' }]) {
+    const { slot, reload, doc } = recoveryFixture();
+    Object.assign(slot, patch);
+    const state = reload().getState();
+    assert.equal(state.puzzleInstanceId, null);
+    assert.ok(state.saveStatus.repaired);
+    assert.equal(state.slots[1].puzzleInstanceId, doc.slots[1].puzzleInstanceId);
+  }
+});
+
+test('damaged slot: remote conflict, newer schema and healthy raw snapshots', () => {
+  const { doc, slot, reload, storage } = recoveryFixture();
+  slot.lastCleanBoardSnapshot = JSON.parse(JSON.stringify(decodeCleanSnapshot(slot.lastCleanBoardSnapshot),
+    (_, v) => ArrayBuffer.isView(v) ? Array.from(v) : v));
+  const game = reload();
+  assert.equal(game.getState().saveStatus.repaired, false);
+  assert.equal(game.rewindToLastClean().ok, true);
+  assert.equal(game.undo().ok, true);
+  const fresh = createGameState({ storage });
+  assert.equal(fresh.getState().saveStatus.repaired, false);
+  assert.equal(fresh.redo().ok, true);
+  doc.revision += 20;
+  slot.undoStack.push(null);
+  storage.setItem(SAVE_KEY, JSON.stringify(doc));
+  fresh.handleStorageEvent({ key: SAVE_KEY, newValue: storage.getItem(SAVE_KEY) });
+  assert.equal(fresh.resolveTabConflict('load_latest').ok, true);
+  assert.ok(fresh.getState().saveStatus.repaired);
+  fresh.undo();
+  doc.schemaVersion++;
+  const forward = reload();
+  assert.equal(forward.persistNow().saved, false);
+  assert.equal(forward.clearAllData().cleared, false);
+  assert.equal(storage.getItem(SAVE_KEY), JSON.stringify(doc));
+});
+
+test('healthy imports: all Daily and Free banks and both rule switches', () => {
+  for (const mode of DAILY_MODES) for (const tier of DAILY_TIERS) {
+    const storage = createMemoryStorage(), config = { storage, dateKey: '2026-12-12' };
+    const game = createGameState(config);
+    game.setPrefs({ pureNewsprint: true, relaxedDefault: true });
+    game.openDaily({ mode, tier });
+    game.openFreeIssue({ mode, tier });
+    const doc = JSON.parse(storage.getItem(SAVE_KEY));
+    const imported = createGameState(config).saveManager.load();
+    assert.equal(imported.status.repaired, false);
+    assert.deepEqual(imported.doc.slots, doc.slots);
+  }
+});
+
 const compactDate = '2026-12-12', compactNow = Date.UTC(2026, 11, 12, 12);
 function writeTier(doc, tier, now = compactNow) {
   const storage = createMemoryStorage();

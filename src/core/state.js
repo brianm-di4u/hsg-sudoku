@@ -149,9 +149,10 @@ export function computeDominoFlowActive(emptyCells, visibleConflictCount, pureNe
   return Boolean(!pureNewsprint && !relaxedTouched && visibleConflictCount === 0 && emptyCells > 0 && emptyCells <= 18);
 }
 
-const snapOf = (s) => encodeCleanSnapshot({
-  grid: s.grid, manualNotes: s.manualNotes, hintEliminatedMask: s.hintEliminatedMask, smudges: s.smudges, moveCount: s.moveCount,
-});
+function restoreSnapshot(slot, snapshot) {
+  for (const field of ['grid', 'manualNotes', 'hintEliminatedMask', 'smudges']) slot[field] = Array.from(snapshot[field]);
+  slot.moveCount = snapshot.moveCount;
+}
 
 const applyList = (arr, list, isRedo, clearErr = null) => {
   for (let i = 0; i < list.length; i++) {
@@ -168,7 +169,7 @@ export function createGameState(options = {}) {
   const todayKey = () => overrideDateKey || getLocalDateKey(nowFn());
 
   const saveManager = createSaveManager({
-    storage: options.storage, tabId: options.tabId, nowFn,
+    storage: options.storage, tabId: options.tabId, nowFn, materialize: materializePuzzle,
     onForwardSchema: options.onForwardSchema, onTabConflict: options.onTabConflict,
   });
 
@@ -236,7 +237,7 @@ export function createGameState(options = {}) {
       const v = s.grid[i] | 0;
       if (v ? v !== sol[i] : (s.hintEliminatedMask[i] & B[sol[i]])) return;
     }
-    s.lastCleanBoardSnapshot = snapOf(s);
+    s.lastCleanBoardSnapshot = encodeCleanSnapshot(s);
   }
 
   function getFlag(id) {
@@ -450,7 +451,7 @@ export function createGameState(options = {}) {
       hintsUsed: 0, nudgesUsed: 0, proofreadCount: 0, boxEvents: new Array(9).fill(0),
       solved: false, practiceReplay: false, newlyUnlockedClippingId: null, moveCount: 0, updatedAt: nowFn(),
     };
-    slot.lastCleanBoardSnapshot = snapOf(slot);
+    slot.lastCleanBoardSnapshot = encodeCleanSnapshot(slot);
     return { slot, runtime: { puzzleInstanceId, givens: mat.givens, solution: mat.solution } };
   }
 
@@ -575,7 +576,7 @@ export function createGameState(options = {}) {
     s.restarted = true; s.hintsUsed = 0; s.nudgesUsed = 0; s.proofreadCount = 0;
     s.boxEvents = new Array(9).fill(0); s.solved = false; s.practiceReplay = false;
     s.newlyUnlockedClippingId = null; s.moveCount = 0; s.updatedAt = nowFn();
-    s.lastCleanBoardSnapshot = snapOf(s);
+    s.lastCleanBoardSnapshot = encodeCleanSnapshot(s);
 
     ui.screen = 'desk';
     resetUi(true, true);
@@ -1025,11 +1026,10 @@ export function createGameState(options = {}) {
       }, 'rewindToLastClean', {});
     }
     flushWallClockTimer();
-    const pSnap = snapOf(s), nSnap = s.lastCleanBoardSnapshot;
-    s.grid = Array.from(dec.grid); s.manualNotes = Array.from(dec.manualNotes);
-    s.hintEliminatedMask = Array.from(dec.hintEliminatedMask); s.smudges = Array.from(dec.smudges);
+    const pSnap = encodeCleanSnapshot(s), nSnap = s.lastCleanBoardSnapshot;
+    restoreSnapshot(s, dec);
     restorePrint(s, ensureRt(save.activeSlotIndex).givens);
-    s.moveCount = dec.moveCount; s.updatedAt = nowFn();
+    s.updatedAt = nowFn();
     ui.proofreadErrors.fill(0); ui.activeHint = null; cancelPendingAction(DESK_PENDING_KINDS); ui.consultDock = { ...IDLE_DOCK };
     markAssisted(s);
     pushUndo(s, { k: 'w', p: pSnap, n: nSnap });
@@ -1060,11 +1060,7 @@ export function createGameState(options = {}) {
       ui.proofreadErrors.fill(0);
     } else if (k === 'w') {
       const snap = decodeCleanSnapshot(isRedo ? fr.n : fr.p);
-      if (snap) {
-        s.grid = Array.from(snap.grid); s.manualNotes = Array.from(snap.manualNotes);
-        s.hintEliminatedMask = Array.from(snap.hintEliminatedMask); s.smudges = Array.from(snap.smudges);
-        s.moveCount = snap.moveCount;
-      }
+      if (snap) restoreSnapshot(s, snap);
       ui.proofreadErrors.fill(0);
     }
   }
