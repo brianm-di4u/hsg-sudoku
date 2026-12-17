@@ -33,7 +33,9 @@ function instrument() {
 }
 
 async function output() {
-  const old = window.tones.slice(0,window.boundary);
+  const previous = window.tones.slice(0,window.boundary);
+  const old = previous.filter(n=>n.hz>=1);
+  const breeze = previous.filter(n=>n.hz<1).map(n=>[n.hz,n.osc.end-window.at]);
   const newer = window.tones.slice(window.boundary);
   const cut = old.filter(({osc})=>{
     for(let n=osc;n;n=n.route) if(n.last?.[0]===0 && n.last[1]<=window.at+.031) return true;
@@ -50,7 +52,7 @@ async function output() {
       if(a>=1) clips++;
     }
   }
-  return {peak,tail,clips,cut:cut.length,old:old.length,
+  return {peak,tail,clips,breeze,cut:cut.length,old:old.length,
     starts:old.map(n=>[n.t,n.osc.end,n.hz]),future:old.filter(n=>n.t>window.at).length,
     body:newer.filter(n=>n.hz===68).length,
     tags:window.__game.audioTrace().filter(e=>e.cueId==='music_victory_tag').length};
@@ -97,6 +99,7 @@ for (const path of ['cover','early','middle','late']) for (const full of [false,
     }
     const result=await p.evaluate(output);
     t.log(JSON.stringify({theme,mode,path,full,...result}));
+    t.expect(result.breeze.every(([hz,end])=>[.11,.14].includes(+hz.toFixed(2)) && end<=.131),'breeze LFO stopped');
     t.equal(result.cut,result.old,'every old oscillator routed through a retired gain');
     t.equal([result.body,result.tags],cover?[0,0]:[1,1],'contact and cadence once');
     t.expect(result.peak>0 && result.peak<.95 && !result.clips,'real output within ceiling');

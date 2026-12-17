@@ -380,9 +380,9 @@ export function createWebAudioEngine(o0 = {}) {
     if (!mTm && !vAnt && mEn && mV > 0 && ctx?.state === 'running' && mSt !== S0) { mTm = sT(tickM, 50); mTm?.unref?.(); }
   };
   const lvObj = () => ({ sfxEnabled: sEn, sfx: sEn ? sV : 0, musicEnabled: mEn, music: mEn ? mV : 0, ambienceEnabled: mEn, ambience: mEn ? mV : 0, theme: th });
-  const retire = (fade = .03) => {
+  const retire = (fade = .03, adopted = false) => {
+    if (adopted || nT > 0) g?.retirePhrase(mEn ? mV : 0, fade);
     nT = -1;
-    g?.retirePhrase(mEn ? mV : 0, fade);
   };
   const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && mV > 0 && ctx?.state === 'running' ? startMT() : (stopMT(), stopAmb(.04), retire(r)); };
   const resolveLiveConfig = () => {
@@ -400,8 +400,8 @@ export function createWebAudioEngine(o0 = {}) {
     const bl = (mSt === S5c || !isV) ? 0 : mx(base[7], vBell);
     return [base[0], base[1], base[2], base[3], base[4] * thin, gv, base[6] * thin, bl, base[8], idleThin ? 1 : 0];
   };
-  const resetMusicPhraseState = ({ keepTag = false, resetIdle = false } = {}) => {
-    retire(mSt === S4 ? 0 : .03);
+  const resetMusicPhraseState = ({ keepTag = false, resetIdle = false, adopted } = {}) => {
+    retire(mSt === S4 ? 0 : .03, adopted);
     liveSn.fill(0); mP1 = -1; mP2 = -1; mB = 0; vAnt = false;
     if (!keepTag) vTagPlayed = false;
     if (resetIdle) gIdleMs = 0;
@@ -587,7 +587,7 @@ export function createWebAudioEngine(o0 = {}) {
     adoptDocument(st) {
       stopMT(); stopAmb(.03); pendingCues.length = 0;
       for (const voices of O.values(ln)) while (voices.length) stopV(voices.pop());
-      resetMusicPhraseState({ resetIdle: true }); prevHintActive = false;
+      resetMusicPhraseState({ resetIdle: true, adopted: true }); prevHintActive = false;
       const p = st.prefs;
       sEn = p.sfxEnabled; sV = cl01(p.sfxVolume); mEn = p.musicEnabled; mV = cl01(p.musicVolume);
       pn = st.screen === 'cover' ? p.pureNewsprint : st.activeRules.pureNewsprint;
@@ -659,7 +659,7 @@ export function createWebAudioEngine(o0 = {}) {
       if (ph === 'COVER_IDLE') { prevHintActive = false; return sms(S0); }
       if (ph === 'VICTORY_ANTICIPATE' || (ph === 'VICTORY_STAMP_IMPACT' && !stampContact)) {
         prevHintActive = false;
-        if (!vAnt) { vAnt = true; nT = -1; stopMT(); stopAmb(.08); g?.setStateFilter(1e-4, 900, 160); rec({ cueId: 'victory_breath_hush' }); }
+        if (!vAnt) { vAnt = true; stopMT(); stopAmb(.08); g?.setStateFilter(1e-4, 900, 160); rec({ cueId: 'victory_breath_hush' }); }
         return mSt;
       }
       if (ph === 'VICTORY_STAMP_IMPACT' || ph === 'VICTORY_RIBBON_SETTLE' || ph === 'SOLVED_SUMMARY') {
