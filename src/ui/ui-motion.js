@@ -230,7 +230,7 @@ export function createUiMotion(o = {}) {
       if (el.beat2Card) el.beat2Card.style.clipPath = '';
       if (el.beat3Row) el.beat3Row.style.opacity = '';
     } else if (vs.a || vs.t0 >= 0) {
-      clrWa(); vs.a = false; vs.s = true; vs.lp = evalVictoryUiPose(TM.victoryTotalMs, true, vs.nc); applyVDom(vs.lp, null);
+      vs.s = true; scrubAt();
     }
     const de = doc?.documentElement;
     if (de) {
@@ -249,7 +249,7 @@ export function createUiMotion(o = {}) {
 
   function getVictoryFlipState(clockMs = rig.animClockMs) {
     if (vs.t0 < 0) return { active: false, activeStampOwner: 'none', flipActive: false, ribbonSettled: false, flip: null };
-    const elMs = Math.round(Math.max(0, clockMs - vs.t0) * 1000) / 1000, p = evalVictoryUiPose(elMs, rig.reducedMotion, vs.nc);
+    const elMs = Math.round(Math.max(0, clockMs - vs.t0) * 1000) / 1000, p = vs.s ? vs.lp : evalVictoryUiPose(elMs, rig.reducedMotion, vs.nc);
     const fl = (vs.sr && vs.tr) ? computeVictoryFlipTransform(vs.sr, vs.tr, p.flipProgress) : vs.lf;
     return { active: vs.a, elapsedMs: elMs, ...p, sourceRect: vs.sr, targetRect: vs.tr, flip: fl };
   }

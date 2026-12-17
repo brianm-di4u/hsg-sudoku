@@ -1155,7 +1155,7 @@ test('W6-S5-05: Vein Mineral Bell is strictly gated on Vein mode in live S3 & S4
       // 2. Live S4_EDITION_RESOLVED victory tag (strictly at VICTORY_STAMP_IMPACT, not VICTORY_ANTICIPATE)
       const beforeS4 = ctx.nodes.length;
       ctx.currentTime += 3.0;
-      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
+      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
       const s4Nodes = ctx.nodes.slice(beforeS4);
 
       return {
@@ -1392,7 +1392,7 @@ test('W6-S5-01 (CD-WF6-36): 100% single-key diatonic pitch-class lock across all
       () => engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'vein', progress: 0.85, emptyCells: 12, conflicts: 0 }), // S3
       () => engine.enterAudioAudition(), // S5b
       () => engine.enterScrapbookReprise(), // S5c
-      () => engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
+      () => engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
     ];
     const startIdx = ctx.nodes.length;
     for (const drive of stateDrivers) {
@@ -1592,6 +1592,9 @@ test('W6-S5-02 (CD-WF6-42): Music-ON VICTORY_ANTICIPATE hushes 0..160 ms (dead-c
       assert.equal(ctx.nodes.length, nodesBeforeAnt, `${theme}/${order}: ZERO nodes scheduled during 0..220 ms breath`);
       assert.equal(engine.getState().victoryTagPlayed, false);
 
+      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: false });
+      assert.equal(engine.getState().victoryAnticipating, true, 'descending stamp retains hush');
+      assert.equal(engine.getState().victoryTagPlayed, false, 'no tag before physical contact');
       // t = 275 ms: platen contact! Fire VICTORY_STAMP_IMPACT + sfx_stamp_victory in both possible call orders
       ctx.currentTime = 10.275;
       clockMs = 10275;
@@ -1599,9 +1602,9 @@ test('W6-S5-02 (CD-WF6-42): Music-ON VICTORY_ANTICIPATE hushes 0..160 ms (dead-c
       const duckOpsBeforeImpact = g.musicDuckGain.gain.ops.length;
       if (order === 'cue_first') {
         engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4, timeMs: clockMs });
-        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
       } else {
-        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
         engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4, timeMs: clockMs });
       }
 

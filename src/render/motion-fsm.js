@@ -312,12 +312,6 @@ export function createMotionFsm(o = {}) {
 
   function runSystemBarrier(reason, opts = {}) {
     tel.systemBarriers++; clearModifiers(); resetPointers();
-    if (solved && inVic() && (reason === 'pause' || reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide')) {
-      flushToSettled(reason); setPhase(P.SOLVED_SUMMARY);
-      vStart = -1; expPaused = drwPaused = false;
-      au?.onSystemBarrier?.(reason, opts);
-      return { priority: CP.L0_SYSTEM_BARRIER, reason, settledVictory: true };
-    }
     if (HARD_BARRIERS.has(reason)) {
       abortAllPools(reason);
       if (opts.solved || opts.nextPhase === P.SOLVED_SUMMARY) {
@@ -330,6 +324,13 @@ export function createMotionFsm(o = {}) {
       return { priority: CP.L0_SYSTEM_BARRIER, reason, aborted: true, ...(solved ? { solved: true } : {}) };
     }
     const res = flushToSettled(reason);
+    if (solved && inVic()) {
+      vStart = -1; vStamp = vFlip = vShear = true;
+      expPaused = drwPaused = false;
+      au?.onSystemBarrier?.(reason, { ...opts, settledVictory: true });
+      setPhase(P.SOLVED_SUMMARY);
+      return { priority: CP.L0_SYSTEM_BARRIER, reason, settledVictory: true };
+    }
     if ((reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide') && !solved && (phase === P.DESK_ACTIVE || inHint())) {
       prePause = phase; expPaused = true; drwPaused = false; pauseEnd = now(); setPhase(P.PAUSED_CURTAIN);
     }
@@ -378,7 +379,7 @@ export function createMotionFsm(o = {}) {
     resetPointers(); clearModifiers();
     drawer = name;
     if (solved || phase === P.SOLVED_SUMMARY) {
-      if (inVic()) { flushToSettled('openDrawer'); vStart = -1; }
+      if (inVic()) runSystemBarrier('openDrawer');
       drwPaused = false; expPaused = false;
       setPhase(P.SOLVED_SUMMARY);
     } else if (phase === P.DESK_ACTIVE || phase === P.DESK_READY_MOVE0 || inHint()) {
@@ -1107,7 +1108,7 @@ export function createMotionFsm(o = {}) {
     controlsPointerDown, controlsPointerMove, controlsPointerUp, controlsPointerCancel,
     getSnapshot: () => ({
       deskPhase: phase, explicitPaused: expPaused, drawerAutoPaused: drwPaused, activeDrawer: drawer,
-      hintStage: hStage, hintStage3ArmAtMs: h3Arm, solvedCommitted: solved, victoryStartMs: vStart, victoryBeat2Ready: vFlip, keepsakeGuardUntilMs: ksGuard,
+      hintStage: hStage, hintStage3ArmAtMs: h3Arm, solvedCommitted: solved, stampContact: vStamp, victoryStartMs: vStart, victoryBeat2Ready: vFlip, keepsakeGuardUntilMs: ksGuard,
       handMode: hand.mode, handCell: hand.cell, activeStrokes: activeCount(sPool), activeNotes: activeCount(nPool),
       selectedCell: sel, selectionSource: selSrc, inputStyle: inStyle, digitFirstLocked: dfLock, pencilMode: pencil,
       boardPointerId: bPtr.id, controlsPointerId: cPtr.id, depressedControl: depCtrl ? { ...depCtrl } : null,

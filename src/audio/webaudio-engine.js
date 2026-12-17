@@ -454,10 +454,11 @@ export function createWebAudioEngine(o0 = {}) {
       });
     }
   };
-  const sms = (nx, { rampMs: rM, forceFilter = false } = {}) => {
+  const sms = (nx, { rampMs: rM, forceFilter = false, consume = false } = {}) => {
     if (!(nx in AUDIO_MUSIC_STATES)) return mSt;
     const prev = mSt, changed = nx !== prev, wasAnt = vAnt;
     vAnt = false;
+    if (consume) { vTagPlayed = true; pendingCues.length = 0; }
     if (!changed && !rM && !forceFilter && !wasAnt) {
       if (nx === S4 && !vTagPlayed) playVictoryTagIfNeeded();
       return mSt;
@@ -467,7 +468,7 @@ export function createWebAudioEngine(o0 = {}) {
     if (changed) {
       pA = nx === S5a ? monoNow() : 0;
       prevHintActive = false;
-      const keepTag = (nx in S5) || (nx === S4 && (prev in S5));
+      const keepTag = consume || (nx in S5) || (nx === S4 && (prev in S5));
       if (!(nx === S5a || nx === S5b)) resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
     }
     apStF(nx, rM ?? null);
@@ -646,12 +647,12 @@ export function createWebAudioEngine(o0 = {}) {
       return { sfxVolume: sV, musicState: mSt, auditionFired: af };
     },
     applyTheme: apTh, setReducedMotion: setRm, setPureNewsprint: (v) => (pn = v == null ? null : !!v, ePn()),
-    updateGameContext({ phase: ph, progress: pr = 0, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false, mode: md, idleMs: im } = {}) {
+    updateGameContext({ phase: ph, stampContact, progress: pr = 0, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false, mode: md, idleMs: im } = {}) {
       if (pI !== undefined) pn = !!pI;
       if (md !== undefined) gMode = (md === 'vein' || md === 'thermal_vein' || md === true) ? 'vein' : 'classic';
       if (im !== undefined) gIdleMs = mx(0, Number(im) || 0);
       if (ph === 'COVER_IDLE') { prevHintActive = false; return sms(S0); }
-      if (ph === 'VICTORY_ANTICIPATE') {
+      if (ph === 'VICTORY_ANTICIPATE' || (ph === 'VICTORY_STAMP_IMPACT' && !stampContact)) {
         prevHintActive = false;
         if (!vAnt) { vAnt = true; nT = -1; stopMT(); stopAmb(.08); g?.setStateFilter(1e-4, 900, 160); rec({ cueId: 'victory_breath_hush' }); }
         return mSt;
@@ -673,9 +674,10 @@ export function createWebAudioEngine(o0 = {}) {
     audioTrace() { const o = [], s = rC < 64 ? 0 : rH; for (let i = 0; i < rC; i++) o.push(ring[(s + i) & 63]); return o; },
     onSystemBarrier(r, o = {}) {
       if (r === 'visibilitychange' || r === 'blur') hide(0); else if (r === 'pagehide') hide(1);
-      else if (r === 'pause' && mSt !== S5b) sms(S5a);
+      else if (r === 'pause' && !o.settledVictory && mSt !== S5b) sms(S5a);
       else if (r === 'newGame' || r === 'editionSwitch' || r === 'setState') resetMusicPhraseState({ resetIdle: true });
       else if (r === 'reducedMotionChange' && 'reducedMotion' in o) setRm(o.reducedMotion); else if (r === 'applyTheme' && o.theme) apTh(o.theme);
+      if (o.settledVictory) sms(S4, { consume: true });
       rec({ cueId: 'system_barrier', reason: r });
     },
     getState: () => ({

@@ -169,7 +169,7 @@ function syncAu(st = S(), sn = SN()) {
   let emp = 0, cf = 0;
   for (let i = 0; i < 81; i++) { if (!(st.grid[i] | 0)) emp++; if (st.conflicts[i]) cf++; }
   au.updateGameContext({
-    phase: sn.deskPhase, mode: st.mode, progress: (81 - emp) / 81, emptyCells: emp, conflicts: cf,
+    phase: sn.deskPhase, stampContact: sn.stampContact, mode: st.mode, progress: (81 - emp) / 81, emptyCells: emp, conflicts: cf,
     relaxedMode: actRel(st), pureNewsprint: actPN(st), hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
   });
 }
@@ -664,7 +664,7 @@ const ACTS = {
   togglePencil: (v) => { iIn = 0; const r = fsm.togglePencilMode(v); if (r?.pencilMode) markNotes(true); ui.render(scr); return r; },
   lockDigit: (d) => { iIn = 0; const r = fsm.setDigitFirstLock(d); ui.render(scr); return r; },
   pause(pl) {
-    if (S().solved && SN().deskPhase === DP.SOLVED_SUMMARY) return { ok: false, reason: 'already_solved', phase: DP.SOLVED_SUMMARY };
+    if (S().solved) return fsm.pause();
     stopTT(); gs.pause(); const r = fsm.pause({ instant: !!pl?.instant });
     if (!r?.ok && r?.reason === 'already_solved') return r;
     scr = 'paused'; uim.startPauseCurtain(rc.animClockMs, { instant: !!pl?.instant }); au.enterPauseMuffle(); ui.render(scr); pumpUi(); return r;
@@ -676,11 +676,7 @@ const ACTS = {
     s2f = false; gs.enterDesk(); gs.resume?.(); fsm.runSystemBarrier('newGame', { nextPhase: DP.DESK_READY_MOVE0 });
     fsm.syncBoardActors(S()); scr = 'desk'; eCL(); au.exitPauseOrDrawer(); syncOb(); rf(); sTT(); return r;
   },
-  skipVictory(pl) {
-    const r = fsm.skipVictory({ programmatic: !!pl?.programmatic });
-    if (r?.ok) { stopTT(); cv.settleVictoryToRibbon(); scr = 'solved'; ui.render('solved'); uim.scrubAt(rc.animClockMs); }
-    return r;
-  },
+  skipVictory: pl => fsm.skipVictory({ programmatic: !!pl?.programmatic }),
   solveAll: (pl) => ACTS.triggerVictory(pl),
   triggerVictory(pl) {
     eAP(); scr = 'desk'; cAL(false); eCL();
