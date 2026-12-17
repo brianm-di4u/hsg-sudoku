@@ -60,6 +60,13 @@ export const tests=['full','skip','reduced'].map(mode=>({
       document.querySelector('[data-cell="'+last+'"]').click();
       g.act('animAt',g.getState().animClockMs);
       window.contacts.length=0;
+      // Keep Tab inside the document. Exiting the frame is a separate blur barrier.
+      const sentinel=document.createElement('button');
+      sentinel.id='end-of-game';
+      sentinel.style.position='fixed';
+      sentinel.style.top='0';
+      sentinel.style.left='0';
+      document.body.append(sentinel);
       window.resultNotices=[];
       new MutationObserver(()=>window.resultNotices.push(document.querySelector('#sr-polite').textContent))
         .observe(document.querySelector('#sr-polite'),{childList:true});
@@ -94,7 +101,10 @@ export const tests=['full','skip','reduced'].map(mode=>({
         if(ms===1100||ms===1300) {
           const r=await f.locator(control).boundingBox();
           if(touch) await p.touchscreen.tap(r.x+8,r.y+8);else await p.mouse.click(r.x+8,r.y+8);
+          await f.focus('#grid-overlay');
           await p.keyboard.press('Tab');
+          t.equal((await read()).focus,'end-of-game','no live tray or menu stop');
+          await f.focus('#grid-overlay');
           t.expect(!(await f.evaluate(()=>!!document.activeElement.closest('#keepsake-tray,.solved-ribbon'))),'Tab skips result');
           await t.shot('unarmed-'+ms);
         }
@@ -138,7 +148,9 @@ export const tests=['full','skip','reduced'].map(mode=>({
       await f.waitForFunction(()=>document.activeElement.id==='keepsake-score',null,{timeout:3000});
     }
     const shares=await out();
-    t.log(JSON.stringify({shares,announcements:await f.evaluate(()=>window.resultNotices)}));
+    const announcements=await f.evaluate(()=>window.resultNotices);
+    t.log(JSON.stringify({shares,announcements}));
+    t.equal(announcements.filter(v=>v.includes('SOLVED')),['EXTRA! SOLVED · Clean Ink'],'one result announcement');
     t.equal(shares.length,2,'one message per intent');
     t.equal(shares[0],shares[1],'one immutable receipt');
     await press(article);
