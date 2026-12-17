@@ -1,3 +1,4 @@
+import { PEERS_CLASSIC } from '../src/core/houses.js';
 const today = '2026-12-13';
 function snapshot({ puzzleInstanceId, slots, grid, manualNotes, undoDepth, redoDepth, elapsedMs }) {
   return { puzzleInstanceId, slots, grid, manualNotes, undoDepth, redoDepth, elapsedMs };
@@ -34,8 +35,8 @@ export const tests = ['primer', 'vein', 'fresh', 'daily', 'prior'].map(kind => (
     }
     await t.game('act','setDate',today);
     const s = await t.game('newGame', {free, mode:'classic', tier:'easy', dateKey:kind === 'prior' ? '2026-12-12' : today});
-    const cell = s.grid.indexOf(0);
-    t.expect((await t.game('act','toggleNote',{cell,digit:9})).ok, 'mark made');
+    const cell = s.grid.findIndex((value,i) => !value && !PEERS_CLASSIC[i].some(peer => s.grid[peer] === 9));
+    if (!(await t.game('act','toggleNote',{cell,digit:9})).ok) throw Error('Expected a legal 9 for the draft');
     await t.game('act','pause',{instant:true});
     await use('#pause-btn-editions');
     if (kind === 'vein') await use('#ed-mode-vein');
