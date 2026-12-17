@@ -1,7 +1,7 @@
 // Layer 6: Broadsheet UI Controller.
 
 import { PALETTES } from '../core/config.js';
-import { BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_BRIDGES, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
+import { HOUSES, BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_BRIDGES, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
 import { DAILY_TIERS, EDITION_TITLES, formatDateShort, formatDatelineShort, getAlmanacIssueMeta, getFeaturedTierForDate } from '../core/daily.js';
 import { CLIPPING_BEATS, PRESS_CLIPPINGS, getBeatMeta, getClippingById } from '../data/clippings.js';
 import { BREAKPOINTS } from '../render/layout-metrics.js';
@@ -724,7 +724,12 @@ export function createBroadsheetUi(deps = {}) {
     const offset = m.boardScreenX - m.safeInsets.left - (m.usableW - m.boardPx) / 2;
     G('board-well').style.left = bp === BP.MOBILE_PORTRAIT ? offset + 'px' : '';
     root.dataset.navigator = String(!!m.navigatorWidth);
+    const short = bp === BP.MOBILE_LANDSCAPE && m.boardPx < 297;
+    dc.classList.toggle('short-grid', short);
     syncOrder(m.sideTray ? BP.DESKTOP_TWO_COL : bp, m); bindRib(); syncZoomTier();
+    closePicker();
+    if (short) dc.append(picker);
+    else picker.remove();
   }
 
   function syncVictoryCeremony({ startMs, hasNewClipping = false } = {}) {
@@ -1014,6 +1019,7 @@ export function createBroadsheetUi(deps = {}) {
     const iS = sc === 'solved' || !!st.solved, iP = sc === 'paused' || sn.deskPhase === DP.PAUSED_CURTAIN, bp = cm?.breakpoint, ar = getActRules(st);
     const shKT = iS && !uim?.getState?.().victoryPose?.beat1Active, pen = !!sn.pencilMode;
     const nav = G('square-nav');
+    if (iP || iS || sn.activeDrawer || sn.deskPhase === DP.HINT_INSPECT_A) closePicker();
     nav.inert = iP || iS || sn.deskPhase === DP.HINT_INSPECT_A;
     const stamp = G('stamp-lock');
     stamp.disabled = !sn.digitFirstLocked || sn.selectedCell < 0;
@@ -1376,9 +1382,45 @@ export function createBroadsheetUi(deps = {}) {
   const clns = [];
   const on = (t, ev, fn) => { if (t?.addEventListener) { t.addEventListener(ev, fn); clns.push(() => t.removeEventListener(ev, fn)); } };
   const gKs = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
+  // The overview stays put. Two 3×3 choices give every square a large contact.
+  const picker = E('div', 'box-picker'), choose = E('button', 'keycap', 'Boxes');
+  picker.append(choose);
+  SA(choose, 'aria-label', 'Boxes · Choose a box, then a square');
+  function closePicker() {
+    if (!dc.classList.contains('picking')) return;
+    picker.replaceChildren(choose);
+    dc.classList.remove('picking');
+  }
+  function showPicker(box) {
+    dc.classList.add('picking');
+    const cancel = E('button', 'keycap', box ? box.label + ' · Cancel' : 'Cancel');
+    cancel.onclick = () => { closePicker(); tryFocus(choose); };
+    picker.replaceChildren(cancel);
+    const grid = gs.getState().grid;
+    for (let i = 0; i < 9; i++) {
+      const cell = box?.cells[i], house = HOUSES[18 + i];
+      const key = E('button', 'keycap', box ? grid[cell] || '·' : house.label);
+      if (box) SA(key, 'aria-label', cells[cell].getAttribute('aria-label'));
+      let start, moved;
+      key.onpointerdown = e => { start = e; moved = false; };
+      key.onpointermove = key.onpointerup = e => {
+        if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > (e.pointerType === 'mouse' ? 14 : 12)) moved = true;
+      };
+      key.onclick = e => {
+        if (!picker.contains(key) || (e.detail && moved)) return;
+        if (!box) return showPicker(house);
+        closePicker();
+        actKbd(cell);
+      };
+      picker.append(key);
+    }
+    tryFocus(cancel.nextSibling);
+  }
+  choose.onclick = () => { if (dc.contains(choose) && !dc.closest('[hidden],[inert]')) showPicker(); };
   on(G('square-nav'), 'click', e => {
     const b = e.target.closest('button'), sn = fsm.getSnapshot();
     if (!b || b.disabled || G('square-nav').inert || !cm.navigatorWidth) return;
+    closePicker();
     if (b.id === 'stamp-lock') return actKbd(sn.selectedCell);
     const i = sn.selectedCell >= 0 ? sn.selectedCell : 40;
     const wrap = n => (n + 9) % 9;
@@ -1499,6 +1541,7 @@ export function createBroadsheetUi(deps = {}) {
 
   const bPos = (e) => { const r = go.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   on(go, 'pointerdown', (e) => {
+    closePicker();
     if (e.button > 0) return;
     if (we) { we = false; act.dismissConsult?.(); }
     if (fsm.getSnapshot().deskPhase === DP.VICTORY_RIBBON_SETTLE) { act.skipVictory?.(); return; }
@@ -1586,6 +1629,10 @@ export function createBroadsheetUi(deps = {}) {
     if (!cmD) return;
     e.preventDefault();
     const tp = cmD.type;
+    if (dc.classList.contains('picking')) {
+      closePicker();
+      if (tp === 'escape') return void tryFocus(choose);
+    }
     if (tp === 'escape') {
       if (dismissQuestion()) return;
       if (sn.activeDrawer === 'editions' && !G('editions-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
@@ -1626,6 +1673,7 @@ export function createBroadsheetUi(deps = {}) {
   return {
     render, syncLayout, applyThemeAttrs, probeForcedColors, syncZoomTier, getZoomTier: () => zT,
     discardDocumentInput() {
+      closePicker();
       dSx = dMu = ow = pPt = null; pAcSlot = r2P = we = false;
       clearToast(); lAnn.reset(); stopHC();
       const { boardPointerId, controlsPointerId } = fsm.getSnapshot();

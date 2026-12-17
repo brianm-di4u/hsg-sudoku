@@ -142,7 +142,9 @@ export function computeBoardLayoutMetrics(input = {}) {
     if (usableH < 299 && usableW >= 752) navigatorWidth = 150;
     const minRightPane = Math.max(205, Math.min(248, usableW - 297 - 16));
     const tentativeBoardH = Math.max(180, usableH - 2 * boardMarginV);
-    const maxBoardFromH = Math.floor((tentativeBoardH - totalGridLinePx) / BOARD_SIZE) * BOARD_SIZE + totalGridLinePx;
+    // Reserve the even contact pitch before giving spare width to the tray.
+    const maxBoardFromH = tentativeBoardH < 297 ? Math.floor(tentativeBoardH / BOARD_SIZE) * BOARD_SIZE
+      : Math.floor((tentativeBoardH - totalGridLinePx) / BOARD_SIZE) * BOARD_SIZE + totalGridLinePx;
     rightPaneWidthPx = Math.max(minRightPane, Math.min(340, usableW - sidePad * 2 - gutterPx - maxBoardFromH - navigatorWidth));
     availBoardW = Math.max(180, usableW - sidePad * 2 - gutterPx - rightPaneWidthPx - navigatorWidth);
     availBoardH = tentativeBoardH;

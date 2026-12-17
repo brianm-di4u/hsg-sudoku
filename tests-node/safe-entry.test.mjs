@@ -35,3 +35,12 @@ test('short tablets have a side tray, compact heights fall back to a measured ov
     }
   }
 });
+
+test('568×320 keeps the largest whole contact pitch beside the tray with and without insets', () => {
+  for (const android of [true,false]) for (const inset of [true,false]) {
+    const m = inspect({ width:568, height:320, android, safeLeft:android?24:8, safeRight:android?24:0,
+      safeTop:inset?12:0, safeBottom:inset?16:0 }, inset ? 32 : 33);
+    assert.equal(m.boardPx, inset ? 288 : 297);
+    assert.ok(m.rightPaneWidthPx >= 205);
+  }
+});
