@@ -658,9 +658,11 @@ export function createBroadsheetUi(deps = {}) {
   }
 
   function clearToast() { if (tTmr) { clearTimeout(tTmr); tTmr = null; } H('ui-toast', true); }
-  function showToast(msg, dur = 2200) {
-    const el = G('ui-toast'); if (!el || !msg) return;
-    el.textContent = String(msg); el.hidden = false;
+  function showToast(msg, dur = 2200, urgent = false) {
+    const el = G('ui-toast');
+    if (!el || !msg || fsm.getSnapshot().activeDrawer || (!el.hidden && el.dataset.alert && !urgent)) return;
+    el.dataset.alert = urgent ? 'true' : '';
+    el.textContent = msg; el.hidden = false;
     if (tTmr) clearTimeout(tTmr);
     tTmr = setTimeout(() => { el.hidden = true; tTmr = null; }, dur); tTmr?.unref?.();
   }
@@ -1447,9 +1449,9 @@ export function createBroadsheetUi(deps = {}) {
       if (tc || qe) { btn.dataset.alert = 'true'; SA(btn, 'aria-label', tc ? 'Open Pressroom menu (Edition updated in another tab)' : 'Open Pressroom menu (Storage full warning)'); }
       else { btn.removeAttribute('data-alert'); SA(btn, 'aria-label', 'Open Pressroom menu'); }
     }
-    if (!ic && (!sn.activeDrawer || sn.activeDrawer === 'editions')) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200); } else if (!aKey) lAk = ''; }
     if (!sn.activeDrawer) { if (!G('drawer-backdrop')?.hidden) closeDrawerUi(); }
     else { const iE = sn.activeDrawer === 'editions'; H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE); if (iE) renderEditions(st); else renderPressroom(st, sc); }
+    if (!ic && !sn.activeDrawer) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200, true); } else if (!aKey) lAk = ''; }
     scores.sync();
     syncArt(sc, st, sn); syncFocus(sc, sn);
     if (question && (!question.current() || !visible(question.slip))) forgetQuestions();

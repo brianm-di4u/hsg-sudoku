@@ -320,7 +320,7 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 .desk-board-stage{flex:0 0 auto;display:flex;align-items:center;justify-content:center;order:2}
 .desk-rail{gap:6px;order:3}
 html:not([data-forced-colors="true"]) :is(#desk-rail,#desk-top-bar)[inert]{opacity:.48;filter:saturate(.45);cursor:default}
-html :is(#desk-rail,#desk-top-bar)[inert]:has(.solved-ribbon:not([hidden])){opacity:1;filter:none}
+html :is(#desk-rail,#desk-top-bar)[inert]:has(.solved-ribbon:not([hidden])),html #desk-rail[inert]:has(.ui-toast:not([hidden])){opacity:1;filter:none}
 html:not([data-forced-colors="true"]) [inert] .solved-ribbon button{opacity:.48}
 .desk-colophon-note{display:none;padding:10px 6px 4px;margin-top:4px;color:var(--ink);user-select:none}
 .colophon-note-rule{border-top:2px solid var(--br);border-bottom:1px solid var(--rh);height:4px;opacity:.75}
@@ -599,7 +599,6 @@ html.android[data-bp="mobile_portrait"] .desk-rail{max-width:calc(100vw - 64px)}
   html[data-bp="mobile_landscape"] #landscape-active-bar{grid-template-columns:56px minmax(0,1fr) 44px 44px}
 }
 :is([data-compact-veranda="true"],[data-bp="mobile_landscape"]) #keepsake-tray{overflow-y:auto;min-height:0}
-:is([data-compact-veranda="true"],[data-bp="mobile_landscape"]) #keepsake-tray>*{flex-shrink:0}
 [data-bp="mobile_landscape"] .landscape-strip{width:100%}
 [data-bp="mobile_landscape"] .land-solved-ribbon .solved-ribbon-left{display:grid;grid-template-columns:auto auto;justify-content:center;gap:0 4px;justify-items:center}
 [data-bp="mobile_landscape"] .solved-seal-chip{grid-column:1/-1;padding:1px 3px;transform:none}
@@ -619,8 +618,6 @@ html[data-bp="mobile_landscape"][data-emergency-compact="true"] .pause-inner{gap
   [data-bp="mobile_landscape"] .pause-inner{gap:4px}
 }
 html[data-bp="mobile_landscape"][data-emergency-compact="true"] :is(.pause-eyebrow,.pause-subtitle){display:none}
-[data-bp="mobile_landscape"] .ui-toast{left:auto;right:8px;bottom:8px;transform:none;max-width:calc(var(--right-pane-w) - 12px)}
-[data-bp="mobile_landscape"][data-handedness="left"] .ui-toast{left:8px;right:auto}
 @media (min-height:375px){
   [data-bp="mobile_landscape"] .broadsheet-desk:not([hidden]){background:var(--tbl);padding:3px 10px;justify-content:center}
   [data-bp="mobile_landscape"] .desk-folio{width:auto;max-width:100%;margin:0 auto;border:1.5px solid var(--f1);padding:2px 12px;flex:0 1 auto;box-shadow:2px 2px var(--f2),2px 2px 0 1px var(--f1),0 10px 22px rgb(6 3 1/.58)}
@@ -738,7 +735,8 @@ html:not([data-wide="true"]) .keepsake-clip-thumb{max-height:80px}
   max-height:max(104px,calc(100dvh - var(--board-px) - 72px - var(--safe-top) - var(--safe-bottom)));
   min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 5px
 }
-#keepsake-tray:has(.has-scores)>*{flex-shrink:0}
+[data-bp="mobile_portrait"] .ui-toast:not([hidden])~#keepsake-tray{max-height:calc(100dvh - var(--board-px) - 106px - var(--safe-top) - var(--safe-bottom));overflow-y:auto}
+#keepsake-tray>*{flex-shrink:0}
 .keepsake-beat3-row.has-scores{grid-template-columns:1fr 1fr}
 .has-scores .keepsake-next-btn{grid-column:auto}
 .keepsake-beat3-row.has-scores .keycap{font-size:calc(12px*var(--fs))}
@@ -881,7 +879,12 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
 .fn-cell.is-vein{background:var(--vnb);color:var(--vn)}
 .fn-cell.is-line{background:var(--hnb)}
 .fn-cell.is-bridge{background:var(--vn);color:var(--ctf)}
-.ui-toast{position:fixed;left:50%;bottom:14px;z-index:95;transform:translate3d(-50%,0,0);background:var(--cta);color:var(--ctf);border:1.5px solid var(--br);border-radius:3px;padding:6px 14px;font-size:12.5px;font-weight:700;pointer-events:none;max-width:calc(100vw - 24px);text-align:center;box-shadow:0 4px 12px rgb(8 5 2/.38)}
+.ui-toast{order:4;flex:none;background:var(--cta);color:var(--ctf);padding:2px;font:700 11.5px/1.12 var(--fb);text-align:center;pointer-events:none}
+.ui-toast:not([hidden])~#whisper-strip{display:none}
+#desk-rail[inert]:has(.ui-toast:not([hidden])) #desk-controls{opacity:.48}
+@media(min-height:740px){[data-bp="mobile_portrait"] .ui-toast{order:1}}
+[data-bp="mobile_landscape"] #desk-rail:has(.ui-toast:not([hidden])){gap:2px}
+[data-bp="mobile_landscape"] .ui-toast:not([hidden])~#desk-controls{gap:2px;padding:1px}
 
 /* Touch Hover Isolation */
 @media (hover:hover) and (pointer:fine){

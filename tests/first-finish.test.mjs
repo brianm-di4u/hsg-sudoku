@@ -55,6 +55,17 @@ export const tests = [{
       t.equal(save.slots[2].puzzleInstanceId, first.puzzleInstanceId, 'conflicting Free slot left to its owner');
       t.equal(replay.practiceReplay, true, 'second 41 is practice');
       t.expect((await c.textContent('#keepsake-clip-title')).includes('Practice Replay'), 'no third clipping');
+      const conflict = await a.locator('#ui-toast').evaluate(el=>{
+        const q=el.getBoundingClientRect();
+        return {msg:el.innerText, visible:q.width>0&&q.height>0&&q.bottom<=innerHeight,
+          overlaps:[...document.querySelectorAll('#keepsake-tray button,#board-well,header button')]
+            .filter(b=>b.getClientRects().length).filter(b=>{
+              const r=b.getBoundingClientRect();
+              return r.right>q.left&&r.left<q.right&&r.bottom>q.top&&r.top<q.bottom;
+            }).map(b=>b.id)};
+      });
+      t.log('solved warning',JSON.stringify(conflict));
+      t.expect(conflict.visible && conflict.msg.includes('Another tab') && !conflict.overlaps.length,'conflict clears results');
       await t.shot('distinct-free-result');
       for (const p of [b, a]) {
         const headline = await p.textContent('#keepsake-clip-title');
