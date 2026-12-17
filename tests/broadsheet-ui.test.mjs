@@ -1087,7 +1087,7 @@ for (const theme of ['daylight','night_lamp']) for (const kind of ['art','plain'
       async function face(state, cue, pressed) {
         const info = await button.evaluate(b=>{
           const mark = getComputedStyle(b,'::after'), style=getComputedStyle(b);
-          const targets = [b,...document.querySelectorAll('#active-header-bar button')].map(x=>x.getBoundingClientRect())
+          const targets = [b,...document.querySelectorAll('#active-header-bar button, #header-swap-ribbon button')].map(x=>x.getBoundingClientRect())
             .filter(r=>r.width).map(r=>[r.width,r.height]);
           return {rails:mark.borderInlineStartStyle, width:mark.borderInlineStartWidth,ink:mark.borderInlineStartColor,
             pressed:b.ariaPressed, background:style.backgroundColor, image:style.borderImageSource.split('/').pop(),
