@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { M_ALPHA_CELLS } from '../src/core/houses.js';
 
 export const tests = [{
@@ -17,9 +19,17 @@ export const tests = [{
         for(const digit of [1,3,7,9]) await t.game('act','toggleNote',{cell:blank,digit});
         if(forced) await t.game('act','hint');
         await t.waitIdle();
-        await p.keyboard.press('Tab');
+        if (forced && await p.evaluate(()=>document.documentElement.dataset.hintDock==='two_state')) await p.press('#consult-actions button:last-child','Enter');
+        await p.keyboard.press('ArrowRight');
+        await t.waitIdle();
+        const capture=async name=>{
+          const box=await p.locator('#grid-overlay').boundingBox();
+          const {data}=await session.send('Page.captureScreenshot',{clip:{...box,scale:1}});
+          fs.mkdirSync(t.shotDir,{recursive:true});
+          fs.writeFileSync(path.join(t.shotDir,name+'.png'),Buffer.from(data,'base64'));
+        };
         await p.evaluate(()=>document.activeElement.blur());
-        if(width===390 && dpr===2) await t.shot(tag+'-before');
+        if(width===390 && dpr===2) await capture(tag+'-before');
         const info=await p.evaluate(cells=>{
           const m=window.__game.layoutMetrics(), all=[...document.querySelectorAll('.grid-cell')];
           const tabs=all.filter(el=>el.tabIndex===0).length;
@@ -35,7 +45,7 @@ export const tests = [{
           return {tabs,flush,checks,dpr:devicePixelRatio,width:innerWidth,hint:window.__game.getState().consultDock.kind};
         },[0,80,39,41,...M_ALPHA_CELLS.filter(i=>i!==40),40]);
         t.log(JSON.stringify({tag,...info}));
-        if(width===390 && dpr===2) await t.shot(tag+'-focused');
+        if(width===390 && dpr===2) await capture(tag+'-focused');
         t.expect(info.tabs===1 && info.flush && info.width===width && info.dpr===dpr && info.checks.every(c=>c.focus && c.outline==='none' && c.border==='1px' && String(c.rect)===String(c.canvas)),tag+' exterior only');
       }
     }
