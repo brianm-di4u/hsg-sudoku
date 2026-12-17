@@ -33,6 +33,7 @@ export function registration() {
     stage:getComputedStyle(props).filter, tools:bounds('.desk-prop-img:not([hidden])'),
     clasp:getComputedStyle(node('.desk-clasp-img')).filter,
     filters:Array.from(props.querySelectorAll("img"),el=>getComputedStyle(el).filter),
+    masked:Array.from(props.querySelectorAll('img'),el=>getComputedStyle(el).maskImage!=='none'),
     passive:[props,...props.children].every(el=>getComputedStyle(el).pointerEvents==='none'),
     stock:paper.backgroundRepeat, layers:paper.backgroundImage, leaves:paper.boxShadow
   };
@@ -67,6 +68,7 @@ export const tests = [{
       const cast = /1px 1px 1px\).*3px 5px 3px\)/;
       if (wide) {
         t.expect(a.passive && a.tools.length===3 && cast.test(a.stage) && cast.test(a.clasp),'same page-space contact and cast');
+        t.expect(a.masked.every(Boolean),'composite the full alpha plane before rotation');
         t.expect(a.filters.every(f=>f.includes('#hardware')&&!f.includes('drop-shadow')),'lift matte before rotating tools');
       } else t.expect(!a.crease && !a.tools.some(r=>r[2]),'compact sheet without props');
       t.expect(a.stock.split(', ').every(v=>v==='no-repeat') && a.layers.includes('paper-newsprint') &&

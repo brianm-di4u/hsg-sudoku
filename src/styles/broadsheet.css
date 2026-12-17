@@ -309,7 +309,9 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 .ghost-dropcap{float:left;font:700 26px/1 var(--fd);padding:1px 2px 0 0}
 .desk-props-stage{display:none;position:absolute;left:-58px;bottom:0;width:264px;height:410px;z-index:6;filter:var(--cast)}
 @media (min-height:760px){.desk-props-stage{bottom:-16px}}
-.desk-prop-img{position:absolute;display:block;height:auto;filter:url(#hardware)}
+/* Composite the whole alpha plane before rotation. Without a mask the GPU
+   leaves bright samples on the transformed right and bottom edges at 1x. */
+.desk-prop-img{position:absolute;display:block;height:auto;filter:url(#hardware);-webkit-mask-image:linear-gradient(black,black);mask-image:linear-gradient(black,black)}
 .prop-cedar-pencil-img{left:-156px;bottom:186px;width:396px;transform:rotate(86deg);transform-origin:center}
 .prop-bevel-eraser-img{left:74px;bottom:26px;width:72px;transform:rotate(10deg)}
 .prop-brass-loupe-img{left:112px;bottom:2px;width:144px;transform:rotate(-7deg)}
