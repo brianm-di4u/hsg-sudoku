@@ -759,9 +759,14 @@ export function createBroadsheetUi(deps = {}) {
     bindRib();
     const stE = G(cm?.breakpoint === BP.MOBILE_LANDSCAPE ? 'land-solved-stamp' : 'solved-ribbon-stamp');
     const lr = cv?.getVictoryStampRect?.() || null, wl = G('board-well');
-    let sr = null, dr = null;
-    if (lr && wl) { const wr = wl.getBoundingClientRect(); sr = { left: wr.left + lr.x, top: wr.top + lr.y, width: lr.width, height: lr.height }; }
-    if (stE) { const r = stE.getBoundingClientRect(); if (r.width > 0 && r.height > 0) dr = { left: r.left, top: r.top, width: r.width, height: r.height }; }
+    const wr = wl.getBoundingClientRect();
+    const sr = lr && { ...lr, left: wr.left + lr.x, top: wr.top + lr.y };
+    // Measure the plate before rotation, not its enclosing screen rectangle.
+    stE.style.transform = 'none';
+    const { left, top, width, height } = stE.getBoundingClientRect();
+    const style = win.getComputedStyle(stE);
+    const dr = { left, top, width, height, font: parseFloat(style.fontSize), leading: parseFloat(style.lineHeight) / parseFloat(style.fontSize), spacing: parseFloat(style.letterSpacing) || 0 };
+    stE.style.transform = '';
     return uim?.startVictoryCeremony?.({ startMs, hasNewClipping, sourceRect: sr, targetRect: dr });
   }
 

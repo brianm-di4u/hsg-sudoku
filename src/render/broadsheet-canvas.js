@@ -687,7 +687,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function ensureVictoryStampCanvas() {
     if (!metrics) return null;
-    const wCss = M.min(STAMP_MAX_CSS_W, M.round(0.68 * metrics.boardPx)), hCss = M.min(STAMP_MAX_CSS_H, M.round(wCss * 0.34));
+    const { width, height, font } = getVictoryStampRect(), wCss = width + 12, hCss = height + 12;
     const key = `${wCss}x${hCss}|${rig.theme}|${rig.forcedColors}|${victoryState.label}`;
     if (stampCanvas && stampKey === key) return stampCanvas;
     if (stampCanvas) { evictCanvas(stampCanvas); stats.bufferEvictions++; }
@@ -702,8 +702,11 @@ export function createBroadsheetCanvas(options = {}) {
       sctx.fillStyle = paper; sctx.globalAlpha = 0.94; sctx.fillRect(6, 6, wCss - 12, hCss - 12); sctx.globalAlpha = 1;
       sctx.strokeStyle = ink; sctx.lineWidth = 2.5; sctx.strokeRect(7.25, 7.25, wCss - 14.5, hCss - 14.5);
       sctx.lineWidth = 1; sctx.strokeRect(11, 11, wCss - 22, hCss - 22);
-      sctx.fillStyle = ink; sctx.font = `700 ${M.max(13, M.round(hCss * 0.31))}px ${GIVEN_SERIF_STACK}`;
-      sctx.textAlign = 'center'; sctx.textBaseline = 'middle'; sctx.fillText(victoryState.label, wCss * 0.5, hCss * 0.52);
+      sctx.fillStyle = ink; sctx.font = `700 ${font}px ${GIVEN_SERIF_STACK}`;
+      sctx.textAlign = 'center'; sctx.textBaseline = 'alphabetic';
+      // Match the centered CSS line box at pickup, including the fallback face.
+      const line = sctx.measureText(victoryState.label);
+      sctx.fillText(victoryState.label, wCss / 2, M.floor((hCss + line.fontBoundingBoxAscent - line.fontBoundingBoxDescent) / 2));
       const rng = createRng(`hsg-sudoku|stamp-flecks|${rig.theme}`);
       for (let i = 0; i < 7; i++) {
         const edge = i % 4;
@@ -1512,7 +1515,7 @@ export function createBroadsheetCanvas(options = {}) {
   function getVictoryStampRect() {
     if (!metrics) return null;
     const wCss = M.min(STAMP_MAX_CSS_W, M.round(0.68 * metrics.boardPx)), hCss = M.min(STAMP_MAX_CSS_H, M.round(wCss * 0.34));
-    return { x: (metrics.boardPx - wCss) * 0.5, y: (metrics.boardPx - hCss) * 0.5, width: wCss, height: hCss, angleDeg: -7, boardOriginX: metrics.boardOriginX, boardOriginY: metrics.boardOriginY };
+    return { x: (metrics.boardPx - wCss) / 2 + 6, y: (metrics.boardPx - hCss) / 2 + 6, width: wCss - 12, height: hCss - 12, font: M.max(13, M.round(hCss * 0.31)), angleDeg: -7, boardOriginX: metrics.boardOriginX, boardOriginY: metrics.boardOriginY };
   }
 
   function flushToSettled() {

@@ -58,7 +58,7 @@ export function evalVictoryUiPose(elapsedMs, reducedMotion = false, hasNewClippi
   return mkPose('dom_ribbon', false, false, true, 1, 1, 1, evalCubicBezier(EA.pressOut, (t - TM.victoryShearEndMs) / (TM.victoryTotalMs - TM.victoryShearEndMs)), false);
 }
 
-// GPU translate3d + scale + rotate FLIP (handles vertical Portrait/Desktop & diagonal Mobile Landscape).
+// Interpolate the rules and the face separately. Only rotate the finished plate.
 export function computeVictoryFlipTransform(sr, tr, progress, sDeg = -7, tDeg = -2.5) {
   const p = clamp01(+progress || 0);
   const sCx = sr.left + sr.width * .5, sCy = sr.top + sr.height * .5, dCx = tr.left + tr.width * .5, dCy = tr.top + tr.height * .5;
@@ -68,7 +68,8 @@ export function computeVictoryFlipTransform(sr, tr, progress, sDeg = -7, tDeg = 
   return {
     dx, dy, scaleX: sx, scaleY: sy, angleDeg: ang, centerX: cx, centerY: cy, width: w, height: h,
     left: cx - w * .5, top: cy - h * .5, isDiagonal: Math.abs(dCx - sCx) > 24 && Math.abs(dCy - sCy) > 12,
-    cssTransform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)}) rotate(${ang.toFixed(2)}deg)`,
+    font: sr.font + (tr.font - sr.font) * p, spacing: tr.spacing * p, leading: 1.35 + (tr.leading - 1.35) * p,
+    cssTransform: `translate3d(${cx}px,${cy}px,0) translate(-50%,-50%) rotate(${ang}deg)`,
   };
 }
 
@@ -100,7 +101,7 @@ export function createUiMotion(o = {}) {
 
   const el = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
   const cs = { a: false, t0: -1 }, ps = { a: false, t0: -1, i: false }, pc = { a: false, t0: -1, tm: null };
-  const vs = { a: false, s: false, t0: -1, nc: false, sr: null, tr: null, lp: null, lf: null, wa: null };
+  const vs = { a: false, s: false, t0: -1, nc: false, sr: null, tr: null, lp: null, lf: null };
   const pm = new Map();
   let mSeq = 0, fRaf = null, lFR = null, fCnt = 0;
 
@@ -160,18 +161,8 @@ export function createUiMotion(o = {}) {
     return { tugged: true, durationMs: TM.pullChainMs };
   }
 
-  const clrWa = () => { if (vs.wa) { try { vs.wa.cancel(); } catch {} vs.wa = null; } };
-
   function startVictoryCeremony({ startMs = rig.animClockMs, hasNewClipping = false, sourceRect = null, targetRect = null } = {}) {
-    clrWa();
     Object.assign(vs, { a: !rig.reducedMotion, s: !!rig.reducedMotion, t0: startMs, nc: !!hasNewClipping, sr: sourceRect, tr: targetRect });
-    if (!rig.reducedMotion && el.flipStamp && sourceRect && targetRect && typeof el.flipStamp.animate === 'function') {
-      const sTf = computeVictoryFlipTransform(sourceRect, targetRect, 0), eTf = computeVictoryFlipTransform(sourceRect, targetRect, 1);
-      try {
-        const anim = el.flipStamp.animate([{ transform: sTf.cssTransform, opacity: 1 }, { transform: eTf.cssTransform, opacity: 1 }], { duration: TM.victoryFlipDurationMs, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' });
-        anim.pause(); anim.currentTime = 0; vs.wa = anim;
-      } catch { vs.wa = null; }
-    }
     scrubAt(startMs);
     return { active: vs.a, startMs, flipStartMs: startMs + TM.victoryFlipStartMs, flipEndMs: startMs + TM.victoryFlipEndMs, totalMs: TM.victoryTotalMs };
   }
@@ -182,8 +173,9 @@ export function createUiMotion(o = {}) {
     if (dc) { dc.hidden = !b1; dc.style.pointerEvents = b1 ? 'none' : ''; dc.style.opacity = b1 ? '0.72' : ''; }
     if (fs) {
       if (p.flipActive && vs.sr && fl) {
-        const r = vs.sr; fs.hidden = false;
-        Object.assign(fs.style, { display: 'flex', left: `${r.left.toFixed(2)}px`, top: `${r.top.toFixed(2)}px`, width: `${r.width.toFixed(2)}px`, height: `${r.height.toFixed(2)}px`, opacity: '1', transform: fl.cssTransform });
+        fs.hidden = false;
+        Object.assign(fs.style, { display: 'flex', lineHeight: fl.leading, width: fl.width+'px', height: fl.height+'px',
+          fontSize: fl.font+'px', letterSpacing: fl.spacing+'px', transform: fl.cssTransform });
         fs.dataset.diagonal = fl.isDiagonal ? 'true' : 'false';
       } else { fs.hidden = true; fs.style.display = 'none'; fs.style.transform = ''; }
     }
@@ -215,9 +207,8 @@ export function createUiMotion(o = {}) {
       const elMs = Math.round(Math.max(0, t - vs.t0) * 1000) / 1000;
       const p = evalVictoryUiPose(vs.s ? TM.victoryTotalMs : elMs, rig.reducedMotion || vs.s, vs.nc);
       const fl = (!vs.s && vs.sr && vs.tr) ? computeVictoryFlipTransform(vs.sr, vs.tr, p.flipProgress) : null;
-      if (vs.wa && p.flipActive) try { vs.wa.currentTime = Math.max(0, Math.min(TM.victoryFlipDurationMs, elMs - TM.victoryFlipStartMs)); } catch {}
       vs.lp = p; vs.lf = fl; applyVDom(p, fl);
-      if (p.done) { vs.a = false; vs.s = true; clrWa(); }
+      if (p.done) { vs.a = false; vs.s = true; }
     }
     return getState();
   }
@@ -227,7 +218,7 @@ export function createUiMotion(o = {}) {
     endCoverFold();
     if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; el.pauseCurtain.style.opacity = '1'; }
     if (reason === 'newGame' || reason === 'editionSwitch' || reason === 'setState' || reason === 'dispose') {
-      clrWa(); Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
+      Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
       if (el.flipStamp) { el.flipStamp.hidden = true; el.flipStamp.style.display = 'none'; el.flipStamp.style.transform = ''; }
       if (el.deskControls) { el.deskControls.style.pointerEvents = ''; el.deskControls.style.opacity = ''; }
       if (el.ribbonStamp) el.ribbonStamp.style.opacity = '';

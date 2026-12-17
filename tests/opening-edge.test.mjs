@@ -17,7 +17,7 @@ export const tests = ['full','reduced'].map(motionPref=>({
       await act('setDate','2026-12-12');
       await act('setPrefs',{theme,motionPref});
       await act('animAt',0);
-      if(action==='inspect' && theme==='daylight') await t.shot('before');
+      if(action==='inspect' && theme==='daylight') await t.shot(motionPref+'-before',{wait:false});
       await p.click('#cover-primary-cta');
       const restored=action==='restore';
       if(restored){
@@ -29,7 +29,7 @@ export const tests = ['full','reduced'].map(motionPref=>({
       const start=(await t.state()).animClockMs;
       await act('animAt',start+40);
       const early=await read();
-      if(action==='inspect') await t.shot(theme+'-edge');
+      if(action==='inspect') await t.shot(theme+'-'+motionPref+'-edge',{wait:false});
       if(action==='drawer'||restored||action==='pause'){
         const pause=action==='pause';
         await p.click(pause?'#btn-pause':'#btn-menu');
@@ -47,7 +47,7 @@ export const tests = ['full','reduced'].map(motionPref=>({
       await act('animAt',start+500);
       const late=await read();
       t.log(JSON.stringify({action,theme,motionPref,early,first,late}));
-      if(action==='inspect') await t.shot(theme+'-settled');
+      if(action==='inspect') await t.shot(theme+'-'+motionPref+'-settled',{wait:false});
       const armed=action!=='inspect', active='DESK_ACTIVE',ready='DESK_READY_MOVE0';
       t.equal(early.slice(0,4),[restored?active:ready,restored,+restored,motionPref==='full'],'draft authoritative');
       t.equal(early[7],motionPref==='full','visible exterior edge');

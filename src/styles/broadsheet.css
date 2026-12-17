@@ -293,12 +293,11 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 .swap-ribbon-cta{flex:0 0 auto;font-weight:800;white-space:nowrap}
 .swap-ribbon-close{flex:0 0 auto}
 .solved-ribbon{background:transparent}
-.solved-ribbon-left{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;overflow:hidden}
-.solved-stamp{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;padding:4px 9px;border:2px solid var(--sti);background:var(--stb);color:var(--sti);border-radius:1.5px;box-shadow:inset 0 0 0 1.5px var(--stb),inset 0 0 0 2.5px var(--sti);font-family:var(--fd);font-weight:700;font-size:12px;letter-spacing:.06em;text-transform:uppercase;transform:rotate(-2.5deg);white-space:nowrap}
+.solved-ribbon-left{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;overflow:visible}
+.solved-stamp,.victory-flip-stamp{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;padding:4px 9px;border:2px solid var(--sti);background:var(--stb);color:var(--sti);border-radius:1.5px;box-shadow:inset 0 0 0 1.5px var(--stb),inset 0 0 0 2.5px var(--sti);font-family:var(--fd);font-weight:700;font-size:12px;letter-spacing:.06em;text-transform:uppercase;transform:rotate(-2.5deg);white-space:nowrap}
 .solved-time{font-size:14px;font-weight:700;white-space:nowrap}
 .solved-seal-chip{font-family:var(--fd);font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:3px 8px;border:1.5px double var(--inp);border-radius:2px;background:var(--stb);color:var(--inp);transform:rotate(-1.2deg);box-shadow:inset 0 0 0 1px rgb(43 63 102/.16)}
-.victory-flip-stamp{position:fixed;z-index:90;pointer-events:none;display:flex;align-items:center;justify-content:center;border:2.5px solid var(--sti);background:var(--stb);color:var(--sti);border-radius:1.5px;box-shadow:inset 0 0 0 2px var(--stb),inset 0 0 0 3.2px var(--sti);font-family:var(--fd);font-weight:700;letter-spacing:.06em;text-transform:uppercase;transform-origin:center;will-change:transform,opacity}
-.victory-flip-inner{font-size:18px;padding:2px 9px;white-space:nowrap}
+.victory-flip-stamp{position:fixed;top:0;left:0;z-index:90;pointer-events:none}
 
 /* Desk Body, Editorial Column, 1:1 Veranda Props, Board & Rail */
 .desk-body{align-items:center;gap:8px;padding-top:8px}
@@ -321,6 +320,8 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 .desk-board-stage{flex:0 0 auto;display:flex;align-items:center;justify-content:center;order:2}
 .desk-rail{gap:6px;order:3}
 html:not([data-forced-colors="true"]) :is(#desk-rail,#desk-top-bar)[inert]{opacity:.48;filter:saturate(.45);cursor:default}
+html :is(#desk-rail,#desk-top-bar)[inert]:has(.solved-ribbon:not([hidden])){opacity:1;filter:none}
+html:not([data-forced-colors="true"]) [inert] .solved-ribbon button{opacity:.48}
 .desk-colophon-note{display:none;padding:10px 6px 4px;margin-top:4px;color:var(--ink);user-select:none}
 .colophon-note-rule{border-top:2px solid var(--br);border-bottom:1px solid var(--rh);height:4px;opacity:.75}
 .colophon-note-rule.thin{border-top-width:1px;border-bottom:0;height:1px;margin:4px 0 2px}
