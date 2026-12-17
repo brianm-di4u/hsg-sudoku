@@ -892,6 +892,9 @@ export function createBroadsheetUi(deps = {}) {
     const nbEar = String(alm.earLine || '').replace(/(\b[A-Z][a-z]{2})\s+(\d+)/, '$1\u00A0$2');
     T('cover-vol-line', (cm?.emergencyNarrowHeader || vw < 480 || iLC) ? `Est.\u00A01924 · ${nbIss} · ${nbDate}` : nbEar);
     T('cover-spring-ear', (vw < 430 || iLC) ? '143°F · 47\u00A0VENTS' : '143°F · 47\u00A0VENTS · TWO\u00A0CENTS');
+    bindChoice(G('cover-primary-cta'), pr, st);
+    bindChoice(G('cover-bypass-featured'), bp.slot1, st);
+    bindChoice(G('cover-bypass-vein'), bp.slot2, st);
     T('cover-cta-label', pr.label);
     const bRow = G('cover-bypass-row'), b1 = G('cover-bypass-featured'), b2 = G('cover-bypass-vein');
     H('cover-bypass-featured', !bp.slot1); H('cover-bypass-vein', !bp.slot2);
@@ -1188,7 +1191,9 @@ export function createBroadsheetUi(deps = {}) {
       else if (cR) { T('keepsake-clip-kicker', `NEW PRESS CLIPPING #${String(cl).padStart(2, '0')} · ${cR.eraStamp}`); T('keepsake-clip-title', cR.headline); }
       else if (st.activeClipCount >= PRESS_CLIPPINGS.length) { T('keepsake-clip-kicker', COMPLETE_ARCHIVE_LABEL.toUpperCase()); T('keepsake-clip-title', `${COMPLETE_ARCHIVE_LABEL} — Master Archivist`); }
       else { T('keepsake-clip-kicker', `PRESS CLIPPINGS · ${st.activeClipCount}/${PRESS_CLIPPINGS.length} COLLECTED`); T('keepsake-clip-title', 'Open Press Clippings & Edition Ledger'); }
-      const nA = resolveKeepsakeNextAction(st); T('keepsake-next-label', nA.label);
+      const next = G('keepsake-next-btn'), old = choices.get(next);
+      const nA = old?.kind === 'intro' && old.owner === st.puzzleInstanceId && !st.ledgers.vein.totalSolves ? old : resolveKeepsakeNextAction(st);
+      bindChoice(next, nA, st); T('keepsake-next-label', nA.label);
       const nI = Q(G('keepsake-next-btn'), 'svg'); if (nI) { SA(Q(nI, 'use'), 'href', nA.isVein ? '#ic-vein-9dot' : '#ic-classic-grid'); nI.classList.toggle('icon-vein', nA.isVein); }
       syncOvSlip('keepsake', pKind(st, 'overwrite_slot') && G('drawer-editions')?.hidden !== false ? st.pendingConfirmation : null);
       if (!G('keepsake-share-slip')?.hidden && G('keepsake-share-text')) G('keepsake-share-text').value = buildOfflineShareCard(st);
@@ -1224,6 +1229,7 @@ export function createBroadsheetUi(deps = {}) {
         b.append(mt); b.addEventListener('click', () => { if (s) { uKcp('editions_slot'); act.switchSlot?.(i); } }); sE.append(b);
       });
     }
+    bindChoice(G('ed-intro-alpha-btn'), { kind: 'intro' }, st);
     const dn = new Set(getTodayCompletedTiers(st, aEdM)), ft = getFeaturedTierForDate(st.todayDateKey);
     T('ed-daily-heading', `${formatDateShort(st.todayDateKey)} ${iV ? 'Thermal Vein' : 'Classic'} · ${dn.size}/4 Sweep`);
     const fT = (id, iD) => {
@@ -1232,9 +1238,10 @@ export function createBroadsheetUi(deps = {}) {
         let b = bx.children[i];
         if (!b) {
           b = E('button', 'keycap'); b.type = 'button';
-          b.addEventListener('click', () => { uKcp('editions_tier'); (iD ? act.openDailyEdition : act.openFreeEdition)?.(aEdM, tr); });
+          b.dataset.act = 'editions_tier';
           bx.append(b);
         }
+        bindChoice(b, { kind: iD ? 'daily' : 'free', mode: aEdM, tier: tr }, st);
         b.textContent = iD ? `${TL[tr]}${tr === ft ? ' ★' : ''}` : `Free ${TL[tr]}`;
         delete b.dataset.solved;
         if (iD && dn.has(tr)) { b.dataset.solved = 'true'; const ck = E('span', iV ? 'tier-solved-badge is-vein' : 'tier-solved-badge', '✓'); SA(ck, 'aria-label', 'Solved'); b.append(ck); }
@@ -1450,8 +1457,27 @@ export function createBroadsheetUi(deps = {}) {
     }
   }
 
+  const choices = new WeakMap();
+  let printedDay, midnight, pressed;
+  function bindChoice(button, action, st) {
+    if (!action) return choices.delete(button);
+    choices.set(button, { ...action, owner: st.puzzleInstanceId, revision: st.saveStatus.lastSyncedRevision,
+      dateKey: action.kind === 'daily' ? st.todayDateKey : null });
+  }
+  function refreshDay() {
+    if (printedDay && printedDay !== gs.todayKey()) {
+      render();
+      announce('polite', formatDateShort(printedDay) + ' · Editions updated');
+    }
+  }
   function render(expSc) {
     const st = gs.getState(), sn = fsm.getSnapshot(), sc = expSc || lScr || st.screen || 'cover';
+    if (printedDay !== st.todayDateKey) {
+      printedDay = st.todayDateKey;
+      clearTimeout(midnight);
+      const now = new Date(Date.now());
+      midnight = setTimeout(refreshDay, now.setHours(24, 0, 0, 0) - Date.now());
+    }
     syncLessons(st);
     if (aCR && sn.controlsPointerId === null) { aCR = null; stopHC(); }
     if (sc !== lScr) {
@@ -1572,7 +1598,15 @@ export function createBroadsheetUi(deps = {}) {
   // On touch the compatibility click can land on a new button under the lifted finger.
   const resultButton = el => el.closest?.('#keepsake-tray button,.solved-ribbon button');
   let resultPress;
+  on(win, 'focus', refreshDay);
+  on(doc, 'visibilitychange', () => { if (!doc.hidden) refreshDay(); });
+  const remember = e => { pressed = choices.get(e.target.closest?.('button')); };
+  on(doc, 'keydown', e => {
+    if (!e.repeat) remember(e);
+    else if (e.key === 'Enter' && choices.has(e.target)) e.preventDefault();
+  });
   on(doc, 'pointerdown', e => {
+    remember(e);
     const button = resultButton(e.target);
     resultPress = button && fsm.isKeepsakeCtaArmed() ? { button, id: e.pointerId } : null;
   });
@@ -1591,6 +1625,15 @@ export function createBroadsheetUi(deps = {}) {
     const a = tg.dataset.act, ag = tg.dataset.arg;
     if (['applySlotRule', 'requestPure', 'requestAutoCheck'].includes(a)) forgetQuestions();
     if (a !== 'toggleTheme') uKcp(a);
+    if (choices.has(tg)) {
+      const before = pressed || choices.get(tg);
+      pressed = null;
+      refreshDay();
+      const choice = choices.get(tg);
+      if (JSON.stringify(before) === JSON.stringify(choice)) act.openChoice(choice, !!tg.closest('#drawer-editions'));
+      else announce('polite', 'Editions updated · Choose again');
+      return;
+    }
     const askPure = (nv, slotOnly) => {
       const st = gs.getState();
       if (st.firstMoveArmed && !st.solved) { pPt = { value: nv, slotOnly }; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); revealPreview('preview-pure-slip', tg); }
@@ -1608,7 +1651,6 @@ export function createBroadsheetUi(deps = {}) {
         else if (ag === 'pureNewsprint') askPure(!!p.pureNewsprint, true);
         else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; revealPreview('preview-autocheck-slip', tg); } else act.setActiveSlotRule?.('autoCheck', false); }
       },
-      startPrimary: () => act.startPrimaryFromCover?.(), startFeatured: () => act.startFeaturedFromCover?.(tg), startVein: () => act.startVeinFromCover?.(tg),
       togglePref: () => { if (ag === 'relaxedDefault') H('preview-relaxed-slip', true); act.togglePref?.(ag); }, toggleTheme: () => act.toggleTheme?.({ tugLamp: true }),
       openDrawer: () => act.openDrawer?.(ag, tg), closeDrawer: () => act.closeDrawer?.(),
       openBridges: () => { act.openDrawer?.('colophon', tg); scrollInto(G('field-note-diagram')?.closest?.('section') || G('field-note-diagram'), 'start'); tryFocus(Q(doc, '#panel-colophon .bridge-btn[aria-pressed="true"]') || Q(doc, '#panel-colophon .bridge-btn')); },
@@ -1618,7 +1660,7 @@ export function createBroadsheetUi(deps = {}) {
       confirmRestart: () => { if (accept(tg.closest('.inline-slip').id, tg)) { act.closeDrawer?.(); act.restart?.(); } },
       keepsakeClip: () => { const st = gs.getState(), cl = st.newlyUnlockedClippingId; if (cl !== null && !st?.practiceReplay) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); },
       jumpLedgers: () => { jumpTo(G('scrapbook-ledgers-section'), G('btn-jump-ledgers')); announce('polite', 'Jumped to Separated Edition Ledgers'); },
-      keepsakeNext: () => act.startNextFromKeepsake?.(), keepsakeNew: () => act.openDrawer?.('editions', tg),
+      keepsakeNew: () => act.openDrawer?.('editions', tg),
       openScores: () => e.isTrusted && scores.open(tg), shareScore: () => e.isTrusted && scores.share(),
       keepsakeShare: () => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } },
       selectShare: () => { G('keepsake-share-text')?.focus(); G('keepsake-share-text')?.select(); },
@@ -1628,7 +1670,7 @@ export function createBroadsheetUi(deps = {}) {
         else { G('keepsake-share-text')?.select(); showToast('Select and copy proof card text'); }
       },
       setEdMode: () => { aEdM = ag === 'vein' ? 'vein' : 'classic'; render(); },
-      cancelPending: () => act.cancelPendingEdition?.(), confirmPending: () => act.confirmPendingEdition?.(), openIntroAlpha: () => act.openIntroAlpha?.(),
+      cancelPending: () => act.cancelPendingEdition?.(), confirmPending: () => act.confirmPendingEdition?.(),
       setTab: () => selTab(ag),
       confirmRelaxed: () => { closeSlip('preview-relaxed-slip'); act.setActiveSlotRule?.('relaxed', true); },
       requestPure: () => { H('preview-pure-slip', true); pPt = null; act.setPrefs?.({ pureNewsprint: !gs.getState().prefs.pureNewsprint, applyToActiveSlot: false }); }, cancelPure: () => closeSlip('preview-pure-slip'),
@@ -1859,6 +1901,6 @@ export function createBroadsheetUi(deps = {}) {
     setRung2Pulse(a) { r2P = !!a; render(); },
     getCellButtons: () => cells,
     getControlButtonsOrder: () => (dc ? Array.from(QA(dc, '[data-ctrl]')).map((b) => (b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl)) : []),
-    dispose() { clearTimeout(notesTimeout); stopHC(); lAnn.dispose(); fcPr?.remove?.(); fcPr = null; if (tTmr) clearTimeout(tTmr); for (const fn of clns) fn(); clns.length = 0; },
+    dispose() { clearTimeout(midnight); clearTimeout(notesTimeout); stopHC(); lAnn.dispose(); fcPr?.remove?.(); fcPr = null; if (tTmr) clearTimeout(tTmr); for (const fn of clns) fn(); clns.length = 0; },
   };
 }

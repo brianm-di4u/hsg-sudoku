@@ -14,7 +14,7 @@ import { createUiMotion } from './ui/ui-motion.js';
 import {
   buildForcedColorsCanvasPalette, computeWoodcutInvert, createBroadsheetUi,
   findUnfinishedDraftSlot, formatTimerClock, getNotesKeyLabel, isTouchOrNoSingleKey,
-  pickDailyTierForPlayer, resolveCoverBypassActions, resolveCoverPrimaryAction, resolveKeepsakeNextAction,
+  pickDailyTierForPlayer,
 } from './ui/broadsheet-ui.js';
 
 const doc = typeof document !== 'undefined' ? document : null;
@@ -475,7 +475,6 @@ function mountEd() {
   au.exitPauseOrDrawer(); syncOb(); rf(); sTT();
 }
 
-const openIntEd = (r, { fromCover = false } = {}) => { if (r?.needsConfirmation) { ui.render(scr); return r; } if (fromCover) enterDesk({ instant: false }); else mountEd(); return r; };
 
 function pauseHide(reason = 'visibilitychange') {
   stopTT(); const st = S();
@@ -705,9 +704,6 @@ const ACTS = {
 };
 
 const cPA = () => { gs.cancelPendingAction(); rf(); };
-const tryMnt = (r) => { if (!r?.needsConfirmation) mountEd(); else ui.render(scr); };
-const openActEd = (a) => (a.kind === 'intro' ? gs.openIntroAlpha() : (a.kind === 'free' ? gs.openFreeIssue({ mode: a.mode, tier: a.tier }) : gs.openDaily({ mode: a.mode, tier: a.tier })));
-
 const ui = createBroadsheetUi({
   document: doc, window: win, gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, artLoader: art,
   actions: {
@@ -719,17 +715,16 @@ const ui = createBroadsheetUi({
     toggleTheme: (o) => applyTheme(S().prefs.theme === 'night_lamp' ? 'daylight' : 'night_lamp', true, o),
     togglePref: (k) => aPP((k === 'relaxedDefault' || k === 'pureNewsprint' || k === 'autoCheck') ? { [k]: !S().prefs[k], applyToActiveSlot: false } : { [k]: !S().prefs[k] }),
     toggleMute: () => togMute(),
-    startPrimaryFromCover() {
-      const st = S(), a = resolveCoverPrimaryAction(st);
-      if (a.kind === 'continue_slot') { if (a.slotIndex !== st.activeSlotIndex) gs.switchToSlot(a.slotIndex); enterDesk({ instant: false }); return; }
-      openIntEd(openActEd(a), { fromCover: true });
+    openChoice(a, drawer) {
+      if (a.kind === 'continue_slot') {
+        if (a.slotIndex !== S().activeSlotIndex) gs.switchToSlot(a.slotIndex);
+      } else {
+        const result = a.kind === 'intro' ? gs.openIntroAlpha() : a.kind === 'free' ? gs.openFreeIssue(a) : gs.openDaily(a);
+        if (result.needsConfirmation) return ui.render(scr);
+      }
+      if (!drawer && scr === 'cover') enterDesk({ instant: false });
+      else mountEd();
     },
-    startFeaturedFromCover: () => { const a = resolveCoverBypassActions(S()).slot1; if (a) openIntEd(openActEd(a), { fromCover: true }); },
-    startVeinFromCover: () => { const a = resolveCoverBypassActions(S()).slot2; if (a) openIntEd(openActEd(a), { fromCover: true }); },
-    startNextFromKeepsake: () => openIntEd(openActEd(resolveKeepsakeNextAction(S())), { fromCover: false }),
-    openDailyEdition: (m, t) => tryMnt(gs.openDaily({ mode: m, tier: t })),
-    openFreeEdition: (m, t) => tryMnt(gs.openFreeIssue({ mode: m, tier: t })),
-    openIntroAlpha: () => tryMnt(gs.openIntroAlpha()),
     switchSlot: (i) => { if (gs.switchToSlot(i)?.ok) mountEd(); },
     confirmPendingEdition: () => {
       if (S().pendingConfirmation?.kind === 'hint_pure_newsprint') return finHintConf();

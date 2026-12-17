@@ -1413,7 +1413,7 @@ export function createGameState(options = {}) {
       const document = save, slot = getActiveSlot(), grid = slot?.grid, moves = slot?.moveCount;
       return () => document === save && slot === getActiveSlot() && grid === slot?.grid && moves === slot?.moveCount;
     },
-    getState, getActiveSlotIndex, getVisibleNotes, openDaily, openFreeIssue, openIntroAlpha,
+    getState, todayKey, getActiveSlotIndex, getVisibleNotes, openDaily, openFreeIssue, openIntroAlpha,
     switchToSlot, restartIssue, confirmPendingAction, cancelPendingAction, placeDigit, toggleNote,
     eraseCell, requestHint, advanceHintToExplain, applyActiveHint, dismissConsultDock, proofreadBoard,
     clearMarkedErrors, rewindToLastClean, jumpToFirstClash, findNextClash: jumpToFirstClash,
