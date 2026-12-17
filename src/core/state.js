@@ -1236,8 +1236,9 @@ export function createGameState(options = {}) {
   }
 
   function setDrawerAutoPaused(active) {
+    if (active) stopTimer();
     ui.drawerAutoPaused = Boolean(active);
-    if (ui.drawerAutoPaused) stopTimer(); else startTimer();
+    if (!active) startTimer();
     return { ok: true, drawerAutoPaused: ui.drawerAutoPaused, timerRunning: ui.timerRunning };
   }
 

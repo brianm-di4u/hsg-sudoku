@@ -3179,3 +3179,38 @@ test('W6-S3-01 & W6-P-N02 (CD-WF6-47): Armed-Cover slot isolation, applyToActive
   assert.equal(game.getState().activeRules.pureNewsprint, true, 'Active Pure slot stays Pure');
   assert.equal(game.getState().pendingConfirmation?.kind, 'hint_pure_newsprint', 'W6-P-N02: pending hint_pure_newsprint must stay intact');
 });
+
+test('Pressroom and Pause settle unsampled intervals once across midnight', () => {
+  for (const [a, gap, b] of [[750,32000,500],[750,5000,100],[765,5000,1000],[753,50000,1099],[1300,9000,1300]]) {
+    for (const route of ['drawer','sampled','pause','both','relaxed','unarmed']) {
+      let now = new Date(2026,11,12,23,59,59).getTime();
+      const g = createGameState({ storage:createMemoryStorage(), dateKey:'2026-12-12', nowFn:()=>now });
+      if (route === 'relaxed') g.setPrefs({relaxedDefault:true});
+      g.openDaily({mode:'classic',tier:'easy'});
+      if (route !== 'unarmed') g.placeDigit(findFirstEmptyCell(g.getState()),1);
+      const timed = !['unarmed','relaxed'].includes(route);
+      now += a;
+      if (route === 'sampled') g.getState();
+      if (['pause','both'].includes(route)) g.pause();
+      if (route !== 'pause') g.setDrawerAutoPaused(true);
+      now += gap;
+      g.setDateKey('2026-12-13');
+      if (route !== 'pause') {
+        g.setDrawerAutoPaused(true);
+        g.setDrawerAutoPaused(false);
+      }
+      assert.equal(g.getState().elapsedMs,timed ? a : 0,route);
+      if (route === 'both') {
+        assert.equal(g.getState().timerRunning,false);
+        now += gap;
+      }
+      if (['pause','both'].includes(route)) g.resume();
+      now += b;
+      const st = g.getState();
+      assert.equal(st.dateKey,'2026-12-12');
+      assert.equal(st.elapsedMs,timed ? a+b : 0,route);
+      assert.equal(st.timerRunning,timed);
+      console.log(route,a,gap,b,st.elapsedMs);
+    }
+  }
+});
