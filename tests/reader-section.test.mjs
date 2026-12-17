@@ -3,7 +3,7 @@ import { getClippingById } from '../src/data/clippings.js';
 export const tests = [false, true].map(keyboard => ({
   name: `Section changes keep only compatible articles by ${keyboard ? 'keyboard' : 'pointer'}`,
   reducedMotion: true,
-  initScript() {
+  initScript: () => {
     const now = performance.now.bind(performance);
     window.cueOffset = 0;
     performance.now = () => now() + window.cueOffset;
@@ -72,8 +72,8 @@ export const tests = [false, true].map(keyboard => ({
     }
     await inspect(1);
     await change('1', 1, 'ArrowRight');
-    await change('all', 1, 'Home');
     if (!keyboard) await t.shot('waters-reader');
+    await change('all', 1, 'Home');
     await change('4', null, 'End');
     if (!keyboard) await t.shot('legends-cards');
     await change('4', null, 'End');
