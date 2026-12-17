@@ -24,7 +24,14 @@ const PA_KEYS = ['pureNewsprint', 'musicEnabled', 'musicVolume', 'sfxEnabled', '
 const ALL_C = Array.from({ length: 81 }, (_, i) => i);
 
 let uiReady = false;
-const gs = createGameState({ onTabConflict: () => { if (uiReady) ui.render(scr); } }), S = () => gs.getState(), initP = S().prefs;
+// UI and harness share the same action handlers. Attribute only harness writes,
+// including a pending final move, without changing local awards or the timer.
+let harnessWrite = false, seededIssue = false;
+function testAction(action) {
+  harnessWrite = true;
+  try { return action(); } finally { harnessWrite = false; }
+}
+const gs = createGameState({ testInput: () => harnessWrite || seededIssue, onTabConflict: () => { if (uiReady) ui.render(scr); } }), S = () => gs.getState(), initP = S().prefs;
 const au = createWebAudioEngine({ rigContext: rc, ...initP, attachWindowHide: false });
 const uim = createUiMotion({ rigContext: rc, document: doc, window: win });
 const art = createArtLoader({ document: doc, window: win });
@@ -550,7 +557,7 @@ const ACTS = {
     if (r?.ok) { const st = S(); fsm.syncBoardActors(st); sTAtr(st); au.setPureNewsprint?.(actPN(st)); rf(); sTT(); }
     return r || { ok: false, reason: 'unsupported' };
   },
-  setDate: (pl) => { gs.setDateKey(pl); ui.render(scr); return getSnap(); },
+  setDate: (pl) => { seededIssue = !!pl; gs.setDateKey(pl); ui.render(scr); return getSnap(); },
   selectCell: (pl) => { eAP(); iIn = 0; const r = fsm.selectCell(cOf(pl), typeof pl === 'object' && pl ? pl : undefined); if (r?.selectedCell >= 0) markS2(); rf(); return r; },
   placeDigit: (pl) => { eAP(); iIn = 0; const { cell, digit, viaShift } = pl || {}, r = fsm.executeDigitOnCell(cell, digit, { viaShift }); hBI(r); return r; },
   toggleNote: (pl) => {
@@ -907,26 +914,26 @@ if (openDir) {
 
 if (win) {
   win.__game = {
-    seed: (n) => (seedV = Number(n) || 1),
+    seed(n) { seededIssue = true; return seedV = Number(n) || 1; },
     getState: getSnap,
     isIdle: () => !!(fsm.isIdle() && cv.isIdle() && uim.isIdle() && art.isInitialArtSettled()),
-    scene: goScene,
-    setState(sp) {
+    scene: name => testAction(() => goScene(name)),
+    setState: sp => testAction(() => {
       if (!sp || typeof sp !== 'object') return getSnap();
       if ('screen' in sp) fsm.runSystemBarrier('setState', sp.screen === 'desk' ? { nextPhase: DP.DESK_READY_MOVE0 } : undefined);
       else fsm.flushToSettled('setState');
-      if (sp.dateKey) gs.setDateKey(sp.dateKey);
+      if (sp.dateKey) { seededIssue = true; gs.setDateKey(sp.dateKey); }
       aPP(sp);
       if ('screen' in sp) goScene(sp.screen);
       if ('selectedCell' in sp) fsm.selectCell(sp.selectedCell, { source: sp.selectionSource || 'user', toggleDeselect: false });
       rf(); return getSnap();
-    },
-    newGame(o = {}) {
+    }),
+    newGame: (o = {}) => testAction(() => {
       scM = false; fsm.runSystemBarrier('newGame', { nextPhase: DP.DESK_READY_MOVE0 });
       openSpec(o); if (S().solved) gs.restartIssue(CONF); gs.enterDesk(); gs.resume?.(); scr = 'desk';
       cAL(false); eCL(); syncOb(); rf(); sTT(); return getSnap();
-    },
-    act: (t, pl) => (ACTS[t] ? ACTS[t](pl) : { ok: false, reason: 'unknown_action' }),
+    }),
+    act: (t, pl) => ACTS[t] ? testAction(() => ACTS[t](pl)) : { ok: false, reason: 'unknown_action' },
     // Android Back guard: {android: bool} turns the Android behaviour (guard and html.android edge margins) on or off; {arm: true} arms now if live.
     backGuard(o) {
       if (o && typeof o.android === 'boolean') { BG.android = o.android; doc.documentElement.classList.toggle('android', o.android); if (!o.android) disarmBG(); cAL(false); rf(); }

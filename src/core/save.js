@@ -274,6 +274,7 @@ function sanitizeSlot(raw, prefs = null) {
     tier: VALID_TIERS.has(raw.tier) ? raw.tier : 'easy',
     dateKey: validDk(raw.dateKey),
     isIntroSeed: Boolean(raw.isIntroSeed),
+    playerIssue: raw.playerIssue === true,
     grid: sanitizeIntArray(raw.grid, 81, 9),
     manualNotes: sanitizeIntArray(raw.manualNotes, 81, 0x1ff),
     hintEliminatedMask: sanitizeIntArray(raw.hintEliminatedMask, 81, 0x1ff),
@@ -350,6 +351,7 @@ function sanitizeAttemptFlags(raw) {
   for (const [id, fl] of Object.entries(raw)) {
     if (typeof id !== 'string' || !id || !fl || typeof fl !== 'object') continue;
     out[id] = {
+      ...(fl.testInput && { testInput: true }),
       everAssisted: Boolean(fl.everAssisted), everRestarted: Boolean(fl.everRestarted),
       everSolved: Boolean(fl.everSolved), clippingClaimed: Boolean(fl.clippingClaimed), updatedAt: finNum(fl.updatedAt),
     };
@@ -523,6 +525,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
     const b = local.attemptFlags[id];
     if (a && b) {
       merged.attemptFlags[id] = {
+        ...((a.testInput || b.testInput) && { testInput: true }),
         everAssisted: Boolean(a.everAssisted || b.everAssisted),
         everRestarted: Boolean(a.everRestarted || b.everRestarted),
         everSolved: Boolean(a.everSolved || b.everSolved),

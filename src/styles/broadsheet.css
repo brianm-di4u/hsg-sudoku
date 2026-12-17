@@ -175,6 +175,15 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 .chip-label-short,.qs-lamp-short,.act-label-compact,.kbd-hint{display:none}
 .cover-pure-caption{text-align:center;font-family:var(--fb);font-size:calc(12px*var(--fs));color:var(--inm)}
 .cover-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-top:8px;border-top:2px double var(--br)}
+.cover-links.has-scores{grid-template-columns:repeat(4,minmax(0,1fr));text-align:center}
+@media (max-width:767px),(max-height:540px){
+  .cover-links.has-scores .icon{display:none}
+  .cover-links.has-scores .cover-link-btn{padding:3px}
+}
+@media (max-width:430px){
+  .cover-links.has-scores{grid-template-columns:1fr 1fr}
+}
+#pause-scores{grid-column:1 / -1;grid-row:3}
 .cover-link-btn{padding:6px;font-size:calc(12px*var(--fs))}
 
 .wire-banner,.inline-slip{border:1.5px solid var(--rs);border-radius:3px;padding:8px 10px;gap:6px}
@@ -696,6 +705,14 @@ html:not([data-wide="true"]) .keepsake-clip-thumb{max-height:80px}
 .keepsake-clip-title{font:700 calc(13.5px*var(--fs))/1.25 var(--fb);white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .keepsake-beat3-row{display:grid;grid-template-columns:1.35fr .85fr .9fr;gap:6px}
 .keepsake-beat3-row :is(.keycap,.btn-primary){width:100%;padding:4px 6px;font-size:12px;min-height:44px}
+[data-bp="mobile_portrait"] #keepsake-tray:has(.has-scores){
+  max-height:max(104px,calc(100dvh - var(--board-px) - 72px - var(--safe-top) - var(--safe-bottom)));
+  min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 5px
+}
+#keepsake-tray:has(.has-scores)>*{flex-shrink:0}
+.keepsake-beat3-row.has-scores{grid-template-columns:1fr 1fr}
+.has-scores .keepsake-next-btn{grid-column:auto}
+.keepsake-beat3-row.has-scores .keycap{font-size:calc(12px*var(--fs))}
 .keepsake-next-btn .icon{color:currentColor}
 .share-slip-head{display:flex;align-items:center;justify-content:space-between}
 .share-textarea{font:12px/1.3 ui-monospace,'Cascadia Mono','Consolas',monospace;background:var(--cell);color:var(--ink);border:1px solid var(--bd);padding:6px;resize:none;user-select:text}

@@ -1,3 +1,4 @@
+import { bindPortalScores } from './portal-scores.js';
 // Layer 6: Broadsheet UI Controller.
 
 import { PALETTES } from '../core/config.js';
@@ -1372,6 +1373,7 @@ export function createBroadsheetUi(deps = {}) {
     if (!ic && (!sn.activeDrawer || sn.activeDrawer === 'editions')) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200); } else if (!aKey) lAk = ''; }
     if (!sn.activeDrawer) { if (!G('drawer-backdrop')?.hidden) closeDrawerUi(); }
     else { const iE = sn.activeDrawer === 'editions'; H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE); if (iE) renderEditions(st); else renderPressroom(st, sc); }
+    scores.sync();
     syncArt(sc, st, sn); syncFocus(sc, sn);
     if (question && (!question.current() || !visible(question.slip))) forgetQuestions();
   }
@@ -1381,6 +1383,7 @@ export function createBroadsheetUi(deps = {}) {
 
   const clns = [];
   const on = (t, ev, fn) => { if (t?.addEventListener) { t.addEventListener(ev, fn); clns.push(() => t.removeEventListener(ev, fn)); } };
+  const scores = bindPortalScores(win, gs.getEarnedTime, G, on, tryFocus);
   const gKs = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
   // The overview stays put. Two 3×3 choices give every square a large contact.
   const picker = E('div', 'box-picker'), choose = E('button', 'keycap', 'Boxes');
@@ -1498,6 +1501,7 @@ export function createBroadsheetUi(deps = {}) {
       keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = newClip(st); if (cl !== null && !isPR(st)) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
       jumpLedgers: () => { scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start'); announce('polite', 'Jumped to Separated Edition Ledgers'); },
       keepsakeNext: () => gKs(() => act.startNextFromKeepsake?.()), keepsakeNew: () => gKs(() => act.openDrawer?.('editions', tg)),
+      openScores: () => e.isTrusted && scores.open(tg), shareScore: () => e.isTrusted && gKs(scores.share),
       keepsakeShare: () => gKs(() => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } }),
       selectShare: () => { G('keepsake-share-text')?.focus(); G('keepsake-share-text')?.select(); },
       copyShare: () => {

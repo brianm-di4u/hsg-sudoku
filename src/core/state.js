@@ -412,9 +412,27 @@ export function createGameState(options = {}) {
   const stopTimer = () => { flushWallClockTimer(); ui.timerRunning = false; };
   const armOrFlush = (s) => { if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); } else flushWallClockTimer(); };
 
+  // Only the actual winning tab holds this object. Neither a saved seal nor
+  // a mounted solved scene can reconstruct it. Draft provenance survives reload.
+  const earned = new WeakMap();
+  function getEarnedTime() {
+    const slot = getActiveSlot(), result = earned.get(slot);
+    if (!result || ui.screen !== 'solved' || !slot.solved || slot.restarted || slot.practiceReplay) return;
+    if (result.dateKey) {
+      const lock = save.ledgers[result.mode].dailyFirstFinishLock[result.dateKey + '|' + result.tier];
+      if (lock?.completedAt !== result.completedAt || lock.elapsedMs !== result.elapsedMs) return;
+    }
+    return result;
+  }
+
+  function recordInput(slot) {
+    if (slot && options.testInput?.()) getFlag(slot.puzzleInstanceId).testInput = true;
+  }
+
   let pendingFinish;
   function persistNow() {
     if (pendingFinish) return { saved: false, reason: 'finishing' };
+    if (!getActiveSlot()?.solved) recordInput(getActiveSlot());
     flushWallClockTimer();
     const res = saveManager.saveNow(save, { referenceDateKey: todayKey() });
     // A failed conflict resolution must not replace the live document.
@@ -446,7 +464,7 @@ export function createGameState(options = {}) {
     const grid = Array.from(mat.givens);
     const slot = {
       puzzleInstanceId, seedIdx, transformSeed: xSeed >>> 0, mode: normalizeMode(mode), tier: normalizeTier(tier),
-      dateKey: dateKey || null, isIntroSeed: Boolean(isIntroSeed),
+      dateKey: dateKey || null, isIntroSeed: Boolean(isIntroSeed), playerIssue: !options.testInput?.(),
       grid, manualNotes: z81(), hintEliminatedMask: z81(), smudges: z81(),
       undoStack: [], redoStack: [], lastCleanBoardSnapshot: null,
       elapsedMs: 0, firstMoveArmed: false, cleanInkEligible: clean,
@@ -572,6 +590,7 @@ export function createGameState(options = {}) {
     f.updatedAt = nowFn();
 
     const rules = defaultRules();
+    earned.delete(s);
     s.grid = Array.from(rt.givens);
     s.manualNotes = z81(); s.hintEliminatedMask = z81(); s.smudges = z81();
     s.undoStack = []; s.redoStack = [];
@@ -626,6 +645,7 @@ export function createGameState(options = {}) {
   function finalizeCompletion(s, direct = false) {
     stopTimer();
     const now = nowFn();
+    recordInput(s);
     s.solved = true; s.updatedAt = now;
     ui.screen = 'solved'; ui.consultDock = { ...IDLE_DOCK }; ui.activeHint = null; ui.proofreadErrors.fill(0);
     cancelPendingAction();
@@ -633,10 +653,11 @@ export function createGameState(options = {}) {
     function commit() {
       if (getActiveSlot() !== s || !s.solved) return null;
       let receipt;
-      saveManager.saveNow(save, { referenceDateKey: todayKey(), finish(doc) {
+      const result = saveManager.saveNow(save, { referenceDateKey: todayKey(), finish(doc) {
         save = doc;
-        return receipt = award(s, now);
+        return receipt = award(s, now, !direct);
       } });
+      if (!result.saved) earned.delete(s);
       return receipt || award(s, now); // unavailable or read-only storage
     }
     // Stop time and lock edits synchronously. Publish only after the last
@@ -662,7 +683,7 @@ export function createGameState(options = {}) {
     return commit();
   }
 
-  function award(s, now) {
+  function award(s, now, verified = false) {
     const rules = getActiveRules(s);
     const f = getFlag(s.puzzleInstanceId);
     const everR = Boolean(f.everRestarted || s.restarted);
@@ -689,6 +710,11 @@ export function createGameState(options = {}) {
       if (cleanInk) ledger.cleanInkSolves += 1;
       if (pureNewsprint) ledger.pureNewsprintSolves += 1;
       if (cleanInk && !relaxed && !everR && !s.isIntroSeed && s.elapsedMs > 0) {
+        if (verified && s.playerIssue && !f.testInput && Number.isInteger(s.elapsedMs)
+            && s.elapsedMs >= 1000 && s.elapsedMs <= 86400000) {
+          earned.set(s, Object.freeze({ mode:s.mode, tier:s.tier, dateKey:s.dateKey,
+            elapsedMs:s.elapsedMs, pureNewsprint, completedAt:now }));
+        }
         const pb = ledger.bestTimesMs[s.tier];
         if (pb === null || s.elapsedMs < pb) ledger.bestTimesMs[s.tier] = s.elapsedMs;
       }
@@ -1367,6 +1393,7 @@ export function createGameState(options = {}) {
   syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex);
 
   return {
+    getEarnedTime,
     guardAttempt() {
       const document = save, slot = getActiveSlot(), grid = slot?.grid, moves = slot?.moveCount;
       return () => document === save && slot === getActiveSlot() && grid === slot?.grid && moves === slot?.moveCount;

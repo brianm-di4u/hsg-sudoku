@@ -47,6 +47,7 @@ export const DAG_LAYERS = deepFreeze({
   'render/motion-fsm.js': 5,
   'render/broadsheet-canvas.js': 5,
   'ui/ui-motion.js': 5,
+  'ui/portal-scores.js': 6,
   'ui/broadsheet-ui.js': 6,
   'main.js': 7,
 });

@@ -86,6 +86,8 @@
 <button id="cover-link-editions" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="editions"><svg class="icon" aria-hidden="true"><use href="#ic-paperclip"/></svg><span>Editions</span></button>
 <button id="cover-link-scrapbook" type="button" class="keycap cover-link-btn" aria-label="Press Clippings 0 of 28" data-act="openDrawer" data-arg="scrapbook"><svg class="icon" aria-hidden="true"><use href="#ic-shears"/></svg><span id="cover-clippings-label">Press Clippings 0/28</span></button>
 <button id="cover-link-menu" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg><span>Menu</span></button>
+<button id="cover-scores" type="button" class="keycap cover-link-btn" data-act="openScores" aria-haspopup="dialog" hidden>High Scores</button>
+<a id="cover-scores-link" class="keycap cover-link-btn" href="/scores/?game=sudoku" target="_blank" rel="noopener noreferrer" hidden>High Scores</a>
 </nav>
 </div>
 </div>
@@ -173,6 +175,7 @@
 <button id="pause-btn-editions" type="button" class="keycap" data-act="openDrawer" data-arg="editions">Switch Edition</button>
 <button id="pause-btn-pressroom" type="button" class="keycap" data-act="openDrawer" data-arg="pressroom">Pressroom</button>
 <button id="pause-btn-restart" type="button" class="keycap" data-act="showEl" data-arg="pause-restart-confirm">Restart Issue</button>
+<button id="pause-scores" type="button" class="keycap" data-act="openScores" aria-haspopup="dialog" hidden>High Scores</button>
 <button id="pause-btn-cover" type="button" class="keycap" data-act="goToCover">Front Page</button>
 </div>
 </div>
@@ -249,6 +252,7 @@
 <div id="keepsake-beat3-row" class="keepsake-beat3-row">
 <button id="keepsake-next-btn" type="button" class="btn-primary keepsake-next-btn" data-act="keepsakeNext"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="keepsake-next-label">Next Edition</span></button>
 <button id="keepsake-share-btn" type="button" class="keycap" aria-label="Copy Share Card" data-act="keepsakeShare"><svg class="icon" aria-hidden="true"><use href="#ic-share"/></svg><span>Share</span></button>
+<button id="keepsake-score" type="button" class="keycap" data-act="shareScore" aria-haspopup="dialog" hidden>Share Score</button>
 <button id="keepsake-new-btn" type="button" class="keycap" data-act="keepsakeNew">New Issue</button>
 </div>
 <div id="keepsake-confirm-slip" class="inline-slip slip-danger" hidden>
