@@ -393,24 +393,19 @@ async function touchRoute(t, label) {
   const session = await p.context().newCDPSession(p);
   const send = (type, dy) => session.send('Input.dispatchTouchEvent', { type,
     touchPoints: dy ? [{ x: rect.x + 18, y: rect.y + dy }] : [] });
+  await port.evaluate(el => {
+    window.dragFinished = false;
+    el.addEventListener('scrollend', () => { window.dragFinished = true; }, { once: true });
+  });
   await send('touchStart', rect.height - 12);
   await send('touchMove', rect.height / 2);
   await send('touchMove', 18);
   await p.waitForFunction(() => document.querySelector('#press-scroll, #drawer-pressroom .drawer-body').scrollTop > 0, null, { timeout: 2000 });
   await send('touchEnd');
-  await p.evaluate(() => new Promise(resolve => {
-    const port = document.querySelector('#press-scroll, #drawer-pressroom .drawer-body');
-    let previous = -1;
-    function settled() {
-      if (previous === port.scrollTop) return resolve();
-      previous = port.scrollTop;
-      requestAnimationFrame(settled);
-    }
-    requestAnimationFrame(settled);
-  }));
+  await p.waitForFunction(() => window.dragFinished, null, { timeout: 3000 });
   await session.detach();
   const tap = async selector => {
-    await p.locator(selector).scrollIntoViewIfNeeded();
+    await p.locator(selector).scrollIntoViewIfNeeded({ timeout: 2500 });
     await pressTarget(t, selector);
     await p.tap(selector, { timeout: 2500 });
   };
@@ -454,6 +449,9 @@ tests.push({
       const menu = width > height ? 'btn-land-menu' : 'btn-menu';
       // Separate real solving from the drawer interval and the resumed board.
       await p.evaluate(() => { window.solveClock += 1300; });
+      // Establish the starting balance. W1-S3-03 separately probes unsampled entry.
+      const live = await t.state();
+      t.expect(live.timerRunning, 'active clock before opening');
       await p.tap('#' + menu, {timeout:2500});
       const before = await t.state();
       activeMs += 1300;
