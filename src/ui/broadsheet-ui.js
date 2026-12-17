@@ -772,15 +772,17 @@ export function createBroadsheetUi(deps = {}) {
     if (!el?.scrollIntoView) return;
     try { el.scrollIntoView({ block: blk, behavior: isRm() ? 'auto' : 'smooth' }); } catch { try { el.scrollIntoView(); } catch {} }
   };
-  const scrR = () => {
-    const rd = G('scrapbook-reader'); if (!rd || rd.hidden) return;
-    const bd = rd.closest?.('.drawer-body');
-    if (bd?.scrollHeight === bd?.clientHeight) return scrollInto(rd, 'start');
-    if (bd && typeof bd.getBoundingClientRect === 'function' && typeof rd.getBoundingClientRect === 'function') {
-      const top = Math.max(0, bd.scrollTop + (rd.getBoundingClientRect().top - bd.getBoundingClientRect().top) - 2);
-      if (typeof bd.scrollTo === 'function') bd.scrollTo({ top, behavior: isRm() ? 'auto' : 'smooth' }); else bd.scrollTop = top;
-    } else scrollInto(rd, 'start');
-  };
+  function jumpTo(section, caller) {
+    const heading = Q(section, 'h3,h4,[role=heading]');
+    heading.tabIndex = -1;
+    heading.onkeydown = e => {
+      if (e.key === 'Tab' && e.shiftKey && tryFocus(caller)) e.preventDefault();
+    };
+    tryFocus(heading);
+    const bd = section.closest('.drawer-body');
+    const top = Math.max(0, bd.scrollTop + (section.getBoundingClientRect().top - bd.getBoundingClientRect().top) - 2);
+    bd.scrollTo({ top, behavior: isRm() ? 'auto' : 'smooth' });
+  }
   function revealPreview(id) {
     H(id, false);
     tryFocus(Q(G(id), 'button'));
@@ -1254,6 +1256,7 @@ export function createBroadsheetUi(deps = {}) {
     } else {
       const rw = E('div', 'slip-actions'), bk = E('button', 'keycap keycap-sm', lScr === 'cover' ? 'Return to Front Page' : 'Return to Desk');
       bk.type = 'button'; bk.dataset.act = 'closeDrawer'; rw.append(bk);
+      SA(hd, 'role', 'heading'); SA(hd, 'aria-level', '4');
       rd.append(hd, E('p', 'clip-morgue-stub', formatLockedMorgueStub(cR, bM)), E('p', 'slip-text', CLIPPING_ORDER), rw);
     }
   }
@@ -1334,9 +1337,7 @@ export function createBroadsheetUi(deps = {}) {
             markCurrent(c, true);
             if (ok && !rS.has(id)) { rS.add(id); Q(c, '.clip-unread-tag')?.remove(); act.markClippingRead?.(id); }
             renderReader(gs.getState());
-            const rdE = G('scrapbook-reader'), bdE = rdE?.closest?.('.drawer-body');
-            const rdR = rdE?.getBoundingClientRect?.(), bdR = bdE?.getBoundingClientRect?.();
-            if (bdE?.scrollHeight === bdE?.clientHeight || id >= 5 || !rdR || !bdR || rdR.top < bdR.top || rdR.bottom > bdR.bottom) scrR();
+            jumpTo(G('scrapbook-reader'), Q(gE, '.is-selected'));
             const nm = `#${String(id).padStart(2, '0')}`;
             announce('polite', ok ? `Clipping ${nm}: ${cR.headline}` : `Clipping ${nm} locked. ${formatLockedMorgueStub(cR, bM)} ${CLIPPING_ORDER}`);
           });
@@ -1375,8 +1376,9 @@ export function createBroadsheetUi(deps = {}) {
     uim?.trackMicroTransition?.(`drawer_open_${name}`, 160); render();
     tryFocus(gFoc(G(iE ? 'drawer-editions' : 'drawer-pressroom'))[0]);
     if (!iE) G('press-scroll').scrollTop = 0;
-    if (name === 'ledgers') scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start');
+    if (name === 'ledgers') jumpTo(G('scrapbook-ledgers-section'), G('btn-jump-ledgers'));
     else if (name === 'scrapbook') { const bd = Q(G('drawer-pressroom'), '.drawer-body'); if (bd) bd.scrollTop = 0; }
+
   }
 
   function closeDrawerUi() {
@@ -1554,7 +1556,7 @@ export function createBroadsheetUi(deps = {}) {
       showEl: () => ask(ag), hideEl: () => closeSlip(ag),
       confirmRestart: () => { if (accept(tg.closest('.inline-slip').id, tg)) { act.closeDrawer?.(); act.restart?.(); } },
       keepsakeClip: () => { const st = gs.getState(), cl = st.newlyUnlockedClippingId; if (cl !== null && !st?.practiceReplay) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); },
-      jumpLedgers: () => { scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start'); announce('polite', 'Jumped to Separated Edition Ledgers'); },
+      jumpLedgers: () => { jumpTo(G('scrapbook-ledgers-section'), G('btn-jump-ledgers')); announce('polite', 'Jumped to Separated Edition Ledgers'); },
       keepsakeNext: () => act.startNextFromKeepsake?.(), keepsakeNew: () => act.openDrawer?.('editions', tg),
       openScores: () => e.isTrusted && scores.open(tg), shareScore: () => e.isTrusted && scores.share(),
       keepsakeShare: () => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } },
