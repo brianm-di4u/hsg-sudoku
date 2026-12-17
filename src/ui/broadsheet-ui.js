@@ -248,6 +248,8 @@ export function encodePressProofGrid(be = null, md = 'classic') {
   return rs;
 }
 
+const CLIPPING_ORDER = 'Each fresh solve adds one story. The Press chooses the order, so this story may come later.';
+
 export function formatLockedMorgueStub(cl, bm = null) {
   const b = bm || getBeatMeta(cl?.beat || 1);
   return `${cl?.eraStamp || b.shortTitle} · ${b.title} — Complete any fresh edition to clip this story.`;
@@ -1252,7 +1254,7 @@ export function createBroadsheetUi(deps = {}) {
     } else {
       const rw = E('div', 'slip-actions'), bk = E('button', 'keycap keycap-sm', lScr === 'cover' ? 'Return to Front Page' : 'Return to Desk');
       bk.type = 'button'; bk.dataset.act = 'closeDrawer'; rw.append(bk);
-      rd.append(hd, E('p', 'clip-morgue-stub', formatLockedMorgueStub(cR, bM)), rw);
+      rd.append(hd, E('p', 'clip-morgue-stub', formatLockedMorgueStub(cR, bM)), E('p', 'slip-text', CLIPPING_ORDER), rw);
     }
   }
 
@@ -1336,7 +1338,7 @@ export function createBroadsheetUi(deps = {}) {
             const rdR = rdE?.getBoundingClientRect?.(), bdR = bdE?.getBoundingClientRect?.();
             if (bdE?.scrollHeight === bdE?.clientHeight || id >= 5 || !rdR || !bdR || rdR.top < bdR.top || rdR.bottom > bdR.bottom) scrR();
             const nm = `#${String(id).padStart(2, '0')}`;
-            announce('polite', ok ? `Clipping ${nm}: ${cR.headline}` : `Clipping ${nm} locked. ${formatLockedMorgueStub(cR, bM)}`);
+            announce('polite', ok ? `Clipping ${nm}: ${cR.headline}` : `Clipping ${nm} locked. ${formatLockedMorgueStub(cR, bM)} ${CLIPPING_ORDER}`);
           });
           gE.append(c);
         }
