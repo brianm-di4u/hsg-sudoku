@@ -541,3 +541,67 @@ for (const choice of ['Load Latest','Keep Local','blocked']) tests.push({
     }
   },
 });
+
+tests.push({
+  name: 'Portrait press, pause confirmation, guidance and result respect physical and gesture insets',
+  viewports: ['mobile'], reducedMotion: true,
+  async run(t) {
+    const p = t.page;
+    for (const android of [true,false]) for (const hand of ['right','left']) {
+      await t.game('backGuard',{android});
+      await t.game('act','setPrefs',{deskHandedness:hand});
+      for (const width of [320,340,356,360,390,412,430]) {
+        const tag = [width,hand,android?'android':'touch'].join('-');
+        await p.setViewportSize({width,height:width===320?568:width<356?640:width<=360?680:width<=390?844:915});
+        await p.evaluate(()=>{
+          for(const [side,n] of Object.entries({left:8,right:0,top:12,bottom:16}))
+            document.documentElement.style.setProperty('--safe-'+side,n+'px');
+          dispatchEvent(new Event('resize'));
+        });
+        await p.waitForFunction(w=>window.__game.layoutMetrics().viewportWidth===w,width);
+        await t.game('newGame', {mode:'classic',tier:'easy',dateKey:'2026-12-12'});
+        await t.game('act','dismissConsult');
+        async function verify(phase) {
+          const data = await p.evaluate(android=>{
+            const errors=[], edges=[], sizes=[];
+            for(const b of document.querySelectorAll('button:not(.grid-cell),a[href],input,select,textarea')) {
+              if(b.closest('[hidden],[inert],.skip-link')||!b.getClientRects().length||getComputedStyle(b).visibility==='hidden')continue;
+              const box = b.getBoundingClientRect();
+              const need=android?(box.width>innerWidth*.6?12:32):0;
+              const size=Math.min(box.width,box.height);
+              const curtain=b.closest('.pause-curtain');
+              if(curtain && curtain.scrollHeight>curtain.clientHeight)b.scrollIntoView({block:'nearest'});
+              const q=b.getBoundingClientRect();
+              const hit=b.contains(document.elementFromPoint(q.x+q.width/2,q.y+q.height/2));
+              edges.push(q.left,innerWidth-q.right); sizes.push(size);
+              if(size<44||q.left<Math.max(need,8)||innerWidth-q.right<need||q.top<12||q.bottom>innerHeight-16||!hit)
+                errors.push([b.id||b.dataset.ctrl,q.x,q.y,q.width,q.height,hit]);
+            }
+            return {errors,count:sizes.length,min:Math.min(...sizes),edge:Math.min(...edges)};
+          },android);
+          t.log(tag,phase,JSON.stringify(data));
+          t.expect(data.count>0 && !data.errors.length,tag+' '+phase+' '+JSON.stringify(data.errors));
+          if(width===320&&android&&hand==='left')await t.shot(tag+'-'+phase);
+        }
+        await p.tap('#btn-pause');
+        await t.waitIdle();
+        await verify('pause');
+        await p.tap('#pause-btn-restart');
+        await verify('confirm');
+        await p.tap('#pause-restart-cancel');
+        await p.tap('#btn-resume');
+        const b=await p.locator('[data-digit="1"]').first().boundingBox();
+        await p.mouse.move(b.x+b.width/2,b.y+b.height/2);
+        await p.mouse.down();
+        await verify('held');
+        await p.mouse.up();
+        await p.tap('[data-ctrl=pencil]');
+        await p.tap('[data-ctrl=hint]');
+        await verify('consult');
+        await t.game('scene','solved');
+        await t.waitIdle();
+        await verify('result');
+      }
+    }
+  }
+});
