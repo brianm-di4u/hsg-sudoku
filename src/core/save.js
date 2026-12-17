@@ -1,11 +1,11 @@
 // Layer 1: Canonical hsg-sudoku:save:v1 persistence engine.
-// Imports strictly from Layer 0 (core/config.js) and Layer 1 (core/daily.js). Zero upward/circular imports.
 // Implements: getSafeStorage() SecurityError fallback, Owner Decision 1 forward schemaVersion > 1 read-only lock,
 // two-tab pre-write revision check & storage-event monotonic union-merge + conflict signal,
 // tiered QuotaExceededError compaction (undoStack 200->50->0, prune >30d attemptFlags & >400d daily logs),
 // and wall-clock Date.now() elapsedMs flush on mutation / visibilitychange / blur / pagehide.
 
 import { APP_META, BUDGETS, DEFAULT_PREFS } from './config.js';
+import { INTRO_ALPHA_SEED_ID } from '../data/seeds-packed.js';
 import {
   MS_PER_DAY,
   computeDailyStreak,
@@ -274,6 +274,8 @@ function sanitizeLedger(raw, isVein) {
   if (!raw || typeof raw !== 'object') return out;
   out.currentStreak = posInt(raw.currentStreak);
   out.bestStreak = posInt(raw.bestStreak);
+  const prefix = raw.streakPrefix;
+  if (Array.isArray(prefix) && prefix.length === 2 && prefix.every(isValidDateKey) && prefix[0] <= prefix[1]) out.streakPrefix = prefix.slice();
   out.lastCompletedDateKey = validDk(raw.lastCompletedDateKey);
   out.totalSolves = posInt(raw.totalSolves);
   out.cleanInkSolves = posInt(raw.cleanInkSolves);
@@ -374,87 +376,39 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
   return base;
 }
 
-function minNonNullPositive(a, b) {
-  const va = Number.isFinite(a) && a > 0 ? a : null;
-  const vb = Number.isFinite(b) && b > 0 ? b : null;
-  if (va === null) return vb;
-  if (vb === null) return va;
-  return Math.min(va, vb);
+export function syncStreak(ledger, ref, otherPrefix, cutoff = -Infinity) {
+  const dates = Object.keys(ledger.dailyCompleted);
+  for (const key of Object.keys(ledger.dailyFirstFinishLock)) dates.push(key.split('|')[0]);
+  const prefixes = [ledger.streakPrefix, otherPrefix];
+  for (const pair of prefixes) if (pair) cutoff = Math.max(cutoff, dateKeyToUtcDay(pair[1]) + 1);
+  const streak = computeDailyStreak(dates, ref, prefixes, cutoff);
+  // Pruning only changes stored detail. The active game owns the reference day.
+  if (ref !== undefined || cutoff === -Infinity) ledger.currentStreak = streak.currentStreak;
+  ledger.bestStreak = Math.max(ledger.bestStreak, streak.bestStreak);
+  if (streak.lastCompletedDateKey) ledger.lastCompletedDateKey = streak.lastCompletedDateKey;
+  if (streak.streakPrefix) ledger.streakPrefix = streak.streakPrefix;
 }
 
-function unionLedger(localL, diskL, isVein, referenceDateKey = null) {
-  const out = createEmptyLedger(isVein);
-  const locks = {};
-  for (const src of [diskL.dailyFirstFinishLock, localL.dailyFirstFinishLock]) {
-    for (const [k, rec] of Object.entries(src || {})) {
-      if (!locks[k]) {
-        locks[k] = { ...rec };
-      } else {
-        // Strictly preserve earliest first-finish record
-        const aTs = Number(locks[k].completedAt) || Infinity;
-        const bTs = Number(rec.completedAt) || Infinity;
-        if (bTs < aTs) locks[k] = { ...rec };
-      }
+function unionLedger(local, disk, isVein, ref) {
+  // Both inputs are normalized independent copies. Keep disk on tied timestamps.
+  const earlier = (records, incoming) => {
+    for (const [key, entry] of Object.entries(incoming)) {
+      if (!records[key] || (Number(entry.completedAt) || Infinity) < (Number(records[key].completedAt) || Infinity)) records[key] = entry;
     }
-  }
-  out.dailyFirstFinishLock = locks;
-
-  const dailyCompleted = {};
-  for (const src of [diskL.dailyCompleted, localL.dailyCompleted]) {
-    for (const [dk, tiersObj] of Object.entries(src || {})) {
-      if (!dailyCompleted[dk]) dailyCompleted[dk] = {};
-      for (const [t, rec] of Object.entries(tiersObj || {})) {
-        if (!dailyCompleted[dk][t]) {
-          dailyCompleted[dk][t] = { ...rec };
-        } else {
-          const aTs = Number(dailyCompleted[dk][t].completedAt) || Infinity;
-          const bTs = Number(rec.completedAt) || Infinity;
-          if (bTs < aTs) dailyCompleted[dk][t] = { ...rec };
-        }
-      }
-    }
-  }
-  out.dailyCompleted = dailyCompleted;
-
-  // Also ensure any dateKey present in dailyFirstFinishLock contributes to streak union
-  const streakDates = new Set(Object.keys(dailyCompleted));
-  for (const lockKey of Object.keys(locks)) {
-    const dk = lockKey.split('|')[0];
-    if (isValidDateKey(dk)) streakDates.add(dk);
-  }
-  const streak = computeDailyStreak(Array.from(streakDates), referenceDateKey);
-  out.currentStreak = Math.max(streak.currentStreak, 0);
-  out.bestStreak = Math.max(streak.bestStreak, localL.bestStreak || 0, diskL.bestStreak || 0);
-  out.lastCompletedDateKey = streak.lastCompletedDateKey || localL.lastCompletedDateKey || diskL.lastCompletedDateKey;
-
-  const uniqueLockCount = Object.keys(locks).length;
-  out.totalSolves = Math.max(localL.totalSolves || 0, diskL.totalSolves || 0, uniqueLockCount);
-  out.cleanInkSolves = Math.max(localL.cleanInkSolves || 0, diskL.cleanInkSolves || 0);
-  out.pureNewsprintSolves = Math.max(localL.pureNewsprintSolves || 0, diskL.pureNewsprintSolves || 0);
-  if (isVein) {
-    out.veinSolves = Math.max(out.totalSolves, localL.veinSolves || 0, diskL.veinSolves || 0);
-    out.totalSolves = out.veinSolves;
-  }
-
+  };
+  earlier(disk.dailyFirstFinishLock, local.dailyFirstFinishLock);
+  for (const [date, tiers] of Object.entries(local.dailyCompleted)) earlier(disk.dailyCompleted[date] ||= {}, tiers);
+  for (const field of ['totalSolves', 'cleanInkSolves', 'pureNewsprintSolves', 'bestStreak']) disk[field] = Math.max(local[field], disk[field]);
+  disk.totalSolves = Math.max(disk.totalSolves, Object.keys(disk.dailyFirstFinishLock).length);
+  if (isVein) disk.veinSolves = disk.totalSolves;
   for (const t of VALID_TIERS) {
-    out.bestTimesMs[t] = minNonNullPositive(
-      localL.bestTimesMs && localL.bestTimesMs[t],
-      diskL.bestTimesMs && diskL.bestTimesMs[t],
-    );
-    out.solvedTiers[t] = Boolean(
-      (localL.solvedTiers && localL.solvedTiers[t])
-      || (diskL.solvedTiers && diskL.solvedTiers[t])
-      || out.bestTimesMs[t] !== null,
-    );
+    const time = local.bestTimesMs[t];
+    if (time !== null && (disk.bestTimesMs[t] === null || time < disk.bestTimesMs[t])) disk.bestTimesMs[t] = time;
+    disk.solvedTiers[t] ||= local.solvedTiers[t];
   }
-  for (const tiersObj of Object.values(dailyCompleted)) {
-    for (const t of VALID_TIERS) if (tiersObj[t]) out.solvedTiers[t] = true;
-  }
-  for (const lockKey of Object.keys(locks)) {
-    const t = lockKey.split('|')[1];
-    if (VALID_TIERS.has(t)) out.solvedTiers[t] = true;
-  }
-  return out;
+  disk.lastCompletedDateKey = local.lastCompletedDateKey || disk.lastCompletedDateKey;
+  syncStreak(disk, ref ?? null, local.streakPrefix);
+  return disk;
 }
 
 const cloneSlot = (s) => (s ? { ...s, rules: s.rules ? { ...s.rules } : undefined } : null);
@@ -532,7 +486,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
 const draftKey = slot => slot && JSON.stringify({ ...sanitizeSlot(slot), elapsedMs: 0, updatedAt: 0 });
 
 export function pruneOldEntries(doc, nowMs = Date.now()) {
-  const activeIds = new Set(), activeLocks = new Set();
+  const activeIds = new Set([INTRO_ALPHA_SEED_ID]), activeLocks = new Set();
   for (let i = 0; i < 3; i++) {
     const sl = doc.slots?.[i];
     if (!sl) continue;
@@ -547,6 +501,7 @@ export function pruneOldEntries(doc, nowMs = Date.now()) {
   for (const mk of ['classic', 'vein']) {
     const l = doc.ledgers?.[mk];
     if (!l) continue;
+    syncStreak(l, undefined, null, logCutoffDay);
     for (const dk of Object.keys(l.dailyCompleted || {})) if (isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) delete l.dailyCompleted[dk];
     for (const lk of Object.keys(l.dailyFirstFinishLock || {})) {
       const [dk, t] = lk.split('|');

@@ -33,7 +33,7 @@ import {
   getSafeStorage,
   normalizeSave,
   pruneOldEntries,
-  unionMergeSaves,
+  unionMergeSaves, writeWithCompaction,
 } from '../src/core/save.js';
 import { rigContext } from '../src/core/rig-context.js';
 import {
@@ -52,6 +52,99 @@ import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask, detectObservableContradictio
 import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 import { buildOfflineShareCard } from '../src/ui/broadsheet-ui.js';
+
+const compactDate = '2026-12-12', compactNow = Date.UTC(2026, 11, 12, 12);
+function writeTier(doc, tier, now = compactNow) {
+  const storage = createMemoryStorage();
+  let calls = 0;
+  const result = writeWithCompaction({ setItem(key, bytes) {
+    if (calls++ < tier) throw Object.assign(new Error(), { name: 'QuotaExceededError' });
+    storage.setItem(key, bytes);
+  } }, doc, now);
+  assert.equal(result.saved, true);
+  assert.equal(result.compactedTier, tier);
+  return storage;
+}
+
+function finishByPlacement(game) {
+  const { grid, mode } = game.getState();
+  const answer = solveMvr(grid, mode);
+  for (let cell = 0; cell < grid.length; cell++) if (!grid[cell]) {
+    assert.equal(game.placeDigit(cell, answer[cell]).ok, true);
+  }
+  assert.equal(game.getState().solved, true);
+  return game.getState().lastCompletion;
+}
+
+for (const mode of ['classic', 'vein']) test('W6-P-N02: compact and normal streak continuity in ' + mode, () => {
+  const doc = createEmptySave('control', compactNow), other = mode === 'classic' ? 'vein' : 'classic';
+  for (const [variant, n] of [[mode, 406], [other, 3]]) {
+    const ledger = doc.ledgers[variant];
+    ledger.bestStreak = ledger.currentStreak = ledger.cleanInkSolves = ledger.totalSolves = n;
+    if (variant === 'vein') ledger.veinSolves = n;
+    ledger.lastCompletedDateKey = compactDate;
+    for (let i = 0; i < n; ++i) {
+      const date = addDaysToDateKey(compactDate, -i), easy = { completedAt: compactNow - i * 86400000 };
+      ledger.dailyCompleted[date] = { easy };
+      ledger.dailyFirstFinishLock[date + '|easy'] = easy;
+    }
+  }
+  const check = (ledgers, n, gap = false) => {
+    const l = ledgers[mode];
+    assert.deepEqual([l.currentStreak, l.bestStreak, l.totalSolves, l.cleanInkSolves], [gap ? 0 : n, n, n, n]);
+    assert.equal(ledgers[other].totalSolves, 3);
+    assert.equal(ledgers[other].bestStreak, 3);
+    assert.equal(ledgers[other].currentStreak, gap ? 0 : 3);
+    assert.deepEqual(l.dailyFirstFinishLock[compactDate + '|easy'], doc.ledgers[mode].dailyCompleted[compactDate].easy);
+  };
+  for (const tier of [0, 3]) {
+    const storage = writeTier(doc, tier);
+    const read = () => JSON.parse(storage.getItem(SAVE_KEY));
+    const reload = dateKey => createGameState({ storage, dateKey, nowFn: () => compactNow });
+    const disk = read(), ledger = disk.ledgers[mode];
+    check(disk.ledgers, 406);
+    for (const entries of [ledger.dailyCompleted, ledger.dailyFirstFinishLock]) assert.equal(Object.keys(entries).length, tier ? 401 : 406);
+    const game = reload(compactDate);
+    check(game.getState().ledgers, 406);
+    for (const [left, right] of [[disk, doc], [doc, disk], [disk, disk]]) check(unionMergeSaves(left, right, compactDate).ledgers, 406);
+    const next = addDaysToDateKey(compactDate, 1);
+    game.setDateKey(next);
+    game.openDaily({ mode, tier: 'easy' });
+    assert.equal(finishByPlacement(game).practiceReplay, false);
+    check(read().ledgers, 407);
+    check(reload(next).getState().ledgers, 407);
+    const again = JSON.parse(writeTier(read(), 3, compactNow + 86400000).getItem(SAVE_KEY));
+    for (const [a, b] of [[again, disk], [disk, again]]) check(unionMergeSaves(a, b, next).ledgers, 407);
+    check(reload(addDaysToDateKey(next, 3)).getState().ledgers, 407, true);
+    console.log({ mode, tier, retained: Object.keys(ledger.dailyCompleted).length, next: again.ledgers[mode].currentStreak });
+  }
+});
+
+for (const tier of [0, 3]) test('W6-P-N02: parked Primer after 31 days at tier ' + tier, () => {
+  for (const finished of [true, false]) {
+    const storage = createMemoryStorage();
+    const game = createGameState({ storage, nowFn: () => compactNow, dateKey: compactDate });
+    game.openIntroAlpha();
+    if (finished) assert.equal(finishByPlacement(game).practiceReplay, false);
+    game.openFreeIssue({ confirmed: true });
+    const doc = JSON.parse(storage.getItem(SAVE_KEY));
+    // Force the flag to be the only identity, as when all articles have already been awarded.
+    doc.clippings.claimedInstanceIds = [];
+    const copy = writeTier(doc, tier, compactNow + 31 * 86400000);
+    const replay = createGameState({ storage: copy, dateKey: addDaysToDateKey(compactDate, 31), nowFn: () => compactNow + 31 * 86400000 });
+    replay.openIntroAlpha({ confirmed: true });
+    const result = finishByPlacement(replay), state = replay.getState(), ledger = state.ledgers.vein;
+    console.log({ tier, finished, badges: result.badges, articles: state.unlockedClippings, solves: ledger.totalSolves });
+    assert.equal(result.practiceReplay, finished);
+    assert.equal(result.badges.includes('Practice Replay'), finished);
+    assert.equal(result.cleanInk && !result.practiceReplay && !state.isIntroSeed, false);
+    assert.deepEqual([ledger.totalSolves, ledger.veinSolves, ledger.cleanInkSolves, ledger.bestTimesMs.easy], [1, 1, 1, null]);
+    if (finished) {
+      assert.equal(result.newlyUnlockedClippingId, null);
+      assert.deepEqual(state.unlockedClippings, doc.clippings.unlocked);
+    }
+  }
+});
 
 function createMemoryStorage(opts = {}) {
   const map = new Map();

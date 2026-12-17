@@ -15,11 +15,11 @@ import {
   INTRO_ALPHA_SEED_ID, decodeBankSeed, decodeIntroAlphaSeed, getSeedCount,
 } from '../data/seeds-packed.js';
 import {
-  computeDailyStreak, drawFromFreeShuffleBag, formatDateShort, getFeaturedTierForDate,
+  drawFromFreeShuffleBag, formatDateShort, getFeaturedTierForDate,
   getFreeTransformSeed, getLocalDateKey, isStaleDateKey, makeFreeInstanceId,
   normalizeMode, normalizeTier, resolveDailyEdition,
 } from './daily.js';
-import { createSaveManager, decodeCleanSnapshot, encodeCleanSnapshot } from './save.js';
+import { createSaveManager, decodeCleanSnapshot, encodeCleanSnapshot, syncStreak } from './save.js';
 
 const N = CELL_COUNT, CH = CLASSIC_HOUSE_COUNT, TH = TOTAL_HOUSE_COUNT, VH = VEIN_HOUSE_INDEX;
 const M = ALL_DIGITS_MASK, B = DIGIT_BIT, MA = M_ALPHA_CELLS_SORTED, RC = CELL_ROW, CC = CELL_COL, BC = CELL_BOX;
@@ -378,19 +378,7 @@ export function createGameState(options = {}) {
   }
 
   function syncLiveStreaks() {
-    const ref = todayKey();
-    for (const k of ['classic', 'vein']) {
-      const l = save.ledgers[k];
-      if (!l) continue;
-      const dates = new Set(Object.keys(l.dailyCompleted || {}));
-      for (const lk of Object.keys(l.dailyFirstFinishLock || {})) {
-        const dk = lk.split('|')[0];
-        if (dk) dates.add(dk);
-      }
-      const st = computeDailyStreak(Array.from(dates), ref);
-      l.currentStreak = st.currentStreak;
-      if (st.lastCompletedDateKey && !l.lastCompletedDateKey) l.lastCompletedDateKey = st.lastCompletedDateKey;
-    }
+    for (const ledger of Object.values(save.ledgers)) syncStreak(ledger, todayKey());
   }
 
   function syncRig() {
@@ -708,10 +696,6 @@ export function createGameState(options = {}) {
         };
         ledger.dailyFirstFinishLock[lockKey] = rec;
         (ledger.dailyCompleted[s.dateKey] ||= {})[s.tier] = rec;
-        const st = computeDailyStreak(Object.keys(ledger.dailyCompleted), todayKey());
-        ledger.currentStreak = st.currentStreak;
-        ledger.bestStreak = Math.max(ledger.bestStreak, st.bestStreak);
-        ledger.lastCompletedDateKey = st.lastCompletedDateKey;
       }
     }
     f.everSolved = true; f.updatedAt = now;
