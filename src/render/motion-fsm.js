@@ -679,14 +679,14 @@ export function createMotionFsm(o = {}) {
   }
 
   function skipVictory({ programmatic = false } = {}) {
-    if (!solved || vStart < 0) return fail('not_in_victory');
+    if (!inVic() || vStart < 0) return fail('not_in_victory');
     const elapsed = now() - vStart;
     if (elapsed < T.victoryReleaseEndMs) return fail('too_early', { elapsedMs: elapsed, minSkipMs: T.victoryReleaseEndMs });
     if (!vStamp) { vStamp = true; emit('sfx_stamp_victory', { skipped: true }); }
     vFlip = true;
     if (vClip !== null && !vShear) { vShear = true; emit('sfx_clipping_shear', { clippingId: vClip, skipped: true }); }
-    flushToSettled('victory_skip'); setPhase(P.SOLVED_SUMMARY);
     ksGuard = programmatic ? 0 : inputNowMs() + T.victorySkipArmGuardMs;
+    flushToSettled('victory_skip'); setPhase(P.SOLVED_SUMMARY);
     return ok({ phase, keepsakeGuardUntilMs: ksGuard });
   }
 
@@ -1091,7 +1091,7 @@ export function createMotionFsm(o = {}) {
     syncBoardActors, hydrateSolvedState, runSystemBarrier, flushToSettled, abortAllPools,
     commitDigitStroke, commitNoteToggle, commitNoteClear, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,
     triggerGivenRefusal, triggerFocusSelect, triggerDiagnostic, triggerHouseSweeps, triggerDigitRetire, triggerRung4Pulse,
-    freezeSheet, triggerVictory, skipVictory, isKeepsakeCtaArmed: () => (ksGuard <= 0 || inputNowMs() >= ksGuard),
+    freezeSheet, triggerVictory, skipVictory, isKeepsakeCtaArmed: () => phase === P.SOLVED_SUMMARY && !drawer && inputNowMs() >= ksGuard,
     setPassiveAmbientActive: (a) => { ov.passiveAmbientActive = Boolean(a); },
     setShowPassivePencil: (v) => { passivePencil = Boolean(v); return passivePencil; },
     getShowPassivePencil: () => passivePencil,

@@ -641,7 +641,8 @@ export function createBroadsheetUi(deps = {}) {
       setInert(dkE, false); sI([cvE, sk, tb, go, rl], true);
       if (!wExP) { const ae = doc.activeElement; if (ae && ae !== doc.body && !G('pause-curtain')?.contains(ae)) pOpen = ae; wExP = true; tryFocus(G('btn-resume')); }
     } else {
-      sI([dkE, cvE, sk, tb, go, rl], false);
+      sI([dkE, cvE, sk, go], false);
+      sI([tb, rl], sc === 'solved' && sn.deskPhase !== DP.SOLVED_SUMMARY);
       const active = doc.activeElement;
       if (sc === 'solved' && (active === doc.body || go.contains(active) || dc.contains(active) || !active.getClientRects().length)) {
         tryFocus(sn.deskPhase === DP.SOLVED_SUMMARY ? G('keepsake-clipping-btn') : go);
@@ -1420,7 +1421,10 @@ export function createBroadsheetUi(deps = {}) {
     const st = gs.getState(), sn = fsm.getSnapshot(), sc = expSc || lScr || st.screen || 'cover';
     syncLessons(st);
     if (aCR && sn.controlsPointerId === null) { aCR = null; stopHC(); }
-    if (sc !== lScr) { forgetQuestions(); clearToast(); }
+    if (sc !== lScr) {
+      forgetQuestions(); clearToast(); resultPress = null;
+      if (sc === 'solved') announce('polite', 'EXTRA! SOLVED · ' + getSealSummaryLabel(st));
+    }
     lScr = sc; const ic = sc === 'cover', ar = getActRules(st);
     H('front-cover', !ic); H('broadsheet-desk', ic);
     applyThemeAttrs(st.prefs, {
@@ -1532,12 +1536,25 @@ export function createBroadsheetUi(deps = {}) {
   };
   on(Q(G('consult-dock'), '.consult-prose-scroll'), 'scroll', syncOvCue);
 
+  // On touch the compatibility click can land on a new button under the lifted finger.
+  const resultButton = el => el.closest?.('#keepsake-tray button,.solved-ribbon button');
+  let resultPress;
+  on(doc, 'pointerdown', e => {
+    const button = resultButton(e.target);
+    resultPress = button && fsm.isKeepsakeCtaArmed() ? { button, id: e.pointerId } : null;
+  });
+  on(doc, 'pointercancel', () => { resultPress = null; });
   on(G('app-shell'), 'click', (e) => {
     const sg = e.target.closest?.('.seg-btn[data-pref]'); if (sg) { uKcp('seg_pref'); act.setPrefs?.({ [sg.dataset.pref]: sg.dataset.val }); return; }
     const fl = e.target.closest?.('.chip-filter[data-beat]'); if (fl) return selectSection(fl);
     const br = e.target.closest?.('.bridge-btn[data-bridge]'); if (br) { uKcp('field_note_bridge'); aBr = br.dataset.bridge || 'r1'; renderFN(); return; }
     const tg = e.target.closest?.('[data-act]'); if (!tg || tg.disabled) return;
-    if (tg.closest('#keepsake-tray') && (G('keepsake-tray').inert || !fsm.isKeepsakeCtaArmed())) return;
+    if (resultButton(tg)) {
+      const press = resultPress;
+      resultPress = null;
+      if (!visible(tg) || !fsm.isKeepsakeCtaArmed() || !tg.getClientRects().length) return;
+      if (e.detail && (press?.button !== tg || (e.pointerId > 0 && e.pointerId !== press.id))) return;
+    } else if (tg.closest('#desk-top-bar,#landscape-strip') && fsm.getSnapshot().solvedCommitted) return;
     const a = tg.dataset.act, ag = tg.dataset.arg;
     if (['applySlotRule', 'requestPure', 'requestAutoCheck'].includes(a)) forgetQuestions();
     if (a !== 'toggleTheme') uKcp(a);
@@ -1711,7 +1728,9 @@ export function createBroadsheetUi(deps = {}) {
   const isEdT = (el) => !!(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || el.closest?.('[contenteditable="true"]')));
   const mMap = { Shift: 'shift', Control: 'ctrl', Meta: 'meta', Alt: 'alt' };
   on(doc, 'keydown', (e) => {
-    if (e.repeat && e.key === 'Enter' && e.target.closest?.('#consult-dock')) { e.preventDefault(); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && (resultButton(e.target) ? e.repeat || !fsm.isKeepsakeCtaArmed() : e.repeat && e.target.closest?.('#consult-dock'))) {
+      e.preventDefault(); return;
+    }
     if (mMap[e.key]) fsm.setModifier(mMap[e.key], true);
     const sn = fsm.getSnapshot(), st = gs.getState();
     const md = sn.activeDrawer === 'editions' ? G('drawer-editions') : (sn.activeDrawer ? G('drawer-pressroom') : (!G('pause-curtain')?.hidden ? G('pause-curtain') : null));
