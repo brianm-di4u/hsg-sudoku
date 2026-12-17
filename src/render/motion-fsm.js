@@ -599,10 +599,15 @@ export function createMotionFsm(o = {}) {
     const t = now();
     if (kind === 'conflict') {
       ov.conflictUntilMs = rig.reducedMotion ? 0 : t + T.conflictLoopMs;
-      let firedVeinArc = false;
-      for (let i = 0; i < pairs.length && i < 2; i++) {
-        if (pairs[i].isVeinNonCollinear) { cv?.triggerVeinArc?.(pairs[i].a, pairs[i].b, 'conflict', t, ns()); firedVeinArc = true; }
+      let first;
+      for (const pair of pairs) {
+        // State orders each pair by cell index.
+        if (!pair.isVeinNonCollinear || (pair.a === first?.a && pair.b === first.b)) continue;
+        cv?.triggerVeinArc?.(pair.a, pair.b, 'conflict', t, ns());
+        if (first) break;
+        first = pair;
       }
+      const firedVeinArc = !!first;
       emit(firedVeinArc ? 'sfx_conflict_vein_arc' : 'sfx_conflict_duplicate', { pairCount: pairs.length });
       return ok({ kind, firedVeinArc });
     }
