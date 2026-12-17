@@ -371,6 +371,10 @@ export function createGameState(options = {}) {
     const givens = ensureRt(save.activeSlotIndex)?.givens || null;
     const cf = visConflicts(s.grid, s.mode);
     const pick = (cell, kind) => { ui.selectedCell = cell; ui.selectionSource = 'user'; return { ok: true, cell, kind }; };
+    const group = ui.activeHint?.hint;
+    if (group?.stage0Kind === 'contradiction_duplicate') {
+      for (const i of group.cells) if (cf.cells[i] && !givens?.[i] && s.grid[i] === group.digit) return pick(i, 'duplicate');
+    }
     let fb = -1;
     for (let i = 0; i < N; i++) if (cf.cells[i]) {
       if (!givens || !(givens[i] | 0)) return pick(i, 'duplicate');

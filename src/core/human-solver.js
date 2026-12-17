@@ -910,27 +910,22 @@ function fillHintCand(grid, mode, elim) {
 
 export function detectObservableContradictions(grid, mode = 'classic', elim = null) {
   const vein = isVeinMode(mode), hCnt = vein ? TH : CH;
-  const dupC = [], dupH = [];
-  let dupD = 0;
+  // Describe exactly one digit in one house. Other conflicts stay on the grid.
   for (let h = 0; h < hCnt; h++) {
     const cs = HOUSES[h].cells;
     for (let d = 1; d <= 9; d++) {
-      let first = -1, cnt = 0;
-      for (let k = 0; k < 9; k++) if ((grid[cs[k]] | 0) === d) {
-        if (!cnt) first = cs[k]; else { if (cnt === 1) dupC.push(first); dupC.push(cs[k]); }
-        cnt++;
+      let first = -1;
+      for (const cell of cs) if ((grid[cell] | 0) === d) {
+        if (first < 0) { first = cell; continue; }
+        const cells = Array.from(cs).filter(i => (grid[i] | 0) === d);
+        return {
+          kind: 'stage0', stage0Kind: 'contradiction_duplicate', isContradiction: true, cleanInkSafe: true,
+          cells, houses: [h], digit: d,
+          summary: `Duplicate ${d} visible in ${hArt(h)}.`,
+          detail: `Resolve the conflicting ${d}s at ${cList(cells)} before continuing.`,
+        };
       }
-      if (cnt > 1) { dupH.push(h); if (!dupD) dupD = d; }
     }
-  }
-  if (dupC.length) {
-    const cells = uniqSort(dupC), houses = uniqSort(dupH);
-    return {
-      kind: 'stage0', stage0Kind: 'contradiction_duplicate', isContradiction: true, cleanInkSafe: true,
-      cells, houses, digit: dupD,
-      summary: `Duplicate ${dupD} visible in ${hArt(houses[0])}.`,
-      detail: `Resolve the conflicting ${dupD}s at ${cList(cells)} before continuing.`,
-    };
   }
   fillHintCand(grid, mode, elim);
   const deadD = [], deadE = [];
