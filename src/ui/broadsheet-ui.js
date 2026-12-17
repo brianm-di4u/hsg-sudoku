@@ -737,7 +737,12 @@ export function createBroadsheetUi(deps = {}) {
     });
     for (const [k, v] of [['--board-px', `${m.boardPx}px`], ['--canvas-top-offset', `${-m.topBleedPx}px`], ['--right-pane-w', `${m.rightPaneWidthPx || 242}px`], ['--header-h', `${m.headerHeightPx}px`], ['--spare-h', `${Math.max(0, m.spareH || 0)}px`], ['--sheet-max-w', `${m.sheetMaxWidthPx}px`]]) root.style.setProperty(k, v);
     const wl = G('board-well'); if (wl) { wl.style.width = `${m.boardPx}px`; wl.style.height = `${m.boardPx}px`; }
-    for (let i = 0; i < CELL_COUNT; i++) { const b = cells[i], vr = m.voronoiRect[i]; if (b && vr) Object.assign(b.style, { left: `${vr.x}px`, top: `${vr.y}px`, width: `${vr.width}px`, height: `${vr.height}px` }); }
+    for (let i = 0; i < CELL_COUNT; i++) { const b = cells[i], vr = m.voronoiRect[i]; if (b && vr) {
+      Object.assign(b.style, { left: `${vr.x}px`, top: `${vr.y}px`, width: `${vr.width}px`, height: `${vr.height}px` });
+      // The first exterior pixel belongs to the Canvas selection ring, even on odd dividers.
+      const {x,y,width,height} = m.cellRect[i];
+      b.style.setProperty('--rim', [y-vr.y, vr.x+vr.width-x-width, vr.y+vr.height-y-height, x-vr.x].map(v => v-1+'px').join(' '));
+    } }
     const offset = m.boardScreenX - m.safeInsets.left - (m.usableW - m.boardPx) / 2;
     G('board-well').style.left = bp === BP.MOBILE_PORTRAIT ? offset + 'px' : '';
     root.dataset.navigator = String(!!m.navigatorWidth);

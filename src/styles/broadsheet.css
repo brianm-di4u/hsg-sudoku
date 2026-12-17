@@ -89,7 +89,8 @@ body{font-size:1rem}
 .icon-vein,.icon-vein-pip{color:var(--vn)}
 .icon-vein-pip{width:15px;height:15px;stroke-width:1.5}
 :focus-visible{outline:3px solid var(--foc);outline-offset:2px}
-.grid-cell:focus-visible{outline:3px solid var(--foc);outline-offset:-3px}
+.grid-cell:focus-visible{outline:none}
+.grid-cell:focus-visible::after{content:"";position:absolute;inset:var(--rim);pointer-events:none;forced-color-adjust:none;border:1px solid;border-image:repeating-linear-gradient(45deg,CanvasText 0 3px,Canvas 3px 6px) 1}
 .open-rule-meta{border-top:1.5px solid var(--rs);border-bottom:1px solid var(--rh)}
 .open-rule-sub{border-bottom:1px solid var(--rh)}
 
@@ -907,7 +908,7 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
   .keycap-action[data-ctrl="pencil"][aria-pressed="true"] .kbd-hint,.keycap-action[aria-pressed="true"]:not([data-ctrl="pencil"]) .kbd-hint,.keycap-action[aria-pressed="true"] .kbd-hint{color:HighlightText}
   button:is([aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],.btn-primary,.btn-primary-sm) .icon{color:HighlightText}
   button:is([aria-pressed="true"],[aria-selected="true"],[aria-checked="true"],.btn-primary) .icon-vein{color:HighlightText}
-  :focus-visible,.grid-cell:focus-visible{outline:3px solid Highlight}
+  :focus-visible{outline:3px solid Highlight}
 }
 
 html[data-bp] #desk-controls.short-grid{grid-template-columns:repeat(auto-fit,minmax(44px,1fr));max-width:306px;gap:2px}
