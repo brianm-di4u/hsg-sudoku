@@ -12,7 +12,7 @@ const F = Object.freeze, { max, min } = Math;
 const mirror = (s) => F(Object.fromEntries(s.split(' ').map((k) => [k, k])));
 const enumIdx = (s) => F(Object.fromEntries(s.split(' ').map((k, i) => [k, i])));
 
-export const DESK_PHASES = mirror('COVER_IDLE FOLD_OPENING DESK_READY_MOVE0 DESK_ACTIVE HINT_INSPECT_A HINT_INSPECT_B PAUSED_CURTAIN VICTORY_ANTICIPATE VICTORY_STAMP_IMPACT VICTORY_RIBBON_SETTLE SOLVED_SUMMARY');
+export const DESK_PHASES = mirror('COVER_IDLE DESK_READY_MOVE0 DESK_ACTIVE HINT_INSPECT_A HINT_INSPECT_B PAUSED_CURTAIN VICTORY_ANTICIPATE VICTORY_STAMP_IMPACT VICTORY_RIBBON_SETTLE SOLVED_SUMMARY');
 export const CELL_STATES = enumIdx('IDLE_EMPTY DRAWING_DIGIT SETTLED_PLAYER REPLACING_DIGIT DRAWING_NOTE SETTLED_NOTES TOGGLING_NOTE ERASING SETTLED_GIVEN GIVEN_BENIGN_SELECT GIVEN_REFUSE_DETENT BULK_MUTATION_FOLD');
 export const HAND_MODES = mirror('HAND_HIDDEN NIB_WRITING ERASER_RUBBING');
 export const CANCEL_PRIORITY = enumIdx('L0_SYSTEM_BARRIER L1_BULK_STATE_MUTATION L2_DIRECT_PLAYER_INPUT L3_DIAGNOSTIC_FEEDBACK L4_CEREMONIAL_AFFIRMATION L5_PASSIVE_AMBIENT');
@@ -28,7 +28,7 @@ export const FSM_TIMING = F({
   strokePoolSize: 8, notePoolSize: 12, bulkFoldThreshold: 3, bulkSettleMs: 90, bulkRubAudioMs: 220,
   audioChokeMs: 11, eraserDurationMs: 165, nibFlickLiftMs: 45, nibFinalTuckMs: 15,
   givenRefusalStdMs: 70, givenRefusalRmMs: MATERIAL_CONFIG.rmRefusalDurationMs,
-  coverFoldMs: 200, coverBufferMs: 220, pauseFoldMs: 140, hintStage3DebounceMs: 350,
+  pauseFoldMs: 140, hintStage3DebounceMs: 350,
   veinResonanceMs: 90, veinResonanceVelocitySnapCps: 8, rung4PulseMs: 460, digitRetireSlashMs: 130,
   houseSweepMs: 300, veinSweepMs: 460, cleanProofreadMs: 240, conflictLoopMs: 120,
   proofreadCaretMs: 70, proofreadStaggerMs: 20, proofreadStaggerCapMs: 160,
@@ -113,7 +113,7 @@ export function createMotionFsm(o = {}) {
   const clearTimer = typeof o.clearTimeout === 'function' ? o.clearTimeout : clearTimeout;
 
   let phase = o.initialPhase || P.COVER_IDLE, prePause = P.DESK_READY_MOVE0;
-  let expPaused = false, drwPaused = false, drawer = null, pauseEnd = 0, foldStart = -1, foldEnd = 0;
+  let expPaused = false, drwPaused = false, drawer = null, pauseEnd = 0;
   let hStage = 0, h3Arm = 0, solved = false, vStart = -1, vStamp = false, vFlip = false, vShear = false, vClip = null, ksGuard = 0;
   let sel = Number.isInteger(o.selectedCell) ? o.selectedCell : -1, selSrc = o.selectionSource === S.AUTO ? S.AUTO : S.USER;
   let inStyle = STYLE_SET.has(o.inputStyle) ? o.inputStyle : I.SMART, dfLock = 0, pencil = Boolean(o.pencilMode);
@@ -124,7 +124,7 @@ export function createMotionFsm(o = {}) {
   let scrubActive = false, lastWallMs = Number(readWallNow()) || 0, lastRigClockMs = rig.animClockMs;
   let inputClockMs = hasCustomWallNow ? lastWallMs : rig.animClockMs;
 
-  const coverBuf = [], aLog = [];
+  const aLog = [];
   const bGrid = new Uint8Array(CELL_COUNT), bGiv = new Uint8Array(CELL_COUNT);
   const cst = new Uint8Array(CELL_COUNT), cUntil = new Float64Array(CELL_COUNT);
   const bPtr = { active: false, id: null, type: 'touch', sx: 0, sy: 0, sCell: -1, lCell: -1, glide: false, cancel: false, hitA: false, dismissedConflict: false, wasUserSelected: false };
@@ -263,7 +263,6 @@ export function createMotionFsm(o = {}) {
       if (cst[i] === C.ERASING || cst[i] === C.BULK_MUTATION_FOLD) { cst[i] = C.IDLE_EMPTY; cUntil[i] = 0; }
       else if (cst[i] === C.GIVEN_REFUSE_DETENT || cst[i] === C.GIVEN_BENIGN_SELECT) { cst[i] = C.SETTLED_GIVEN; cUntil[i] = 0; }
     }
-    if (phase === P.FOLD_OPENING) { foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0); }
     if (cv?.flushToSettled) cv.flushToSettled();
     else if (dirty.length > 0) cv?.repaintCells?.(dirty);
     uim?.flushUiMotion?.(reason);
@@ -273,7 +272,7 @@ export function createMotionFsm(o = {}) {
   function abortAllPools(reason = 'reset') {
     clearPool(sPool); clearPool(nPool);
     resetOv(); resetLastTap(); clearLpTimer();
-    coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = streak = dfLock = 0;
+    pauseEnd = hStage = h3Arm = ksGuard = streak = dfLock = 0;
     pencil = false;
     solved = vStamp = vFlip = vShear = expPaused = drwPaused = false;
     vStart = -1; vClip = drawer = null; lastStrokeMs = -Infinity;
@@ -291,7 +290,7 @@ export function createMotionFsm(o = {}) {
     if (isSolved) {
       clearPool(sPool); clearPool(nPool);
       resetOv(); resetLastTap(); clearLpTimer();
-      coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = 0;
+      pauseEnd = hStage = h3Arm = ksGuard = 0;
       for (let i = 0; i < CELL_COUNT; i++) {
         if (cst[i] === C.ERASING || cst[i] === C.BULK_MUTATION_FOLD) cst[i] = C.IDLE_EMPTY;
         else if (cst[i] === C.GIVEN_REFUSE_DETENT || cst[i] === C.GIVEN_BENIGN_SELECT) cst[i] = C.SETTLED_GIVEN;
@@ -338,22 +337,17 @@ export function createMotionFsm(o = {}) {
     return { priority: CP.L0_SYSTEM_BARRIER, reason, flushed: res.flushedCells };
   }
 
-  function openDesk() {
+  function openDesk(st = readBoard()) {
     if (phase !== P.COVER_IDLE) return { ok: false, phase };
     foldSfx('cover_open');
-    if (rig.reducedMotion) { foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0); return ok({ phase, immediate: true }); }
-    foldStart = now(); foldEnd = foldStart + T.coverFoldMs; setPhase(P.FOLD_OPENING);
-    return ok({ phase, foldEndMs: foldEnd });
+    setPhase(st.firstMoveArmed ? P.DESK_ACTIVE : P.DESK_READY_MOVE0);
+    return ok({ phase, immediate: true });
   }
 
-  function bufferOrExecuteCoverInput(fn) {
-    if (phase !== P.FOLD_OPENING) return { buffered: false, result: fn() };
-    if (now() - foldStart <= T.coverBufferMs) { coverBuf.push(fn); return { buffered: true, queueLen: coverBuf.length }; }
-    setPhase(P.DESK_READY_MOVE0);
-    return { buffered: false, result: fn() };
+  function markFirstMoveArmed() {
+    uim?.endCoverFold?.();
+    if (phase === P.DESK_READY_MOVE0) setPhase(P.DESK_ACTIVE);
   }
-
-  function markFirstMoveArmed() { if (phase === P.DESK_READY_MOVE0) setPhase(P.DESK_ACTIVE); }
 
   function pause({ instant = false } = {}) {
     if (solved && inVic()) return runSystemBarrier('pause');
@@ -694,10 +688,6 @@ export function createMotionFsm(o = {}) {
 
   function evalClock(opts = {}) {
     const t = now(), it = inputNowMs();
-    if (phase === P.FOLD_OPENING && t >= foldEnd) {
-      foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0);
-      for (const fn of coverBuf.splice(0)) fn();
-    }
     drainPool(sPool, sSettled, null, false);
     drainPool(nPool, nSettled, null, false);
     for (let i = 0; i < CELL_COUNT; i++) {
@@ -747,7 +737,7 @@ export function createMotionFsm(o = {}) {
 
   function isIdle() {
     const t = now();
-    if (phase === P.FOLD_OPENING || inVic() || (phase === P.PAUSED_CURTAIN && pauseEnd > t)) return false;
+    if (inVic() || (phase === P.PAUSED_CURTAIN && pauseEnd > t)) return false;
     if (hand.mode !== H.HAND_HIDDEN || activeCount(sPool) > 0 || activeCount(nPool) > 0) return false;
     if (ov.rung4Active || ov.bulkSettleUntilMs > t || ov.sweepUntilMs > t || ov.conflictUntilMs > t || ov.proofreadUntilMs > t || ov.digitRetireUntilMs > t || ov.veinResonanceUntilMs > t) return false;
     for (let i = 0; i < CELL_COUNT; i++) if (cUntil[i] > t) return false;
@@ -1088,7 +1078,7 @@ export function createMotionFsm(o = {}) {
   }
 
   return {
-    openDesk, bufferOrExecuteCoverInput, markFirstMoveArmed, pause, resume, openDrawer, closeDrawer,
+    openDesk, markFirstMoveArmed, pause, resume, openDrawer, closeDrawer,
     openHintInspect, collapseHintToLivePad, dismissHint, requestApplyHintStage3,
     syncBoardActors, hydrateSolvedState, runSystemBarrier, flushToSettled, abortAllPools,
     commitDigitStroke, commitNoteToggle, commitNoteClear, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,

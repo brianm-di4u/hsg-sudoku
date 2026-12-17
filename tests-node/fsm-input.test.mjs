@@ -414,16 +414,13 @@ test('W4-S2-01: L0 System Barriers, Victory-Pause anti-soft-lock, drawerAutoPaus
     onAnnounce: spies.onAnnounce,
   });
 
-  // 1. Cover fold 200 ms + <= 220 ms input buffer replays queued input on settle
-  assert.equal(fsm.openDesk().phase, DESK_PHASES.FOLD_OPENING);
-  let bufferedRan = false;
+  // A cosmetic fold cannot buffer input or rewrite a committed phase.
+  assert.equal(fsm.openDesk().phase, DESK_PHASES.DESK_READY_MOVE0);
   rig.animClockMs = 80;
-  const bufRes = fsm.bufferOrExecuteCoverInput(() => { bufferedRan = true; });
-  assert.equal(bufRes.buffered, true);
-  assert.equal(bufferedRan, false);
+  fsm.markFirstMoveArmed();
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_ACTIVE);
   fsm.animAt(200);
-  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_READY_MOVE0);
-  assert.equal(bufferedRan, true, 'Buffered input during Cover fold replays cleanly on settle');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_ACTIVE);
 
   // 2. Live matchMedia('(prefers-reduced-motion: reduce)') listener + Pressroom override (System | Reduced | Full)
   fsm.attachMediaListeners(envModern);

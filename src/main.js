@@ -429,7 +429,7 @@ function enterDesk(o = {}) {
   fsm.syncBoardActors(st);
   if (st.selectedCell >= 0) fsm.setAutoFocus(st.selectedCell);
   cAL(false); eCL();
-  const r = fsm.openDesk();
+  const r = fsm.openDesk(st);
   if (!syncSolvedSlotState(st)) {
     scr = 'desk';
     if (o.instant !== false) fsm.flushToSettled('openDesk');

@@ -268,6 +268,7 @@ html[data-woodcut-invert="true"] .woodcut-img{filter:url(#hsg-night-woodcut)}
 /* Active Desk, Folio, Header & Ribbons */
 .broadsheet-desk{flex:1 0 auto;align-items:center}
 .desk-folio{position:relative;background-color:var(--bg)}
+.desk-folio::after{content:"";position:absolute;inset:0 0 auto;height:6px;z-index:9;pointer-events:none;background:linear-gradient(var(--f1),var(--bg) 60%,var(--f2));transform-origin:top;transform:scaleY(var(--fold,0))}
 .desk-top-bar{position:relative;z-index:10;background:transparent;justify-content:flex-end;flex:0 0 auto}
 .desktop-masthead-band{display:none;align-items:center;justify-content:space-between;gap:10px;height:50px;padding:19px 2px 4px;font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--inm);border-bottom:1.5px double var(--br)}
 .desktop-nameplate{font-family:var(--font-masthead);font-size:24px;font-weight:700;color:var(--ink);letter-spacing:.005em;line-height:1;text-transform:none}

@@ -124,6 +124,11 @@ export function createUiMotion(o = {}) {
     return { tracked: true, id, complete() { const x = pm.get(id); if (x) { cT(x.tm); pm.delete(id); } } };
   }
 
+  function endCoverFold() {
+    cs.a = false;
+    el.cover?.style.removeProperty('--fold');
+  }
+
   function startCoverFold(t0 = rig.animClockMs) {
     if (rig.reducedMotion) { cs.a = false; return { immediate: true }; }
     cs.a = true; cs.t0 = t0; scrubAt(t0);
@@ -193,8 +198,8 @@ export function createUiMotion(o = {}) {
     const t = Math.max(0, +clockMs || 0);
     if (cs.a) {
       const cp = evalCoverFoldPose(t - cs.t0, rig.reducedMotion);
-      if (el.cover) { el.cover.style.transform = cp.done ? '' : `translate3d(0,${cp.translateY.toFixed(2)}px,0)`; el.cover.style.opacity = cp.done ? '' : `${cp.opacity}`; }
-      if (cp.done) cs.a = false;
+      if (cp.done) endCoverFold();
+      else el.cover?.style.setProperty('--fold', cp.opacity);
     }
     if (ps.a) {
       const pp = evalPauseCurtainPose(t - ps.t0, rig.reducedMotion, ps.i);
@@ -218,8 +223,8 @@ export function createUiMotion(o = {}) {
   }
 
   function flushUiMotion(reason = 'barrier') {
-    fCnt += 1; lFR = reason; clrPm(); cs.a = ps.a = false; clrPc();
-    if (el.cover) { el.cover.style.transform = ''; el.cover.style.opacity = ''; }
+    fCnt += 1; lFR = reason; clrPm(); ps.a = false; clrPc();
+    endCoverFold();
     if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; el.pauseCurtain.style.opacity = '1'; }
     if (reason === 'newGame' || reason === 'editionSwitch' || reason === 'setState' || reason === 'dispose') {
       clrWa(); Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
@@ -257,7 +262,7 @@ export function createUiMotion(o = {}) {
   const getState = () => ({ idle: isIdle(), coverActive: cs.a, pauseActive: ps.a, pullChainActive: pc.a, victoryActive: vs.a, pendingMicroCount: pm.size, flushCount: fCnt, lastFlushReason: lFR, victoryPose: vs.lp, victoryFlip: vs.lf });
 
   return {
-    bindElements, applyRootMotionAttrs, trackMicroTransition, startCoverFold, startPauseCurtain,
+    bindElements, applyRootMotionAttrs, trackMicroTransition, startCoverFold, endCoverFold, startPauseCurtain,
     triggerPullChainTug, startVictoryCeremony,
     setVictoryRects(sr, tr) { if (sr) vs.sr = sr; if (tr) vs.tr = tr; },
     scrubAt, flushUiMotion, isIdle, getVictoryFlipState, getState,

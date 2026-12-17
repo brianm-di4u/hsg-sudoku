@@ -609,7 +609,7 @@ export function createBroadsheetUi(deps = {}) {
   }
 
   uim?.bindElements?.({
-    cover: G('front-cover'), pauseCurtain: G('pause-curtain'), flipStamp: G('victory-flip-stamp'),
+    cover: doc.querySelector('.desk-folio'), pauseCurtain: G('pause-curtain'), flipStamp: G('victory-flip-stamp'),
     ribbonStamp: G('solved-ribbon-stamp'), solvedRibbon: G('solved-ribbon'), activeHeader: G('active-header-bar'),
     deskControls: dc, keepsakeTray: G('keepsake-tray'), beat2Card: G('keepsake-clipping-btn'),
     beat3Row: G('keepsake-beat3-row'), lampIcons: Array.from(QA(doc, '.lamp-icon')),
