@@ -45,6 +45,12 @@ export const tests = [{
               box.append(copy);
               row.append(box);
             }
+            // The peer wash can change the shared cell edge. Compare
+            // the central slot for a moving five, the whole interior for hints.
+            if (!hint) {
+              const pad=Math.round(c*0.75);
+              return copy.getContext('2d').getImageData(pad,pad,2*(c-pad),2*(c-pad)).data.join(',');
+            }
             return copy.toDataURL();
           }
           const empty=frame(single,0);
@@ -63,11 +69,12 @@ export const tests = [{
           rig.pureNewsprint=false;
           const undo=frame(null,125);
           const whole=frame(null,250,'settled');
+          const retained=frame({...elimination,overlayNotes:elimination.overlayNotes.map(o=>({...o,eliminatedMask:0}))},250);
           const settled=frame(single,250,'explained');
           const slash=frame(elimination,250,'elimination');
           out.push({mode,c,live:live===empty,settled:settled===empty,returned:back===open,
             peer:blocked!==open,pure:pure===pureOpen && pure!==blocked,undo:undo===open,travel:whole!==open,
-            elimination:slash!==settled && slash!==whole,stored:manualNotes[cell]===346});
+            elimination:slash!==settled && slash!==retained,stored:manualNotes[cell]===346});
           engine.dispose();
         }
         return out;
