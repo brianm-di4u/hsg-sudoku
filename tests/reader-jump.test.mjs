@@ -30,4 +30,4 @@ export const tests = [{
       t.equal((await t.state()).readClippings,[1],'only earned story read');
     }
   },
-}]);
+}];
