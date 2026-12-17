@@ -1173,13 +1173,15 @@ export function createGameState(options = {}) {
           if (bake.length) { bakedNoteCells = bake.length; pushUndo(s, { k: 'b', ch: bake }); refreshClean(s); }
           if (!s.firstMoveArmed && s.moveCount === 0 && s.cleanInkEligible && !s.restarted && !s.autoCheckUsed && !save.attemptFlags[s.puzzleInstanceId]?.everAssisted) s.pureNewsprintEligible = true;
         }
-      } else { s.pureNewsprintEligible = false; cancelPendingAction(PURE_PENDING_KINDS); }
+      } else s.pureNewsprintEligible = false;
+      if (nextPN !== prevPN) cancelPendingAction(PURE_PENDING_KINDS);
     } else if (ruleKey === 'autoCheck') {
       const nextAC = Boolean(value);
       s.rules.autoCheck = nextAC;
       if (nextAC) { s.rules.pureNewsprint = false; s.pureNewsprintEligible = false; cancelPendingAction(PURE_PENDING_KINDS); }
       syncAutoCheckErrors(s, save.activeSlotIndex, { clearWhenOff: true });
     } else if (ruleKey === 'relaxed') {
+      if (Boolean(value) !== isSlotRelaxed(s)) cancelPendingAction(PURE_PENDING_KINDS);
       if (value) { stopTimer(); s.rules.relaxed = true; s.relaxedTouched = true; }
       else if (!s.firstMoveArmed && s.moveCount === 0) { s.rules.relaxed = false; s.relaxedTouched = false; startTimer(); }
       else locked = true;

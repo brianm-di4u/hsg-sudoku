@@ -1623,6 +1623,11 @@ export function createBroadsheetUi(deps = {}) {
   }
   on(go, 'click', (e) => { if (e.detail === 0 && !fsm.shouldIgnoreSyntheticClick()) { const cB = e.target.closest?.('.grid-cell'); if (cB) actKbd(+cB.dataset.cell); } });
 
+  // Pointer-up swaps the compact tray under the finger. Suppress the
+  // compatibility mouse click that would hit the new panel (or its close key).
+  on(dc, 'touchstart', (e) => {
+    if (e.cancelable && e.target.closest('[data-ctrl=hint],[data-ctrl=proofread]')) e.preventDefault();
+  });
   on(dc, 'pointerdown', (e) => {
     if (e.button > 0) return;
     const b = e.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;

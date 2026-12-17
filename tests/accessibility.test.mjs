@@ -230,6 +230,9 @@ export const tests = [
       await t.page.keyboard.press('NumpadSubtract');
       t.equal((await t.state()).manualNotes[fixtures.emptyCell], 0, 'Arrows+Numpad NumpadSubtract runs Undo');
       await t.page.keyboard.press('NumpadDivide');
+      t.expect((await t.state()).pendingConfirmation?.message.includes('Clean Ink'), 'Divide asks before spending');
+      await t.page.keyboard.press('Shift+Tab');
+      await t.page.keyboard.press('Enter');
       t.equal((await t.state()).consultDock.kind, 'HINT_A', 'Arrows+Numpad NumpadDivide triggers Smart Hint');
       // 3rd hint press caps at Stage 2 (never auto-applies Stage 3)
       await t.page.keyboard.press('NumpadDivide');
