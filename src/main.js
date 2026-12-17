@@ -807,7 +807,9 @@ function goScene(name = 'cover') {
   scr = nx; const ph = SN().deskPhase;
   if (nx === 'desk' || nx === 'paused') {
     if (ph === DP.COVER_IDLE) { gs.enterDesk(); fsm.openDesk(); fsm.flushToSettled('scene'); }
-    if (nx === 'paused') ACTS.pause({ instant: true }); else if (ph === DP.PAUSED_CURTAIN) ACTS.resume();
+    if (!syncSolvedSlotState()) {
+      if (nx === 'paused') ACTS.pause({ instant: true }); else if (ph === DP.PAUSED_CURTAIN) ACTS.resume();
+    }
   } else if (nx === 'settings' || nx === 'scrapbook' || nx === 'editions') {
     if (ph === DP.COVER_IDLE) { fsm.openDesk(); fsm.flushToSettled('scene'); }
     oDF(nx === 'scrapbook' ? 'scrapbook' : (nx === 'editions' ? 'editions' : 'pressroom'));
