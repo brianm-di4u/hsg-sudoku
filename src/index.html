@@ -69,7 +69,7 @@
 </div>
 
 <div class="cover-col-actions">
-<button id="cover-primary-cta" type="button" class="btn-primary cover-cta" data-act="startPrimary"><span id="cover-cta-label">Start Here · Today's Easy Classic</span></button>
+<button id="cover-primary-cta" type="button" class="btn-primary cover-cta" data-act="startPrimary" aria-describedby="cover-defaults"><span id="cover-cta-label">Start Here · Today's Easy Classic</span></button>
 <div id="cover-confirm-slip" class="inline-slip slip-danger" hidden>
 <p id="cover-confirm-text" class="slip-text"></p>
 <div class="slip-actions"><button id="cover-confirm-keep" type="button" class="keycap keycap-sm" data-act="cancelPending">Keep Draft</button><button id="cover-confirm-go" type="button" class="keycap keycap-sm keycap-danger" data-act="confirmPending">Replace Draft</button></div>
@@ -78,7 +78,8 @@
 <button id="cover-bypass-featured" type="button" class="keycap keycap-quiet cover-bypass-btn" data-act="startFeatured">Today's Featured</button>
 <button id="cover-bypass-vein" type="button" class="keycap keycap-quiet cover-bypass-btn" data-act="startVein"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="cover-bypass-vein-label">Thermal Vein</span></button>
 </div>
-<div id="cover-chips" class="cover-chips" role="group" aria-label="Desk options before first move">
+<p class="cover-pure-caption" id="cover-defaults"></p>
+<div id="cover-chips" class="cover-chips" role="group" aria-labelledby="cover-defaults">
 <button id="chip-relaxed" type="button" class="keycap cover-chip" aria-pressed="false" aria-label="Relaxed (Untimed)" data-act="togglePref" data-arg="relaxedDefault"><svg class="icon" aria-hidden="true"><use href="#ic-relaxed"/></svg><span class="chip-label-full" aria-hidden="true">Relaxed (Untimed)</span><span class="chip-label-short" aria-hidden="true">Relaxed</span></button>
 <button id="chip-pure" type="button" class="keycap cover-chip" aria-pressed="false" aria-label="Pure Newsprint" data-act="togglePref" data-arg="pureNewsprint" hidden><svg class="icon" aria-hidden="true"><use href="#ic-newsprint"/></svg><span class="chip-label-full" aria-hidden="true">Pure Newsprint</span><span class="chip-label-short" aria-hidden="true">Pure</span></button>
 <button id="chip-night" type="button" class="keycap cover-chip" aria-pressed="false" aria-label="Night Lamp" data-act="toggleTheme"><svg class="icon lamp-icon" aria-hidden="true"><use href="#ic-lamp"/></svg><span class="chip-label-full" aria-hidden="true">Night Lamp</span><span class="chip-label-short" aria-hidden="true">Night</span></button>
@@ -289,7 +290,7 @@
 <p id="editions-confirm-text" class="slip-text"></p>
 <div class="slip-actions"><button id="editions-confirm-keep" type="button" class="keycap keycap-sm" data-act="cancelPending">Keep Draft</button><button id="editions-confirm-go" type="button" class="keycap keycap-sm keycap-danger" data-act="confirmPending">Replace Draft</button></div>
 </div>
-<section class="drawer-section"><h3 class="section-heading">On Your Desk (3 Saved Editions)</h3><div id="editions-slots" class="slots-list"></div></section>
+<section class="drawer-section"><h3 class="section-heading">On Your Desk (3 Saved Editions)</h3><p class="field-hint" id="ed-defaults"></p><div id="editions-slots" class="slots-list"></div></section>
 <section class="drawer-section">
 <h3 class="section-heading">Puzzle Mode</h3>
 <div class="segmented-group" role="group" aria-label="Edition mode">

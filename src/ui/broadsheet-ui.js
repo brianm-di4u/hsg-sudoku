@@ -26,8 +26,19 @@ const abM = {};
 for (const b of M_ALPHA_BRIDGES) abM[b.id] = F({ label: `${b.label} Bridge`, cells: b.cells, lineKind: b.kind, lineIdx: b.unitIndex, caption: BCAP[b.id] || '' });
 export const ALPHA_BRIDGES = F(abM);
 
-const savedRules = s => (s.rules.relaxed ? 'Relaxed' : 'Timed') + ' · ' +
-  (s.rules.pureNewsprint ? 'Pure Newsprint' : s.rules.autoCheck ? 'Auto-Check' : 'Standard');
+function issueRules(st, slot) {
+  const p = st.prefs || {}, rules = slot?.rules || p;
+  return [
+    (slot ? rules.relaxed : p.relaxedDefault) ? 'Relaxed' : 'Timed',
+    rules.pureNewsprint ? 'Pure Newsprint' : rules.autoCheck ? 'Auto-Check' : 'Standard',
+    p.conflictFirst ? 'Conflict-First' : 'Quiet',
+  ].join(' · ');
+}
+
+function retained(st, action) {
+  if (action.kind === 'intro') return st.slots?.[2]?.isIntroSeed && st.slots[2];
+  if (action.kind === 'daily') return st.slots?.find(s => s?.dateKey === st.todayDateKey && s?.mode === action.mode && s.tier === action.tier);
+}
 
 export function findUnfinishedDraftSlot(st) {
   const sl = st?.slots; if (!Array.isArray(sl)) return null;
@@ -76,8 +87,15 @@ function lastMode(st) {
 }
 
 export function resolveCoverPrimaryAction(st) {
+  const action = coverChoice(st);
+  const slot = action.kind === 'continue_slot' ? st.slots[action.slotIndex] : retained(st, action);
+  if (slot) action.label += ' · ' + issueRules(st, slot);
+  return action;
+}
+
+function coverChoice(st) {
   const dr = findUnfinishedDraftSlot(st);
-  if (dr) return { kind: 'continue_slot', slotIndex: dr.index, mode: dr.slot.mode, tier: dr.slot.tier, label: `Continue · ${dr.slot.label} (${dr.slot.filledCount}/81) · ${savedRules(dr.slot)}` };
+  if (dr) return { kind: 'continue_slot', slotIndex: dr.index, mode: dr.slot.mode, tier: dr.slot.tier, label: `Continue · ${dr.slot.label} (${dr.slot.filledCount}/81)` };
   const tot = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   const vS = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
   if (tot === 0) return { kind: 'daily', mode: 'classic', tier: 'easy', label: "Start Here · Today's Easy Classic" };
@@ -112,8 +130,8 @@ function pkByp(st, m, ex, opt = false) {
   return cSig(fr) !== ex ? fr : null;
 }
 
-export function resolveCoverBypassActions(st) {
-  const pr = resolveCoverPrimaryAction(st), pS = cSig(pr);
+export function resolveCoverBypassActions(st, pr = resolveCoverPrimaryAction(st)) {
+  const pS = cSig(pr);
   const tot = (st.ledgers?.classic?.totalSolves || 0) + (st.ledgers?.vein?.totalSolves || 0);
   const vS = st.ledgers?.vein?.veinSolves || st.ledgers?.vein?.totalSolves || 0;
   const ft = getFeaturedTierForDate(st.todayDateKey), cP = pickDailyTierForPlayer(st, 'classic'), vP = pickDailyTierForPlayer(st, 'vein');
@@ -868,7 +886,7 @@ export function createBroadsheetUi(deps = {}) {
   };
 
   function renderCover(st) {
-    const pr = resolveCoverPrimaryAction(st), bp = resolveCoverBypassActions(st), alm = getAlmanacIssueMeta(st.todayDateKey);
+    const pr = resolveCoverPrimaryAction(st), bp = resolveCoverBypassActions(st, pr), alm = getAlmanacIssueMeta(st.todayDateKey);
     const vw = cm?.viewportWidth || win?.innerWidth || 1280, iLC = cm?.breakpoint === BP.MOBILE_LANDSCAPE;
     const nbDate = String(alm.shortDate || '').replace(/\s+/g, '\u00A0'), nbIss = String(alm.issueLabel || '').replace(/\s+/g, '\u00A0');
     const nbEar = String(alm.earLine || '').replace(/(\b[A-Z][a-z]{2})\s+(\d+)/, '$1\u00A0$2');
@@ -877,6 +895,13 @@ export function createBroadsheetUi(deps = {}) {
     T('cover-cta-label', pr.label);
     const bRow = G('cover-bypass-row'), b1 = G('cover-bypass-featured'), b2 = G('cover-bypass-vein');
     H('cover-bypass-featured', !bp.slot1); H('cover-bypass-vein', !bp.slot2);
+    for (const action of [bp.slot1, bp.slot2]) {
+      const slot = action && retained(st, action);
+      if (slot) action.label += ' · ' + issueRules(st, slot);
+    }
+    const defaults = issueRules(st);
+    const differs = st.slots.some(s => s && !s.solved && issueRules(st, s) !== defaults);
+    T('cover-defaults', 'New issues: ' + defaults + (differs ? '. Open the saved issue → Menu → Desk Settings → Apply to This Issue.' : ''));
     if (bp.slot1) T('cover-bypass-featured', bp.slot1.label);
     if (bp.slot2) {
       T('cover-bypass-vein-label', bp.slot2.label);
@@ -1189,12 +1214,13 @@ export function createBroadsheetUi(deps = {}) {
     P(G('ed-mode-classic'), !iV); P(G('ed-mode-vein'), iV);
     T('ed-vein-summary', iV ? '9 chamfered sage squares form one extra 1–9 group' : 'Pure 9×9 logic — every row, column, and 3×3 box holds 1–9');
     const sE = G('editions-slots');
+    T('ed-defaults', 'New issues: ' + issueRules(st));
     if (sE) {
       sE.textContent = '';
       ['Desk Edition 1 · Classic', 'Desk Edition 2 · Thermal Vein', 'Desk Edition 3 · Free / Primer'].forEach((fb, i) => {
         const s = st.slots?.[i], b = E('button', 'keycap slot-btn'), mt = E('span', 'slot-meta');
         b.type = 'button'; b.disabled = !s; P(b, st.activeSlotIndex === i);
-        mt.append(E('span', 'slot-title', s ? s.label : fb), E('span', 'slot-sub tabular', s ? (s.solved ? 'Solved · 81/81' : `${s.filledCount}/81 · ${savedRules(s)}${s.isStaleDate ? ' · Prior day' : ''}`) : 'Available'));
+        mt.append(E('span', 'slot-title', s ? s.label : fb), E('span', 'slot-sub tabular', s ? (`${s.solved ? 'Solved · ' : ''}${s.filledCount}/81 · ${issueRules(st, s)}${s.isStaleDate ? ' · Prior day' : ''}`) : 'Available'));
         b.append(mt); b.addEventListener('click', () => { if (s) { uKcp('editions_slot'); act.switchSlot?.(i); } }); sE.append(b);
       });
     }
