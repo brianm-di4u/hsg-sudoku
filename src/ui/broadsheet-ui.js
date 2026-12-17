@@ -1677,6 +1677,11 @@ export function createBroadsheetUi(deps = {}) {
 
   // Pointer-up swaps the compact tray under the finger. Suppress the
   // compatibility mouse click that would hit the new panel (or its close key).
+  // A different contact can solve before this finger lifts. Cancel its native
+  // mousedown too, or it can move focus off the clipping without a click.
+  for (const surface of [dc, go]) on(surface, 'touchend', e => {
+    if (e.cancelable && fsm.getSnapshot().solvedCommitted) e.preventDefault();
+  });
   on(dc, 'touchstart', (e) => {
     if (e.cancelable && e.target.closest('[data-ctrl=hint],[data-ctrl=proofread]')) e.preventDefault();
   });
