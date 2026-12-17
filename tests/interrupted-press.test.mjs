@@ -74,7 +74,9 @@ export const tests=['resize','system','blur'].map(kind=>({
         await p.click('#btn-close-pressroom');
         t.equal((await t.state()).audioState.musicState,'S4_EDITION_RESOLVED','return');
         await t.game('newGame',{mode:'vein',tier:'easy',dateKey:'2026-12-13'});
-        t.equal((await t.state()).audioState.musicState,'S1_OPENING_BREEZE','new desk');
+        const next=await t.state();
+        t.expect(next.givens.filter(Boolean).length>81*.25 && !next.solved,'fresh Vein above opening threshold');
+        t.equal(next.audioState.musicState,'S2_DEEP_FOCUS','new desk');
       }
     }
   },
