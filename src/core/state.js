@@ -254,7 +254,7 @@ export function createGameState(options = {}) {
     f.updatedAt = nowFn();
   }
 
-  function syncAutoCheckErrors(s = getActiveSlot(), si = save.activeSlotIndex, { markIfActive = false, clearWhenOff = false } = {}) {
+  function syncAutoCheckErrors(s = getActiveSlot(), si = save.activeSlotIndex, { clearWhenOff = false } = {}) {
     const rules = getActiveRules(s);
     if (!rules.autoCheck || rules.pureNewsprint) {
       if (clearWhenOff) {
@@ -271,8 +271,12 @@ export function createGameState(options = {}) {
     for (let i = 0; i < N; i++) if (!rt.givens[i] && (s.grid[i] | 0)) { hasDigit = true; break; }
     if (!hasDigit) return false;
     const sol = readSol(si, 'auto_check');
-    if (markIfActive) { markAssisted(s); s.autoCheckUsed = true; }
-    for (let i = 0; i < N; i++) if (!rt.givens[i] && (s.grid[i] | 0) && s.grid[i] !== sol[i]) { ui.proofreadErrors[i] = 1; s.boxEvents[BC[i]] = 2; s.autoCheckUsed = true; }
+    markAssisted(s);
+    s.autoCheckUsed = true;
+    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i]) {
+      s.boxEvents[BC[i]] = 2;
+      if (s.grid[i] !== sol[i]) ui.proofreadErrors[i] = 1;
+    }
     return true;
   }
 
@@ -545,7 +549,7 @@ export function createGameState(options = {}) {
     ui.screen = save.slots[si].solved ? 'solved' : 'desk';
     resetUi(false, false);
     syncRig();
-    syncAutoCheckErrors(save.slots[si], si, { markIfActive: true, clearWhenOff: true });
+    syncAutoCheckErrors(save.slots[si], si, { clearWhenOff: true });
     startTimer();
     persistNow();
     return { ok: true, slotIndex: si, slot: save.slots[si] };
@@ -753,7 +757,8 @@ export function createGameState(options = {}) {
       const sol = readSol(save.activeSlotIndex, 'auto_check');
       markAssisted(s);
       s.autoCheckUsed = true;
-      if (digit !== sol[cell]) { ui.proofreadErrors[cell] = 1; s.boxEvents[BC[cell]] = 2; }
+      s.boxEvents[BC[cell]] = 2;
+      if (digit !== sol[cell]) ui.proofreadErrors[cell] = 1;
     }
     refreshClean(s);
     const post = evalPost(s, pre, true);
@@ -1134,7 +1139,7 @@ export function createGameState(options = {}) {
       const nextAC = Boolean(value);
       s.rules.autoCheck = nextAC;
       if (nextAC) { s.rules.pureNewsprint = false; s.pureNewsprintEligible = false; cancelPendingAction(PURE_PENDING_KINDS); }
-      syncAutoCheckErrors(s, save.activeSlotIndex, { markIfActive: nextAC, clearWhenOff: true });
+      syncAutoCheckErrors(s, save.activeSlotIndex, { clearWhenOff: true });
     } else if (ruleKey === 'relaxed') {
       if (value) { stopTimer(); s.rules.relaxed = true; s.relaxedTouched = true; }
       else if (!s.firstMoveArmed && s.moveCount === 0) { s.rules.relaxed = false; s.relaxedTouched = false; startTimer(); }
@@ -1234,7 +1239,7 @@ export function createGameState(options = {}) {
     }
     if (res?.doc) {
       save = res.doc; syncLiveStreaks(); syncRig();
-      syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
+      syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { clearWhenOff: true });
     }
     return res;
   }
@@ -1255,7 +1260,7 @@ export function createGameState(options = {}) {
     } else {
       save = nextDoc; syncLiveStreaks(); syncRig();
     }
-    syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
+    syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { clearWhenOff: true });
     return { ok: true, choice, adopted: choice === 'load_latest' };
   }
 
