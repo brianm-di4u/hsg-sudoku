@@ -117,7 +117,7 @@ export function createMotionFsm(o = {}) {
   let hStage = 0, h3Arm = 0, solved = false, vStart = -1, vStamp = false, vFlip = false, vShear = false, vClip = null, ksGuard = 0;
   let sel = Number.isInteger(o.selectedCell) ? o.selectedCell : -1, selSrc = o.selectionSource === S.AUTO ? S.AUTO : S.USER;
   let inStyle = STYLE_SET.has(o.inputStyle) ? o.inputStyle : I.SMART, dfLock = 0, pencil = Boolean(o.pencilMode);
-  let bMode = o.mode || 'classic', depCtrl = null, lastTouchMs = -Infinity, lpTimer = null;
+  let bMode = o.mode || 'classic', depCtrl = null, echo = {}, lpTimer = null;
   let passivePencil = Boolean(o.showPassivePencil);
   let seq = 0, lastStrokeMs = -Infinity, streak = 0, lastNavMs = -Infinity, lastUndoMs = -Infinity;
   let muteLive = false, govIgnored = false, osRm = Boolean(o.osPrefersReduced), unsubMedia = null;
@@ -1005,7 +1005,7 @@ export function createMotionFsm(o = {}) {
     const glide = bPtr.glide || Math.hypot(x - bPtr.sx, y - bPtr.sy) > slopFor(type);
     const meta = { collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict };
     clearBPtr();
-    if (type === 'touch') lastTouchMs = inputNowMs();
+    if (type === 'touch') echo.grid = { pointerId, target: sCell, time: inputNowMs() };
     if (cancel || (glide && dfLock > 0)) return ok({ cancelledBySlop: true, inscribed: false, ...meta });
     const hit = hitCell(cell, x, y, metrics), fin = hit >= 0 ? hit : (glide ? lCell : sCell);
     if (glide) {
@@ -1066,7 +1066,7 @@ export function createMotionFsm(o = {}) {
     if (!controlsPointerMove(point).ok) return ign;
     const { type, cid, d, cancel, lpFired } = cPtr;
     clearCPtr();
-    if (type === 'touch') lastTouchMs = inputNowMs();
+    if (type === 'touch') echo.tray = { pointerId: point.pointerId, target: d || cid, time: inputNowMs() };
     if (cancel) return ok({ cancelledBySlop: true, controlId: cid });
     if (lpFired) return lockRes(d, 'long_press', { mutatesBoard: false, armsClock: false });
     return cid === 'digit' ? tapDigitPad(d) : ok({ action: 'control_tap', controlId: cid });
@@ -1099,7 +1099,10 @@ export function createMotionFsm(o = {}) {
     setMotionPref, syncReducedMotion, attachMediaListeners, detachMediaListeners, adoptDocument,
     setAutoFocus, selectCell, setInputStyle, setDigitFirstLock, toggleDigitLock, togglePencilMode,
     executeDigitOnCell, tapDigitPad, getLongPressState, handleEscape,
-    shouldIgnoreSyntheticClick: () => (inputNowMs() - lastTouchMs) <= K.touchClickDedupMs,
+    shouldIgnoreSyntheticClick(event, lane, target) {
+      const tap = echo[lane];
+      return !!tap && event.pointerId === tap.pointerId && target === tap.target && inputNowMs() - tap.time <= K.touchClickDedupMs;
+    },
     boardPointerDown, boardPointerMove, boardPointerUp, boardPointerCancel,
     controlsPointerDown, controlsPointerMove, controlsPointerUp, controlsPointerCancel,
     getSnapshot: () => ({

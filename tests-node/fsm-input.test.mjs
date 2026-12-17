@@ -872,7 +872,10 @@ test('W6-S5-02: Independent two-thumb pointer ownership, 12px glide/cancel slop,
   assert.equal(cUp.action, 'place_digit');
   assert.equal(cUp.cell, 15);
   assert.equal(cUp.digit, 7);
-  assert.equal(fsm.shouldIgnoreSyntheticClick(), true, 'Touch pointerup deduplicates synthetic trailing click');
+  assert.equal(fsm.shouldIgnoreSyntheticClick({pointerId: 2}, 'tray', 8), false);
+  assert.equal(fsm.shouldIgnoreSyntheticClick({pointerId: 1}, 'grid', 15), true);
+  assert.equal(fsm.shouldIgnoreSyntheticClick({}, 'tray', 7), false);
+  assert.equal(fsm.shouldIgnoreSyntheticClick({pointerId: 2}, 'tray', 7), true, 'Touch pointerup deduplicates synthetic trailing click');
 
   // Isolated pointercancel: cancelling boardPointerId=3 leaves controlsPointerId=4 completely intact (and vice versa!)
   fsm.boardPointerDown({ pointerId: 3, cell: 20, pointerType: 'touch' });

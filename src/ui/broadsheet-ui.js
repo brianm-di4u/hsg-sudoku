@@ -354,7 +354,7 @@ export function resolveDeskKeyCommand(ev, ctx = {}) {
     return null;
   }
   if (sh && cd.startsWith('Numpad')) return null;
-  if (ctx.onGridCell && (k === 'Enter' || k === ' ')) return rp ? null : { type: 'grid_activate', key: k };
+  if (ctx.onGridCell && (k === 'Enter' || k === ' ')) return { type: 'grid_activate', key: k };
   const nC = /^Numpad([1-9])$/.exec(cd); if (nC) return { type: 'digit', digit: +nC[1], viaShift: false };
   const ar = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[k];
   if (ar) return { type: 'nav', dr: ar[0], dc: ar[1] };
@@ -1648,7 +1648,10 @@ export function createBroadsheetUi(deps = {}) {
     else { announce('polite', formatCellAriaLabel(c, st, (st.grid[c] | 0) > 0 ? 0 : gs.getVisibleNotes(c), hintSpot(st))); act.onBoardInteraction?.({ selectedCell: c }); }
     if (!fsm.getSnapshot().solvedCommitted) tryFocus(cells[c]);
   }
-  on(go, 'click', (e) => { if (e.detail === 0 && !fsm.shouldIgnoreSyntheticClick()) { const cB = e.target.closest?.('.grid-cell'); if (cB) actKbd(+cB.dataset.cell); } });
+  on(go, 'click', (e) => {
+    const cell = e.target.closest?.('.grid-cell');
+    if (cell && !e.detail && !fsm.shouldIgnoreSyntheticClick(e, 'grid', +cell.dataset.cell)) actKbd(+cell.dataset.cell);
+  });
 
   // Pointer-up swaps the compact tray under the finger. Suppress the
   // compatibility mouse click that would hit the new panel (or its close key).
@@ -1681,8 +1684,9 @@ export function createBroadsheetUi(deps = {}) {
   on(dc, 'pointercancel', (e) => { if (fsm.controlsPointerCancel({ pointerId: e.pointerId }).ok) render(); });
   on(win, 'blur', () => { aCR = null; stopHC(); });
   on(dc, 'click', (e) => {
-    if (dc.inert || e.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
+    if (dc.inert || e.detail !== 0) return;
     const b = e.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;
+    if (fsm.shouldIgnoreSyntheticClick(e, 'tray', +b.dataset.digit || b.dataset.ctrl)) return;
     if (b.dataset.ctrl === 'digit') act.onBoardInteraction?.(fsm.tapDigitPad(+b.dataset.digit)); else act.dispatchControl?.(b.dataset.ctrl);
   });
 
@@ -1722,6 +1726,7 @@ export function createBroadsheetUi(deps = {}) {
     if (!cmD) return;
     e.preventDefault();
     const tp = cmD.type;
+    if (e.repeat && ['digit', 'erase', 'grid_activate'].includes(tp)) return;
     if (dc.classList.contains('picking')) {
       closePicker();
       if (tp === 'escape') return void tryFocus(choose);
