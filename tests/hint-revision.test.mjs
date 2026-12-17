@@ -8,6 +8,8 @@ export const tests = ['hard', 'vein', 'later', 'same'].map(kind => ({
     const press = s => t.viewport === 'mobile' ? p.tap(s) : p.click(s);
     await t.game('newGame', easy);
     await press('[data-ctrl=hint]');
+    if ((await t.state()).pendingConfirmation) await press('#consult-actions button:first-child');
+    t.equal((await t.state()).consultDock.stage, 1, 'accepted nudge before explaining');
     await press('#consult-actions button:first-child');
     const old = await p.locator('#consult-actions button:first-child').elementHandle();
     t.equal((await t.state()).consultDock.hint.placements[0].digit, 9, 'explaining nine');
@@ -58,6 +60,8 @@ export const tests = ['hard', 'vein', 'later', 'same'].map(kind => ({
     const restored = await t.state();
     t.equal(restored.grid, loaded.grid, 'printed values survive reload or repair');
     await press('[data-ctrl=hint]');
+    if ((await t.state()).pendingConfirmation) await press('#consult-actions button:first-child');
+    t.equal((await t.state()).consultDock.stage, 1, 'accepted nudge before explaining');
     await press('#consult-actions button:first-child');
     t.equal((await t.state()).consultDock.stage, 2, 'fresh explanation');
   },

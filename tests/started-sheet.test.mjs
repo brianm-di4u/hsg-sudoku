@@ -23,6 +23,8 @@ export const tests = ['easy', 'hard', 'vein', 'free', 'primer'].map(kind => ({
     const cell = kind === 'hard' ? 1 : (await t.state()).grid.indexOf(0);
     if (consult) {
       await press('[data-ctrl=hint]');
+      t.equal((await t.state()).nudgesUsed, 0, 'choice before consultation');
+      await press('#consult-actions button:first-child');
       t.equal((await t.state()).nudgesUsed, 1, 'paid consultation');
     } else {
       if ((await t.state()).selectedCell !== cell) await press('.grid-cell[data-cell="' + cell + '"]');
