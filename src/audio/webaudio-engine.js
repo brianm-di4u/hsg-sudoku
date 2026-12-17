@@ -647,7 +647,7 @@ export function createWebAudioEngine(o0 = {}) {
       return { sfxVolume: sV, musicState: mSt, auditionFired: af };
     },
     applyTheme: apTh, setReducedMotion: setRm, setPureNewsprint: (v) => (pn = v == null ? null : !!v, ePn()),
-    updateGameContext({ phase: ph, stampContact, progress: pr = 0, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false, mode: md, idleMs: im } = {}) {
+    updateGameContext({ phase: ph, stampContact, progress: pr = 0, dominoFlowActive, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false, mode: md, idleMs: im } = {}) {
       if (pI !== undefined) pn = !!pI;
       if (md !== undefined) gMode = (md === 'vein' || md === 'thermal_vein' || md === true) ? 'vein' : 'classic';
       if (im !== undefined) gIdleMs = mx(0, Number(im) || 0);
@@ -662,7 +662,7 @@ export function createWebAudioEngine(o0 = {}) {
         return sms(S4, vAnt ? { rampMs: 20 } : undefined);
       }
       if (ph === 'PAUSED_CURTAIN') { prevHintActive = false; return mSt === S5b ? mSt : sms(S5a); }
-      const nx = !rx && !ePn() && cf === 0 && (pr >= .78 || ec <= 18) ? S3 : pr <= .25 ? S1 : S2;
+      const nx = dominoFlowActive ?? (!rx && !ePn() && cf === 0 && ec > 0 && ec <= 18) ? S3 : pr <= .25 ? S1 : S2;
       const nextHint = Boolean(ha), stateChanged = nx !== mSt, hintChanged = nextHint !== prevHintActive;
       sms(nx, { forceFilter: !stateChanged && hintChanged && !nextHint });
       if (nextHint && (stateChanged || hintChanged)) g?.setStateFilter(dbG(-3), 1600, 140);

@@ -166,11 +166,11 @@ const actRel = (st = S()) => Boolean(st.activeRules ? st.activeRules.relaxed : s
 
 function syncAu(st = S(), sn = SN()) {
   if (sn.activeDrawer || sn.deskPhase === DP.PAUSED_CURTAIN) return;
-  let emp = 0, cf = 0;
-  for (let i = 0; i < 81; i++) { if (!(st.grid[i] | 0)) emp++; if (st.conflicts[i]) cf++; }
+  const { placedCount = 0, filledCount = 0 } = st.slots[st.activeSlotIndex] || {};
   au.updateGameContext({
-    phase: sn.deskPhase, stampContact: sn.stampContact, mode: st.mode, progress: (81 - emp) / 81, emptyCells: emp, conflicts: cf,
-    relaxedMode: actRel(st), pureNewsprint: actPN(st), hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
+    phase: sn.deskPhase, stampContact: sn.stampContact, mode: st.mode,
+    progress: placedCount / (81 - filledCount + placedCount), dominoFlowActive: st.dominoFlowActive,
+    pureNewsprint: actPN(st), hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
   });
 }
 

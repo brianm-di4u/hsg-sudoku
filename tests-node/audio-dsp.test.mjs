@@ -1758,3 +1758,30 @@ test('Document adoption retires scheduled music, hydrates actual output gains an
   assert.ok(!engine.audioTrace().some(e => e.auditionTap || e.cueId === 'music_victory_tag'));
   engine.dispose();
 });
+
+test('Opening on all sheets and exact timed Flow boundary', async t => {
+  const bank = await import('../src/data/seeds-packed.js');
+  const { FakeAudioContext, instances } = createFakeAudioContextClass({initialState:'running'});
+  let tick;
+  const engine = createWebAudioEngine({AudioContext:FakeAudioContext,musicEnabled:true,setTimeout:fn=>tick=fn,clearTimeout:()=>{}});
+  t.after(()=>engine.dispose());
+  engine.unlock();
+  const sheets = [bank.decodeIntroAlphaSeed()];
+  for (const mode of bank.SEED_MODES) for (const tier of bank.SEED_TIERS)
+    for (let i=0;i<bank.getSeedCount(mode,tier);i++) sheets.push(bank.decodeBankSeed(mode,tier,i));
+  assert.equal(sheets.length,513);
+  const phase = opts => engine.updateGameContext({phase:'DESK_ACTIVE',...opts}).slice(0,2);
+  for (const sheet of sheets) {
+    const emptyCells = sheet.filter(v=>!v).length;
+    assert.equal(phase({progress:0,emptyCells}),'S1');
+  }
+  const ctx = instances[0];
+  ctx.currentTime = 1;
+  tick();
+  assert.ok(ctx.nodes.some(n=>n.kind==='oscillator' && n.startedAt>2));
+  for (const emptyCells of [19,18,1,0]) for (const pureNewsprint of [true,false])
+    for (const relaxedMode of [true,false]) for (const conflicts of [0,1]) {
+      const flow = !pureNewsprint && !relaxedMode && !conflicts && [18,1].includes(emptyCells);
+      assert.equal(phase({progress:.9,emptyCells,pureNewsprint,relaxedMode,conflicts}),flow?'S3':'S2');
+    }
+});
