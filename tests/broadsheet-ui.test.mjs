@@ -1067,21 +1067,20 @@ export const tests = [
 
 import { solveMvr } from '../src/core/transforms.js';
 
-tests.push({
-  name:'First Medium invitation survives dismissal on the painted Notes face',
-  initScript:()=>localStorage.clear(),
-  async run(t) {
-    const { page } = t;
-    if (t.viewport === 'mobile') await page.setViewportSize({width:320,height:568});
-    const act = (...args) => t.game('act',...args);
-    const button = page.locator('#desk-controls [data-ctrl="pencil"]');
-    const open = () => t.game('newGame',{mode:'classic',tier:'medium',dateKey:'2026-12-12'});
-    for (const theme of ['daylight','night_lamp']) for (const kind of ['art','plain','forced']) {
+for (const theme of ['daylight','night_lamp']) for (const kind of ['art','plain','forced']) {
+  tests.push({
+    name: `First Medium invitation survives dismissal on the Notes face, ${theme} ${kind}`,
+    url:'index.html?art='+(kind==='plain'?0:1),
+    initScript:()=>localStorage.clear(),
+    async run(t) {
+      const { page } = t;
+      if (t.viewport === 'mobile') await page.setViewportSize({width:320,height:568});
+      const act = (...args) => t.game('act',...args);
+      const button = page.locator('#desk-controls [data-ctrl="pencil"]');
+      const open = () => t.game('newGame',{mode:'classic',tier:'medium',dateKey:'2026-12-12'});
       const label = [t.viewport,theme,kind].join('-');
       await page.emulateMedia({forcedColors:kind==='forced'?'active':'none',colorScheme:theme==='daylight'?'light':'dark',
         reducedMotion:kind==='art'?'no-preference':'reduce'});
-      await page.goto(t.origin+'/index.html?art='+(kind==='plain'?0:1));
-      await page.waitForFunction(()=>!!window.__game);
       await act('setPrefs',{theme,inputStyle:'smart'});
       await open();
       await t.waitIdle();
@@ -1117,5 +1116,5 @@ tests.push({
       await t.waitIdle();
       await face('return',false,false);
     }
-  }
-});
+  });
+}
