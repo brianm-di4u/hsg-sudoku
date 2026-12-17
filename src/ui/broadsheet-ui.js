@@ -981,7 +981,7 @@ export function createBroadsheetUi(deps = {}) {
     if (dk.kind === 'HINT_A' && sn.deskPhase === DP.HINT_INSPECT_B && iTS) { dE.hidden = true; dE.dataset.dockState = 'HINT_B'; return; }
     if (pKind(st, 'hint_pure_newsprint')) {
       const c = st.pendingConfirmation;
-      return mnt('HINT_A', 'SMART HINT · PURE NEWSPRINT', c.message || 'Smart Hint forfeits Clean Ink & Pure Newsprint seals.', '', [
+      return mnt('HINT_A', st.pureNewsprintEligible ? 'SMART HINT · PURE NEWSPRINT' : 'SMART HINT', c.message || 'Smart Hint forfeits Clean Ink & Pure Newsprint seals.', '', [
         [c.confirmLabel || 'Show Hint', 'btn-primary-sm', () => (act.confirmHint ? act.confirmHint() : act.confirmPendingEdition?.())],
         [c.keepLabel || c.cancelLabel || 'Keep Pure', '', () => (act.cancelHint ? act.cancelHint() : act.dismissConsult?.())],
       ], 'Hint');
@@ -1028,7 +1028,7 @@ export function createBroadsheetUi(deps = {}) {
         [sh ? 'Keep Going' : 'Keep Working', '', () => act.dismissConsult?.()],
       ], 'Proofread');
     }
-    if (dk.kind === 'PROOFREAD_CLEAN') return mnt('PROOFREAD_CLEAN', 'EDITORIAL PROOFREAD', 'Proofread Clean — every entered digit matches the edition key so far.', '', [['Continue', '', () => act.dismissConsult?.()]], 'Proofread');
+    if (dk.kind === 'PROOFREAD_CLEAN') return mnt('PROOFREAD_CLEAN', 'EDITORIAL PROOFREAD', 'Proofread Clean — every entered digit matches. Assisted.', '', [['Continue', '', () => act.dismissConsult?.()]], 'Proofread');
     if (dk.kind === 'BOARD_FULL_CONFLICT') return mnt('BOARD_FULL_CONFLICT', 'DUPLICATE ON SHEET', 'All 81 squares are filled, but duplicate digits remain in at least one house.', '', clashActions, 'Duplicate', clashActions[0]);
   }
 

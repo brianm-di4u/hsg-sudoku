@@ -871,7 +871,26 @@ export function createGameState(options = {}) {
     return { ok: true, noop: true };
   }
 
-  function requestHint({ confirmed = false } = {}) {
+  // The player asks first. Keep the original pending keys for focus, Escape
+  // and cancellation on a board change, regardless of which seals are at stake.
+  function offerHelp(s, check, stale = false) {
+    const pure = s.pureNewsprintEligible && getActiveRules(s).pureNewsprint;
+    const cost = isSlotRelaxed(s) ? '' : ' No timed best or ranking.';
+    const message = check
+      ? (pure ? 'Editorial Proofread compares against the solution key and forfeits Clean Ink & Pure Newsprint seals.'
+        : 'Check against the key? Even a correct sheet loses Clean Ink.')
+      : (pure ? (stale ? 'Inspect stale notes? This waives Pure Newsprint & Clean Ink.'
+        : 'Use a Smart Hint? This waives your Pure Newsprint & Clean Ink honor seals for this edition.')
+        : 'Use a Smart Hint? A nudge costs Clean Ink. Visible clashes are free.');
+    return setPending({
+      kind: check ? 'proofread_pure_newsprint' : 'hint_pure_newsprint',
+      message: message + cost, keepLabel: pure && !check ? 'Keep Pure' : 'Keep Solving',
+      confirmLabel: check ? 'Check Board Now' : stale ? 'Inspect Squares' : 'Show Hint',
+      cancelLabel: 'Keep Solving',
+    }, check ? 'proofreadBoard' : 'requestHint', {});
+  }
+
+  function requestHint({ confirmed = false, preview = false } = {}) {
     const s = getActiveSlot();
     if (!s || s.solved) return { ok: false, reason: 'inactive' };
     flushWallClockTimer();
@@ -887,17 +906,8 @@ export function createGameState(options = {}) {
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint, suggestProofread: hint.stage0Kind === 'no_logical_step' };
       return { ok: true, stage: 0, cleanInkSafe: true, hint };
     }
-    if (isPure && s.pureNewsprintEligible && s.nudgesUsed === 0 && s.hintsUsed === 0 && !confirmed) {
-      ui.activeHint = null;
-      if (ui.consultDock?.kind === 'HINT_A') ui.consultDock = { ...IDLE_DOCK };
-      return setPending({
-        kind: 'hint_pure_newsprint',
-        message: isPureStale
-          ? 'Out-of-date pencil notes affect the next deduction — review your notes manually, or confirm to inspect the squares (waives Pure Newsprint & Clean Ink seals).'
-          : 'Use a Smart Hint? This waives your Pure Newsprint & Clean Ink honor seals for this edition.',
-        keepLabel: 'Keep Pure',
-        confirmLabel: isPureStale ? 'Inspect Squares' : 'Show Hint',
-      }, 'requestHint', { confirmed: true });
+    if (!confirmed && s.cleanInkEligible && (preview || (isPure && s.pureNewsprintEligible))) {
+      return offerHelp(s, false, isPureStale);
     }
     cancelPendingAction(DESK_PENDING_KINDS);
     if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); }
@@ -997,15 +1007,11 @@ export function createGameState(options = {}) {
     return s.moveCount > dec.moveCount ? Math.max(1, diff) : diff;
   }
 
-  function proofreadBoard({ confirmed = false } = {}) {
+  function proofreadBoard({ confirmed = false, preview = false } = {}) {
     const s = getActiveSlot();
     if (!s || s.solved) return { ok: false, reason: 'inactive' };
-    if (getActiveRules(s).pureNewsprint && s.pureNewsprintEligible && s.proofreadCount === 0 && !confirmed) {
-      return setPending({
-        kind: 'proofread_pure_newsprint',
-        message: 'Editorial Proofread compares against the solution key and forfeits Clean Ink & Pure Newsprint seals.',
-        confirmLabel: 'Check Board Now', cancelLabel: 'Keep Solving',
-      }, 'proofreadBoard', {});
+    if (!confirmed && s.cleanInkEligible && (preview || (getActiveRules(s).pureNewsprint && s.pureNewsprintEligible))) {
+      return offerHelp(s, true);
     }
     cancelPendingAction(DESK_PENDING_KINDS);
     armOrFlush(s);

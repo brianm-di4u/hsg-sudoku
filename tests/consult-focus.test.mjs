@@ -33,7 +33,7 @@ export const tests = ['hint','proofread'].flatMap(command => [false,true].map(pu
       };
       await caller.focus();
       await press('Enter');
-      if (pureNewsprint) {
+      { // The first paid step always has a safe exit.
         await trace('consent',/^Keep/);
         await prefs();
         await trace('redraw consent',/^Keep/);

@@ -583,7 +583,7 @@ const ACTS = {
       if (sn.deskPhase === DP.HINT_INSPECT_B) fsm.openHintInspect({ stage: 2, compactSheet: true });
       rf(); return { ok: true, stage: 2, cappedAtStage2: true, hint: dk.hint, hintMs: 0 };
     }
-    const t0 = nowP(), r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint({ confirmed: !!pl?.confirmed });
+    const t0 = nowP(), r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint(pl ?? {});
     const hintMs = Number((nowP() - t0).toFixed(3));
     if (r?.ok) {
       s2f = false; const stg = r.stage ?? 1, h = r.hint;
@@ -619,7 +619,7 @@ const ACTS = {
     }
     return r;
   },
-  proofread: (pl) => { eAP(); iIn = 0; return finProof(gs.proofreadBoard({ confirmed: !!pl?.confirmed })); },
+  proofread: (pl) => { eAP(); iIn = 0; return finProof(gs.proofreadBoard(pl ?? {})); },
   clearMarkedErrors() {
     iIn = 0; const ps = S(), pd = {};
     for (let i = 0; i < 81; i++) if (ps.proofreadErrors?.[i] && (ps.grid?.[i] | 0) > 0) pd[i] = ps.grid[i] | 0;
@@ -715,7 +715,7 @@ const openActEd = (a) => (a.kind === 'intro' ? gs.openIntroAlpha() : (a.kind ===
 const ui = createBroadsheetUi({
   document: doc, window: win, gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, artLoader: art,
   actions: {
-    ...ACTS, openDrawer: oDF, goToCover: () => goScene('cover'), onPatchPrefs: aPP,
+    ...ACTS, proofread: () => ACTS.proofread({ preview: true }), openDrawer: oDF, goToCover: () => goScene('cover'), onPatchPrefs: aPP,
     enterPauseMuffle: () => au.enterPauseMuffle(),
     previewAudioVolume: (k, v) => (k === 'sfx' ? au.setSfxVolume(v) : (k === 'music' ? au.setMusicVolume(v) : undefined)),
     playUiKeycap(src = 'ui') { const t = nowP(); if (t - lUk < 45) return; lUk = t; au.playCue('sfx_ui_keycap', { source: src }); },
@@ -749,8 +749,7 @@ const ui = createBroadsheetUi({
       else if (id === 'redo') undoRedo(true);
       else if (id === 'pencil') { const r = fsm.togglePencilMode(); if (r?.pencilMode) markNotes(true); ui.render(scr); }
       else if (id === 'erase') { const c = SN().selectedCell; if (c >= 0) ACTS.erase(c); }
-      else if (id === 'hint') ACTS.hint();
-      else if (id === 'proofread') ACTS.proofread();
+      else if (id === 'hint' || id === 'proofread') ACTS[id]({ preview: true });
     },
     advanceHint: () => {
       const r = gs.advanceHintToExplain();

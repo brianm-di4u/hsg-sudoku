@@ -977,6 +977,7 @@ export const tests = [
       if (t.viewport === 'desktop') {
         const beforeY = await t.page.evaluate(() => Math.round(document.getElementById('desk-controls').getBoundingClientRect().top));
         await t.page.click('[data-ctrl="hint"]');
+        if ((await t.state()).pendingConfirmation) await t.page.locator('#consult-actions button').first().click();
         await t.page.waitForTimeout(120);
         const afterHintY = await t.page.evaluate(() => Math.round(document.getElementById('desk-controls').getBoundingClientRect().top));
         t.equal(afterHintY, beforeY, `Desktop keypad Y stays anchored 0px when Hint opens (${beforeY} -> ${afterHintY})`);
@@ -1046,6 +1047,7 @@ export const tests = [
           }
         });
         await t.page.click('[data-ctrl="proofread"]');
+        if ((await t.state()).pendingConfirmation) await t.page.locator('#consult-actions button').first().click();
         await t.page.waitForTimeout(200);
         const dockGeo = await t.page.evaluate(() => {
           const dock = document.getElementById('consult-dock').getBoundingClientRect();
