@@ -648,7 +648,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function triggerDigitRetire(digit) {
-    if (rig.pureNewsprint) return ok({ suppressed: true });
+    if (solved || rig.pureNewsprint) return ok({ suppressed: true });
     ov.digitRetireUntilMs = rig.reducedMotion ? 0 : now() + T.digitRetireSlashMs;
     emit('sfx_digit_retire', { digit });
     return ok({ digit });
