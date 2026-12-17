@@ -21,8 +21,8 @@ export const tests=[false,true].map(pureNewsprint=>({
     await press('#consult-actions button:last-child');
     t.expect((await t.state()).pendingConfirmation?.message.includes('Clean Ink'),'dock Check also asks');
     await press('#consult-actions button:last-child');
-    await hint();
-    await first();
+    if ((await t.state()).consultDock.stage !== 0) await hint();
+    await hit(p.getByRole('button',{name:'Jump to Clash'}));
     t.equal((await t.state()).selectedCell,0,'editable member');
     await press('[data-ctrl=undo]');
     const st=await t.state();
