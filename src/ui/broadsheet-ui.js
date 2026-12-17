@@ -628,7 +628,7 @@ export function createBroadsheetUi(deps = {}) {
     try { el.focus({ preventScroll: true }); return doc.activeElement === el; } catch { return false; }
   }
 
-  function fAC(c) { const tg = Number.isInteger(c) && c >= 0 && c < CELL_COUNT ? c : rov; rov = tg; return tryFocus(cells[tg]); }
+  function fAC(c) { if (lScr === 'solved') return tryFocus(G('keepsake-clipping-btn')); const tg = Number.isInteger(c) && c >= 0 && c < CELL_COUNT ? c : rov; rov = tg; return tryFocus(cells[tg]); }
 
   function syncFocus(sc, sn) {
     const sk = Q(doc, '.skip-link'), cvE = G('front-cover'), dkE = G('broadsheet-desk'), tb = G('desk-top-bar'), rl = G('desk-rail');
@@ -640,6 +640,10 @@ export function createBroadsheetUi(deps = {}) {
       if (!wExP) { const ae = doc.activeElement; if (ae && ae !== doc.body && !G('pause-curtain')?.contains(ae)) pOpen = ae; wExP = true; tryFocus(G('btn-resume')); }
     } else {
       sI([dkE, cvE, sk, tb, go, rl], false);
+      const active = doc.activeElement;
+      if (sc === 'solved' && (active === doc.body || go.contains(active) || dc.contains(active) || !active.getClientRects().length)) {
+        tryFocus(sn.deskPhase === DP.SOLVED_SUMMARY ? G('keepsake-clipping-btn') : go);
+      }
       if (dockFocus && sc !== 'cover') {
         if (dockFocus === 'return') {
           if (!tryFocus(cb.get(dockCaller))) fAC(sn.selectedCell);
@@ -925,12 +929,14 @@ export function createBroadsheetUi(deps = {}) {
 
   function renderGridA11y(st, sn) {
     const sel = sn.selectedCell; if (sel >= 0 && sel < CELL_COUNT) rov = sel;
-    const tc = sel >= 0 ? sel : rov, hs = hintSpot(st);
+    const tc = st.solved ? -1 : sel >= 0 ? sel : rov, hs = hintSpot(st);
+    go.tabIndex = -1;
+    SA(go, 'aria-readonly', String(st.solved));
     for (let i = 0; i < CELL_COUNT; i++) {
       const b = cells[i]; if (!b) continue;
       const v = st.grid[i] | 0, g = (st.givens[i] | 0) !== 0, inv = !!((st.conflicts[i] && st.prefs.conflictFirst) || st.proofreadErrors[i]);
       b.tabIndex = i === tc ? 0 : -1; SA(b, 'aria-selected', i === sel ? 'true' : 'false');
-      if (g) SA(b, 'aria-readonly', 'true'); else b.removeAttribute('aria-readonly');
+      if (g || st.solved) SA(b, 'aria-readonly', 'true'); else b.removeAttribute('aria-readonly');
       if (inv) SA(b, 'aria-invalid', 'true'); else b.removeAttribute('aria-invalid');
       SA(b, 'aria-label', formatCellAriaLabel(i, st, v > 0 ? 0 : gs.getVisibleNotes(i), hs));
     }
@@ -1097,6 +1103,8 @@ export function createBroadsheetUi(deps = {}) {
     }
 
     H('keepsake-tray', !shKT);
+    dc.inert = iS;
+    G('keepsake-tray').inert = sn.deskPhase !== DP.SOLVED_SUMMARY;
     if (!shKT) { H('keepsake-share-slip', true); H('keepsake-confirm-slip', true); }
     else {
       const iL = bp === BP.MOBILE_LANDSCAPE, iW = bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL, shC = showKsCert(cm);
@@ -1412,7 +1420,6 @@ export function createBroadsheetUi(deps = {}) {
   const clns = [];
   const on = (t, ev, fn) => { if (t?.addEventListener) { t.addEventListener(ev, fn); clns.push(() => t.removeEventListener(ev, fn)); } };
   const scores = bindPortalScores(win, gs.getEarnedTime, G, on, tryFocus);
-  const gKs = (fn) => { if (fsm.isKeepsakeCtaArmed()) fn(); };
   // The overview stays put. Two 3×3 choices give every square a large contact.
   const picker = E('div', 'box-picker'), choose = E('button', 'keycap', 'Boxes');
   picker.append(choose);
@@ -1498,6 +1505,7 @@ export function createBroadsheetUi(deps = {}) {
     const fl = e.target.closest?.('.chip-filter[data-beat]'); if (fl) { uKcp('scrapbook_filter'); asB = fl.dataset.beat || 'all'; render(); return; }
     const br = e.target.closest?.('.bridge-btn[data-bridge]'); if (br) { uKcp('field_note_bridge'); aBr = br.dataset.bridge || 'r1'; renderFN(); return; }
     const tg = e.target.closest?.('[data-act]'); if (!tg || tg.disabled) return;
+    if (tg.closest('#keepsake-tray') && (G('keepsake-tray').inert || !fsm.isKeepsakeCtaArmed())) return;
     const a = tg.dataset.act, ag = tg.dataset.arg;
     if (['applySlotRule', 'requestPure', 'requestAutoCheck'].includes(a)) forgetQuestions();
     if (a !== 'toggleTheme') uKcp(a);
@@ -1526,11 +1534,11 @@ export function createBroadsheetUi(deps = {}) {
       reopenHint: () => act.reopenHintFromSwap?.(), dismissSwap: () => { we = false; act.dismissConsult?.(); },
       showEl: () => ask(ag), hideEl: () => closeSlip(ag),
       confirmRestart: () => { if (accept(tg.closest('.inline-slip').id, tg)) { act.closeDrawer?.(); act.restart?.(); } },
-      keepsakeClip: () => gKs(() => { const st = gs.getState(), cl = st.newlyUnlockedClippingId; if (cl !== null && !st?.practiceReplay) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); }),
+      keepsakeClip: () => { const st = gs.getState(), cl = st.newlyUnlockedClippingId; if (cl !== null && !st?.practiceReplay) { selCl = cl; asB = 'all'; act.markClippingRead?.(cl); act.openDrawer?.('scrapbook', tg); } else act.openDrawer?.('ledgers', tg); },
       jumpLedgers: () => { scrollInto(G('scrapbook-ledgers-section') || G('ledger-classic-stats'), 'start'); announce('polite', 'Jumped to Separated Edition Ledgers'); },
-      keepsakeNext: () => gKs(() => act.startNextFromKeepsake?.()), keepsakeNew: () => gKs(() => act.openDrawer?.('editions', tg)),
-      openScores: () => e.isTrusted && scores.open(tg), shareScore: () => e.isTrusted && gKs(scores.share),
-      keepsakeShare: () => gKs(() => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } }),
+      keepsakeNext: () => act.startNextFromKeepsake?.(), keepsakeNew: () => act.openDrawer?.('editions', tg),
+      openScores: () => e.isTrusted && scores.open(tg), shareScore: () => e.isTrusted && scores.share(),
+      keepsakeShare: () => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } },
       selectShare: () => { G('keepsake-share-text')?.focus(); G('keepsake-share-text')?.select(); },
       copyShare: () => {
         const tx = G('keepsake-share-text')?.value || buildOfflineShareCard(gs.getState());
@@ -1591,7 +1599,12 @@ export function createBroadsheetUi(deps = {}) {
     closePicker();
     if (e.button > 0) return;
     if (we) { we = false; act.dismissConsult?.(); }
-    if (fsm.getSnapshot().deskPhase === DP.VICTORY_RIBBON_SETTLE) { act.skipVictory?.(); return; }
+    const sn = fsm.getSnapshot();
+    if (sn.solvedCommitted) {
+      e.preventDefault();
+      if (sn.deskPhase === DP.VICTORY_RIBBON_SETTLE) act.skipVictory?.();
+      return;
+    }
     const cB = e.target.closest?.('.grid-cell');
     const r = fsm.boardPointerDown({ pointerId: e.pointerId, ...bPos(e), cell: cB ? +cB.dataset.cell : undefined, pointerType: e.pointerType || 'touch', metrics: cm });
     if (r?.ok) { try { go.setPointerCapture(e.pointerId); } catch {} act.onBoardInteraction?.(r); }
@@ -1602,10 +1615,11 @@ export function createBroadsheetUi(deps = {}) {
 
   function actKbd(c) {
     const sn = fsm.getSnapshot(), st = gs.getState();
+    if (sn.solvedCommitted) return;
     fsm.selectCell(c, { source: 'user', toggleDeselect: false });
     if (sn.digitFirstLocked > 0) act.onBoardInteraction?.(fsm.executeDigitOnCell(c, sn.digitFirstLocked));
     else { announce('polite', formatCellAriaLabel(c, st, (st.grid[c] | 0) > 0 ? 0 : gs.getVisibleNotes(c), hintSpot(st))); act.onBoardInteraction?.({ selectedCell: c }); }
-    tryFocus(cells[c]);
+    if (!fsm.getSnapshot().solvedCommitted) tryFocus(cells[c]);
   }
   on(go, 'click', (e) => { if (e.detail === 0 && !fsm.shouldIgnoreSyntheticClick()) { const cB = e.target.closest?.('.grid-cell'); if (cB) actKbd(+cB.dataset.cell); } });
 
@@ -1635,7 +1649,7 @@ export function createBroadsheetUi(deps = {}) {
   on(dc, 'pointercancel', (e) => { if (fsm.controlsPointerCancel({ pointerId: e.pointerId }).ok) render(); });
   on(win, 'blur', () => { aCR = null; stopHC(); });
   on(dc, 'click', (e) => {
-    if (e.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
+    if (dc.inert || e.detail !== 0 || fsm.shouldIgnoreSyntheticClick()) return;
     const b = e.target.closest?.('[data-ctrl]'); if (!b || b.disabled) return;
     if (b.dataset.ctrl === 'digit') act.onBoardInteraction?.(fsm.tapDigitPad(+b.dataset.digit)); else act.dispatchControl?.(b.dataset.ctrl);
   });

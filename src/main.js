@@ -602,6 +602,7 @@ const ACTS = {
       s2f = false; if (!deb) fsm.dismissHint();
       const ps = S(), gc = r.delta?.gridChanges || [], nc = r.delta?.noteChanges || [];
       if (r.completion) {
+        fsm.freezeSheet();
         const lg = gc[gc.length - 1];
         const victory = receipt => receipt && fsm.triggerVictory({ cell: lg?.cell, digit: lg?.next, newlyUnlockedClipping: receipt.newlyUnlockedClipping, puzzleInstanceId: ps.puzzleInstanceId || 'issue' });
         if (r.completion.then) r.completion.then(victory);

@@ -310,6 +310,7 @@ html:not([data-forced-colors="true"]) :is(#desk-rail,#desk-top-bar)[inert]{opaci
 .broadsheet-canvas{position:absolute;left:0;top:var(--canvas-top-offset);display:block;pointer-events:none;z-index:5}
 .grid-overlay{position:absolute;inset:0;z-index:6;touch-action:pinch-zoom}
 .grid-row{pointer-events:none}
+.grid-overlay[aria-readonly="true"] .grid-cell{cursor:default}
 .grid-cell{position:absolute;appearance:none;margin:0;padding:0;border:0;background:transparent;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:pinch-zoom;pointer-events:auto}
 .pause-curtain{position:absolute;inset:0;z-index:9;background-color:var(--bg);border:2px solid var(--rs);display:flex;align-items:flex-start;justify-content:center;padding:12px;overflow-y:auto;opacity:1}
 .pause-inner{margin:auto;max-width:min(310px,calc(100vw - 66px));align-items:center;gap:8px;text-align:center}

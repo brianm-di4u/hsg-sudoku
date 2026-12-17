@@ -281,6 +281,12 @@ export function createMotionFsm(o = {}) {
     cv?.abortAllPools?.(); uim?.flushUiMotion?.(reason);
   }
 
+  function freezeSheet() {
+    resetPointers();
+    dfLock = 0;
+    solved = true;
+  }
+
   function hydrateSolvedState(isSolved = true) {
     if (isSolved) {
       clearPool(sPool); clearPool(nPool);
@@ -294,7 +300,7 @@ export function createMotionFsm(o = {}) {
         cUntil[i] = 0;
       }
       cv?.abortAllPools?.();
-      solved = true; vStart = -1; vStamp = vFlip = vShear = true; vClip = null;
+      freezeSheet(); vStart = -1; vStamp = vFlip = vShear = true; vClip = null;
       expPaused = drwPaused = false;
       setPhase(P.SOLVED_SUMMARY);
       return ok({ phase, solved: true, idle: isIdle() });
@@ -652,7 +658,7 @@ export function createMotionFsm(o = {}) {
 
   function triggerVictory({ cell = -1, digit = 0, newlyUnlockedClipping = null, puzzleInstanceId = 'issue', label = 'EXTRA! SOLVED' } = {}) {
     const t = now();
-    solved = true; vStart = t; vStamp = vFlip = vShear = false; vClip = newlyUnlockedClipping ?? null;
+    freezeSheet(); vStart = t; vStamp = vFlip = vShear = false; vClip = newlyUnlockedClipping ?? null;
     ov.sweepUntilMs = 0; clearRung4();
     if (cell >= 0 && !badDigit(digit)) commitDigitStroke({ cell, digit, isFinal81st: true, puzzleInstanceId });
     cv?.triggerVictoryStamp?.(t, label, ns());
@@ -802,6 +808,7 @@ export function createMotionFsm(o = {}) {
   const runGs = (m, ...a) => (gs ? gs[m](...a) : onAction?.[m]?.(...a));
 
   function setDigitFirstLock(digit, reason = 'manual') {
+    if (solved) return fail('already_solved');
     const d = digit | 0;
     if (d > 0 && inStyle === I.CELL_FIRST) return fail('cell_first_only', { digitFirstLocked: dfLock });
     if (d < 0 || d > 9) return fail('invalid_digit', { digitFirstLocked: dfLock });
@@ -812,6 +819,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function setAutoFocus(cell) {
+    if (solved) return fail('already_solved');
     if (badCell(cell)) return { ok: false };
     sel = cell; selSrc = S.AUTO; ov.focusCell = cell;
     onAction?.onSelectChange?.(cell, selSrc);
@@ -820,6 +828,7 @@ export function createMotionFsm(o = {}) {
 
   const clearSel = () => { sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc); };
   function selectCell(cell, { source = S.USER, toggleDeselect = true } = {}) {
+    if (solved) return fail('already_solved');
     clearRung4();
     if (badCell(cell)) { clearSel(); return ok({ selectedCell: -1, selectionSource: selSrc, deselected: true }); }
     const info = readBoard();
@@ -850,6 +859,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function togglePencilMode(next) {
+    if (solved) return fail('already_solved');
     pencil = next === undefined ? !pencil : Boolean(next);
     const res = notifyPencilModeChanged(pencil);
     onAction?.onPencilChange?.(pencil);
@@ -857,6 +867,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function executeDigitOnCell(cell, digit, { viaShift = false } = {}) {
+    if (solved) return fail('already_solved');
     if (badCell(cell)) return fail('no_cell');
     const info = readBoard(), cur = info.grid?.[cell] | 0;
     const plan = resolveSameDigitAction({ digit, cellDigit: cur, isGiven: (info.givens?.[cell] | 0) !== 0, pencilMode: pencil || Boolean(viaShift) || mods.shift, digitFirstLocked: dfLock });
@@ -884,6 +895,7 @@ export function createMotionFsm(o = {}) {
       if (r?.ok === false) return { ...r, ...base };
       if (!gs) bGrid[cell] = digit;
       if (r?.completion) {
+        freezeSheet();
         const victory = receipt => receipt && triggerVictory({ cell, digit, newlyUnlockedClipping: receipt.newlyUnlockedClipping, puzzleInstanceId: info.puzzleInstanceId });
         if (r.completion.then) r.completion.then(victory);
         else victory(r.completion);
@@ -895,6 +907,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function tapDigitPad(digit, { viaShift = false } = {}) {
+    if (solved) return fail('already_solved');
     const d = digit | 0;
     if (badDigit(d)) return fail('invalid_digit');
     const t = inputNowMs(), dt = t - lastTap.t;
@@ -949,6 +962,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function boardPointerDown({ pointerId, x = 0, y = 0, cell, pointerType = 'touch', metrics = null } = {}) {
+    if (solved) return fail('already_solved');
     if (bPtr.active) return { ok: false, ignored: 'board_busy', boardPointerId: bPtr.id };
     const hit = hitCell(cell, x, y, metrics);
     if (hit < 0) return fail('out_of_bounds');
@@ -1024,6 +1038,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function controlsPointerDown({ pointerId, controlId, digit = 0, x = 0, y = 0, pointerType = 'touch' } = {}) {
+    if (solved) return fail('already_solved');
     if (cPtr.active) return { ok: false, ignored: 'controls_busy', controlsPointerId: cPtr.id };
     const t = inputNowMs(), d = digit | 0;
     Object.assign(cPtr, { active: true, id: pointerId, type: pointerType, cid: controlId, d, sx: x, sy: y, t0: t, cancel: false, lpFired: false });
@@ -1070,7 +1085,7 @@ export function createMotionFsm(o = {}) {
     syncBoardActors, hydrateSolvedState, runSystemBarrier, flushToSettled, abortAllPools,
     commitDigitStroke, commitNoteToggle, commitNoteClear, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,
     triggerGivenRefusal, triggerFocusSelect, triggerDiagnostic, triggerHouseSweeps, triggerDigitRetire, triggerRung4Pulse,
-    triggerVictory, skipVictory, isKeepsakeCtaArmed: () => (ksGuard <= 0 || inputNowMs() >= ksGuard),
+    freezeSheet, triggerVictory, skipVictory, isKeepsakeCtaArmed: () => (ksGuard <= 0 || inputNowMs() >= ksGuard),
     setPassiveAmbientActive: (a) => { ov.passiveAmbientActive = Boolean(a); },
     setShowPassivePencil: (v) => { passivePencil = Boolean(v); return passivePencil; },
     getShowPassivePencil: () => passivePencil,
