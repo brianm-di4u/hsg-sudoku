@@ -1400,6 +1400,7 @@ export function createBroadsheetUi(deps = {}) {
     };
     key.onpointerdown = e => {
       if (e.button || !e.isPrimary) return;
+      e.preventDefault(); // A synthesized mousedown after release steals the new focus.
       start = e;
       key.setPointerCapture(e.pointerId);
     };
