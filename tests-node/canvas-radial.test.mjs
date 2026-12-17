@@ -1959,3 +1959,34 @@ test('A revealed single borrows only its own interior, including the moving penc
     }
   }
 });
+
+test('Pair identity survives unrelated edits and expires on a changed digit or edition',()=>{
+  const rig=createRigContext(), {createCanvas}=createMockCanvasHarness();
+  const cv=createBroadsheetCanvas({createCanvas,rigContext:rig});
+  cv.setLayout(computeBoardLayoutMetrics({width:390,height:844,dpr:2}));
+  const a={a:40,b:66,digit:2,isVeinNonCollinear:true}, b={a:10,b:47,digit:4,isVeinNonCollinear:true};
+  const st=makeBoardState({mode:'vein',selectedCell:-1,conflictPairs:[a,b]});
+  st.grid[40]=st.grid[66]=2;
+  st.grid[10]=st.grid[47]=4;
+  cv.setBoardState(st);
+  const show=p=>cv.triggerVeinArc(p.a,p.b,'conflict',0,{noStartLoop:true});
+  const frame=(state,count)=>{
+    const ops=cv.boardCanvas._ctx.ops;
+    ops.length=0;
+    cv.setBoardState(state,{clockMs:40});
+    const paths=ops.filter(o=>o.op==='quadTo');
+    assert.equal(paths.length,count);
+    assert.equal(cv.isIdle(),!count);
+    return paths;
+  };
+  show(b);
+  const independent=frame(st,1);
+  show(a);
+  frame(st,2);
+  assert.deepEqual(frame({...st,conflictPairs:[b]},1),independent);
+  show(a);
+  st.grid[40]=st.grid[66]=3;
+  assert.deepEqual(frame({...st,conflictPairs:[b,{...a,digit:3}]},1),independent);
+  frame({...st,puzzleInstanceId:'next'},0);
+  cv.dispose();
+});

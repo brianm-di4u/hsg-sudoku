@@ -1290,6 +1290,14 @@ export function createBroadsheetCanvas(options = {}) {
   function setBoardState(nextState, opts = {}) {
     const changedIssue = boardState?.puzzleInstanceId !== nextState?.puzzleInstanceId;
     boardState = nextState;
+    for (const arc of veinArcPool) {
+      if (!arc.active) continue;
+      if (changedIssue) arc.active = false;
+      else if (arc.kind === 'conflict') {
+        arc.active = nextState?.conflictFirst !== false && !!nextState?.conflictPairs?.some(p =>
+          p.isVeinNonCollinear && p.a === arc.cellA && p.b === arc.cellB && p.digit === arc.digit);
+      }
+    }
     for (const sw of sweepPool) {
       if (sw.active && (sw.kind === 'house' || sw.kind === 'vein9')) {
         sw.active = !changedIssue && !rig.pureNewsprint && !nextState?.solved && !!nextState?.grid
@@ -1475,7 +1483,9 @@ export function createBroadsheetCanvas(options = {}) {
 
   function triggerVeinArc(cellA, cellB, kind, startMs, opts = {}) {
     if (CELL_ROW[cellA] === CELL_ROW[cellB] || CELL_COL[cellA] === CELL_COL[cellB]) return false;
-    Object.assign(pickFreeOrFirst(veinArcPool), { active: true, cellA, cellB, kind: kind || 'conflict', startMs, durationMs: VEIN_ARC_DURATION_MS });
+    const slot = veinArcPool.find(a => a.active && a.cellA === cellA && a.cellB === cellB)
+      || veinArcPool.find(a => !a.active) || veinArcPool.reduce((a, b) => a.seq < b.seq ? a : b);
+    Object.assign(slot, { active: true, seq: ++seqCounter, cellA, cellB, digit: opts.digit ?? boardState?.grid?.[cellA], kind: kind || 'conflict', startMs });
     if (!opts.noStartLoop) startLoop();
     return true;
   }

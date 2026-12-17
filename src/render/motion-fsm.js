@@ -603,7 +603,7 @@ export function createMotionFsm(o = {}) {
       for (const pair of pairs) {
         // State orders each pair by cell index.
         if (!pair.isVeinNonCollinear || (pair.a === first?.a && pair.b === first.b)) continue;
-        cv?.triggerVeinArc?.(pair.a, pair.b, 'conflict', t, ns());
+        cv?.triggerVeinArc?.(pair.a, pair.b, 'conflict', t, { ...ns(), digit: pair.digit });
         if (first) break;
         first = pair;
       }
