@@ -1842,3 +1842,73 @@ test('A scheduled bar cannot cross a desk, room, cover or platen boundary', () =
       engine.dispose();
     }
 });
+
+test('Returning to proof consumes the old attack, never the next issue', () => {
+  for (const reason of ['blur','visibilitychange','pagehide']) for(const musicEnabled of [true,false])
+    for(const ms of [100,180,240,275,400,1100]) for(const fast of [true,false]) {
+      const { FakeAudioContext, instances }=createFakeAudioContextClass({initialState:'running'});
+      const timers=[];
+      const engine=createWebAudioEngine({AudioContext:FakeAudioContext,musicEnabled,
+        setTimeout:(fn,delay)=>{const job={fn,delay};timers.push(job);return job;},
+        clearTimeout:job=>job.cancelled=true});
+      engine.unlock();
+      const ctx=instances[0],g=engine.getGraph();
+      ctx.currentTime=1;
+      const tick=()=>{
+        const job=timers.findLast(j=>j.delay===50 && !j.cancelled);
+        if(job) { job.cancelled=true; job.fn(); }
+      };
+      const finish=()=>{
+        engine.updateGameContext({phase:'DESK_ACTIVE',emptyCells:1,progress:.98});
+        tick();
+        engine.updateGameContext({phase:'VICTORY_ANTICIPATE'});
+      };
+      finish();
+      const bus=g.musicBus;
+      ctx.currentTime=1.275;
+      if(ms>=275) engine.playCue('sfx_stamp_victory');
+      const tag=()=>engine.audioTrace().filter(e=>e.cueId==='music_victory_tag').length;
+      const atContact=tag(), cadence=g.musicBus;
+      ctx.currentTime=1+ms/1000;
+      engine.onSystemBarrier(reason,{settledVictory:true});
+      const suspend=timers.findLast(j=>j.delay===35);
+      if(!fast) suspend?.fn();
+      assert.equal(g.masterGate.gain.value,0);
+      if(musicEnabled) assert.deepEqual([bus.gain.value,cadence.gain.value],[0,0]);
+      if(!musicEnabled && ms>=275) assert.ok(ctx.nodes.filter(n=>n.kind==='oscillator').every(n=>n.stoppedAt<=ctx.currentTime+.03));
+      assert.ok(!timers.some(j=>j.delay===50 && !j.cancelled),'no hidden scheduler');
+      engine.handleTabReturn();
+      if(fast) suspend?.fn();
+      assert.deepEqual([ctx.state,g.masterGate.gain.value,g.musicStateGain.gain.value,g.musicStateFilter.frequency.value],
+        ['running',1,1,20000]);
+      assert.equal(engine.getState().victoryAnticipating,false);
+      engine.enterScrapbookReprise();
+      engine.setMusicEnabled(true);
+      engine.exitPauseOrDrawer();
+      tick();
+      assert.equal(tag(),atContact);
+      engine.onSystemBarrier('newGame');
+      finish();
+      ctx.currentTime+=.275;
+      engine.playCue('sfx_stamp_victory');
+      assert.equal(tag(),atContact+1);
+      engine.dispose();
+    }
+});
+
+test('The effects-only cadence and reloaded proof cannot trigger music later', () => {
+  for(const reload of [false,true]) {
+    const { FakeAudioContext }=createFakeAudioContextClass({initialState:'running'});
+    let tick;
+    const engine=createWebAudioEngine({AudioContext:FakeAudioContext,musicEnabled:reload,setTimeout:fn=>tick=fn,clearTimeout:()=>{}});
+    engine.unlock();
+    if(!reload) engine.playCue('sfx_stamp_victory',{immediate:true});
+    engine.updateGameContext({phase:'SOLVED_SUMMARY'});
+    engine.enterScrapbookReprise();
+    engine.setMusicEnabled(true);
+    engine.exitPauseOrDrawer();
+    tick();
+    assert.ok(!engine.audioTrace().some(e=>e.cueId==='music_victory_tag'));
+    engine.dispose();
+  }
+});

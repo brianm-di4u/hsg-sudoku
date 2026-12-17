@@ -344,7 +344,7 @@ export function createWebAudioEngine(o0 = {}) {
     if (Number.isFinite(ex) && ex < 1e11) { if (ex >= lExp) de = ex - lExp; lExp = ex; }
     return (rClk += mx(dm, de));
   };
-  let vTagPlayed = false, prevHintActive = false, vAnt = false;
+  let hidden = false, vTagPlayed = false, prevHintActive = false, vAnt = false;
   const liveSn = new Uint8Array(16), pendingCues = [];
   const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], ui: [], protected: [] };
   const rng = m32((o0.seed ?? 0xC4121924) >>> 0), jSl = [[.92,.89,.05],[1.07,1.08,.31],[.96,.95,.59],[1.09,1.04,.81]];
@@ -366,8 +366,9 @@ export function createWebAudioEngine(o0 = {}) {
     if (cur.gainNode?.gain) rp(cur.gainNode.gain, 1e-4, f, t);
     (cur.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + f + .01)));
   };
+  const canScore = () => !hidden && !vAnt && mEn && mV > 0 && ctx?.state === 'running' && mSt !== S0;
   const syncAmb = () => {
-    const shouldRun = Boolean(!vAnt && mEn && mV > 0 && g && ctx?.state === 'running' && mSt !== S0 && mSt !== S4 && mSt !== S5a);
+    const shouldRun = canScore() && mSt !== S4 && mSt !== S5a;
     if (!shouldRun) { stopAmb(.06); return; }
     const wantBed = th === NL ? AM[1] : AM[0];
     if (amb && amb.bed === wantBed) return;
@@ -377,7 +378,7 @@ export function createWebAudioEngine(o0 = {}) {
   };
   const startMT = () => {
     syncAmb();
-    if (!mTm && !vAnt && mEn && mV > 0 && ctx?.state === 'running' && mSt !== S0) { mTm = sT(tickM, 50); mTm?.unref?.(); }
+    if (!mTm && canScore()) { mTm = sT(tickM, 50); mTm?.unref?.(); }
   };
   const lvObj = () => ({ sfxEnabled: sEn, sfx: sEn ? sV : 0, musicEnabled: mEn, music: mEn ? mV : 0, ambienceEnabled: mEn, ambience: mEn ? mV : 0, theme: th });
   const retire = (fade = .03, adopted = false) => {
@@ -406,26 +407,12 @@ export function createWebAudioEngine(o0 = {}) {
     if (!keepTag) vTagPlayed = false;
     if (resetIdle) gIdleMs = 0;
   };
-  const playVictoryTagIfNeeded = () => {
-    if (mSt !== S4 || vTagPlayed || !mEn || mV <= 0 || !g || ctx?.state !== 'running') return false;
-    const cf = resolveLiveConfig();
-    if (!cf || !cf[8]) return false;
-    vTagPlayed = true;
-    const tn = ct(ctx);
-    const tagT = tn + .03;
-    nT = tagT + schedVictoryTag(g, cf, th, tagT);
-    mB++;
-    rec({ cueId: 'music_victory_tag', theme: th });
-    return true;
-  };
   function tickM() {
-    mTm = null; if (vAnt || !mEn || mV <= 0 || !g || ctx?.state !== 'running' || mSt === S0 || (mSt === S5a && pA > 0 && monoNow() - pA >= 30000)) return;
+    mTm = null; if (!canScore() || (mSt === S5a && pA > 0 && monoNow() - pA >= 30000)) return;
     const cf = resolveLiveConfig();
     if (!cf) return;
     const tn = ct(ctx); if (nT < tn - .05) nT = tn + .03;
-    if (cf[8] && !vTagPlayed) {
-      playVictoryTagIfNeeded();
-    } else if (nT < tn + .12) {
+    if (nT < tn + .12) {
       const ci = pickCell(cf, mP1, mP2, rng); mP2 = mP1; mP1 = ci;
       const vi = liveSn[ci]++;
       nT += schedBar(g, cf, th, ci, nT, nT + 10, mB++, rng, null, null, vi, gMode === 'vein' ? 4 : 8).barDur;
@@ -464,10 +451,7 @@ export function createWebAudioEngine(o0 = {}) {
     const prev = mSt, changed = nx !== prev, wasAnt = vAnt;
     vAnt = false;
     if (consume) { vTagPlayed = true; pendingCues.length = 0; }
-    if (!changed && !rM && !forceFilter && !wasAnt) {
-      if (nx === S4 && !vTagPlayed) playVictoryTagIfNeeded();
-      return mSt;
-    }
+    if (!changed && !rM && !forceFilter && !wasAnt) return mSt;
     if ((nx in S5) && !(prev in S5)) pSt = prev;
     mSt = nx;
     if (changed) {
@@ -480,7 +464,17 @@ export function createWebAudioEngine(o0 = {}) {
     if (nx === S0) { stopMT(); stopAmb(.06); }
     else if (nx === S5a) stopAmb(.06);
     else {
-      if (nx === S4) { stopAmb(.06); if (!vTagPlayed) playVictoryTagIfNeeded(); }
+      // Only the transition at physical contact may own a cadence. A later
+      // scheduler tick, unmute or return to a receipt cannot claim it.
+      if (nx === S4 && !vTagPlayed) {
+        vTagPlayed = true;
+        if (canScore()) {
+          const tagT = ct(ctx) + .03;
+          nT = tagT + schedVictoryTag(g, resolveLiveConfig(), th, tagT);
+          mB++;
+          rec({ cueId: 'music_victory_tag', theme: th });
+        }
+      }
       startMT();
     }
     rec({ cueId: 'music_state', nextState: nx });
@@ -488,7 +482,7 @@ export function createWebAudioEngine(o0 = {}) {
   };
   const mAud = (a) => { a && (mSt === S5a || mSt === S5c) && sms(S5b); };
   const ePn = (p) => (p && 'pureNewsprint' in p ? !!p.pureNewsprint : pn !== null ? pn : !!rig.pureNewsprint);
-  const resG = () => { clrS(); ep++; sRes(); rp(g.masterGate.gain, 1, .04, ct(ctx)); startMT(); };
+  const resG = () => { hidden = false; clrS(); ep++; sRes(); rp(g.masterGate.gain, 1, .04, ct(ctx)); startMT(); };
   // Chromium can synchronously query the output device for tens of ms. Use
   // a task after first paint for that alone. No graph or resume until input.
   let spare = null;
@@ -519,7 +513,7 @@ export function createWebAudioEngine(o0 = {}) {
     const t = ct(ctx);
     const gns = Array.isArray(v.gainNodes) && v.gainNodes.length ? v.gainNodes : (v.gainNode ? [v.gainNode] : []);
     for (let i = 0; i < gns.length; i++) gns[i]?.gain && rp(gns[i].gain, 1e-4, s, t);
-    (v.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + s + .005)));
+    (v.stopNodes || []).forEach((n) => tryC(() => n.stop?.(s ? t + s + .005 : t)));
   };
   const regV = (k, v) => {
     const t = ct(ctx), a = ln[k], cap = VOICE_CEILINGS[k] || 2;
@@ -543,14 +537,20 @@ export function createWebAudioEngine(o0 = {}) {
     if (!nRes) { resumePending = false; flushPendingCues(); }
     return true;
   };
+  const clearVoices = (fade) => {
+    for (const voices of O.values(ln)) while (voices.length) stopV(voices.pop(), fade);
+  };
   const hide = (im = false) => {
+    hidden = true;
+    retire(im ? 0 : .025);
+    clearVoices(im ? 0 : .011);
     const e = ++ep, imm = !!im; stopMT(); stopAmb(imm ? 0 : .025); clrS(); pendingCues.length = 0; resumePending = false; if (!g) return { epoch: e, immediate: imm };
     const susp = () => { tryC(() => ctx.suspend?.()?.catch?.(() => {})); nRes = true; };
-    rp(g.masterGate.gain, 1e-4, imm ? 0 : .03, ct(ctx));
+    rp(g.masterGate.gain, 0, imm ? 0 : .03, ct(ctx));
     if (imm) susp(); else { sTm = sT(() => { sTm = null; if (e === ep && ctx?.state === 'running') susp(); }, 35); sTm?.unref?.(); }
     return { epoch: e, immediate: imm };
   };
-  const ret = () => (!g ? { epoch: ++ep } : (resG(), nRes = ctx.state !== 'running', { epoch: ep }));
+  const ret = () => { hidden = false; if (g) { resG(); nRes = ctx.state !== 'running'; } else ep++; return { epoch: ep }; };
   const apTh = (nx, ms = 250) => { if (th !== nTh(nx)) retire(); th = nTh(nx); g?.setTheme(th, ms); syncAmb(); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
   const setRm = (v) => { rm = !!v; rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
   const setP = (id, k, v, r, au) => { au && mAud(1); syncLv(r); rec({ cueId: id, [k]: v }); return au !== undefined ? { [k]: v, musicState: mSt } : { [k]: v }; };
@@ -586,7 +586,7 @@ export function createWebAudioEngine(o0 = {}) {
     resetMusicPhraseState,
     adoptDocument(st) {
       stopMT(); stopAmb(.03); pendingCues.length = 0;
-      for (const voices of O.values(ln)) while (voices.length) stopV(voices.pop());
+      clearVoices();
       resetMusicPhraseState({ resetIdle: true, adopted: true }); prevHintActive = false;
       const p = st.prefs;
       sEn = p.sfxEnabled; sV = cl01(p.sfxVolume); mEn = p.musicEnabled; mV = cl01(p.musicVolume);
@@ -664,7 +664,7 @@ export function createWebAudioEngine(o0 = {}) {
       }
       if (ph === 'VICTORY_STAMP_IMPACT' || ph === 'VICTORY_RIBBON_SETTLE' || ph === 'SOLVED_SUMMARY') {
         prevHintActive = false;
-        return sms(S4, vAnt ? { rampMs: 20 } : undefined);
+        return sms(S4, { rampMs: vAnt ? 20 : null, consume: ph !== 'VICTORY_STAMP_IMPACT' && mSt !== S4 });
       }
       if (ph === 'PAUSED_CURTAIN') { prevHintActive = false; return mSt === S5b ? mSt : sms(S5a); }
       const nx = dominoFlowActive ?? (!rx && !ePn() && cf === 0 && ec > 0 && ec <= 18) ? S3 : pr <= .25 ? S1 : S2;
@@ -693,7 +693,7 @@ export function createWebAudioEngine(o0 = {}) {
       activeVoices: O.fromEntries(O.entries(ln).map(([k, a]) => [k, a.length])),
     }),
     getGraph: () => g,
-    dispose() { us?.(); stopMT(); stopAmb(0); clrS(); pendingCues.length = 0; resumePending = false; O.values(ln).forEach((a) => { while (a.length) stopV(a.pop(), .005); }); tryC(() => ctx?.close?.()?.catch?.(() => {})); ctx = g = null; av = false; },
+    dispose() { us?.(); stopMT(); stopAmb(0); clrS(); pendingCues.length = 0; resumePending = false; clearVoices(.005); tryC(() => ctx?.close?.()?.catch?.(() => {})); ctx = g = null; av = false; },
     audioList: () => ({ music: [...MT], ambience: [...AM], sfx: [...SX, ...MX] }),
     async audioRender(name, sec = 2, wW = false, ro = undefined) {
       const o = ro || {}, OC = o.OfflineAudioContext || o0.OfflineAudioContext || G.OfflineAudioContext || G.webkitOfflineAudioContext;

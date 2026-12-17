@@ -15,14 +15,14 @@ function read() {
   };
 }
 
-export const tests=['resize','system','blur'].map(kind=>({
+export const tests=['resize','system','blur','visibilitychange','pagehide'].map(kind=>({
   name:'Interrupted press via '+kind,
   reducedMotion:false,
   async run(t) {
     const p=t.page, mobile=t.viewport==='mobile';
     const before=mobile?{width:390,height:844}:{width:1280,height:800};
     const after=mobile?{width:844,height:390}:{width:1100,height:730};
-    const points=kind==='resize'?[100,240,250,300,400,520,550,1100]:[100,300,1100];
+    const points=kind==='resize'?[100,240,250,300,400,520,550,1100]:kind==='system'?[100,300,1100]:[100,180,240,275,300,400,1100];
     for(const ms of points) {
       await p.emulateMedia({reducedMotion:'no-preference'});
       await p.setViewportSize(before);
@@ -55,14 +55,27 @@ export const tests=['resize','system','blur'].map(kind=>({
       } else if(kind==='system') {
         await p.emulateMedia({reducedMotion:'reduce'});
         await p.waitForFunction(()=>window.__game.getState().reducedMotion,null,{timeout:2500});
-      } else await p.evaluate(()=>dispatchEvent(new Event('blur')));
+      } else await p.evaluate(kind=>{
+        if(kind==='visibilitychange') {
+          Object.defineProperty(document,'hidden',{configurable:true,value:true});
+          document.dispatchEvent(new Event(kind));
+        } else dispatchEvent(new Event(kind));
+      },kind);
       const end=await p.evaluate(read);
       t.log(JSON.stringify({ms,end}));
       t.equal([end.phase,end.start,end.pose,end.ui,end.animations,end.loop,end.audio,end.hush,end.pending,end.visible.length],
         ['SOLVED_SUMMARY',-1,'dom_ribbon',false,0,false,'S4_EDITION_RESOLVED',false,0,1],'one quiet settled owner');
       t.equal(end.receipt,mid.receipt,'same claim');
       if(kind!=='resize') t.equal(end.box,mid.box,'stationary result');
-      if(kind==='blur') await p.evaluate(()=>dispatchEvent(new Event('focus')));
+      if(kind==='visibilitychange') await p.evaluate(()=>{
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      if(kind==='blur'||kind==='pagehide') await p.evaluate(kind=>dispatchEvent(new Event(kind==='blur'?'focus':'pageshow')),kind);
+      if(!['resize','system'].includes(kind)) {
+        await p.waitForFunction(()=>window.__game.getState().audioState.contextState==='running',null,{timeout:3000});
+        t.equal((await t.state()).audioState.ambienceActive,false,'quiet return');
+      }
       await t.game('act','animAt',start+ms+2000);
       const late=await p.evaluate(read);
       t.equal([late.attacks,late.box,late.receipt],[mid.attacks,end.box,end.receipt],'no new attack or displacement');
@@ -71,12 +84,23 @@ export const tests=['resize','system','blur'].map(kind=>({
       if(ms===1100) {
         await p.click('#keepsake-clipping-btn');
         t.equal((await t.state()).audioState.musicState,'S5c_SCRAPBOOK_REPRISE','article');
+        await t.game('act','setPrefs',{musicEnabled:true});
         await p.click('#btn-close-pressroom');
+        t.equal((await p.evaluate(read)).attacks,late.attacks,'no tag after enabling music');
         t.equal((await t.state()).audioState.musicState,'S4_EDITION_RESOLVED','return');
         await t.game('newGame',{mode:'vein',tier:'easy',dateKey:'2026-12-13'});
         const next=await t.state();
         t.expect(next.givens.filter(Boolean).length>81*.25 && !next.solved,'fresh Vein above opening threshold');
         t.equal(next.audioState.musicState,'S1_OPENING_BREEZE','new desk excludes givens');
+        const answer=Array.from(solveMvr(next.givens,'vein'));
+        await p.evaluate(answer=>{
+          const g=window.__game,{grid}=g.getState();
+          g.act('setPrefs',{sfxEnabled:true,musicEnabled:true,motionPref:'full'});
+          answer.forEach((digit,cell)=>{ if(!grid[cell]) g.act('placeDigit',{cell,digit}); });
+        },answer);
+        await p.waitForFunction(()=>window.__game.getState().deskPhase==='SOLVED_SUMMARY');
+        const tags=await p.evaluate(()=>window.__game.audioTrace().filter(e=>e.cueId==='music_victory_tag').length);
+        t.equal(tags,1,'next genuine Vein solution earns one tag');
       }
     }
   },

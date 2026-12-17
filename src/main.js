@@ -847,7 +847,7 @@ gs.saveManager.attachLifecycle(win, doc, {
     const st = S(); fsm.syncBoardActors(st); if (st.solved && scr !== 'cover') syncSolvedSlotState(st); rf(); sTT();
   },
 });
-win?.addEventListener?.('focus', () => { au.handleTabReturn?.(); sTT(); });
+for (const event of ['focus','pageshow']) win?.addEventListener?.(event, () => { if (!doc?.hidden) { au.handleTabReturn?.(); sTT(); } });
 doc?.addEventListener?.('visibilitychange', () => { if (!doc.hidden) cv.checkContext?.(); }); // a canvas can come back blank after a stay in the background
 
 // Android Back guard (see IS_ANDROID).
