@@ -405,7 +405,8 @@ html[data-zoom-tier="text_only"] .keycap-action .icon{display:none}
 [data-zoom-tier="text_only"] .act-label{white-space:nowrap;text-align:center;overflow-wrap:normal;word-break:keep-all}
 [data-zoom-tier="text_only"] .kbd-hint{display:none}
 @media (hover:none) and (pointer:coarse){.kbd-hint{display:none!important}}
-.keycap-action[data-rung2-pulse="true"]{border-color:var(--foc);box-shadow:0 0 0 2px var(--foc),0 3px #5C4625}
+.keycap-action[data-rung2-pulse="true"]::after{content:'';position:absolute;inset:27% 3px;border-inline:3px double currentColor;pointer-events:none}
+.keycap-digit[data-active-match="true"] .digit-num::after{content:'';position:absolute;inset:29% 21%;border-inline:2px solid currentColor;pointer-events:none}
 
 /* Shared Compact Consult Dock Grid (Compact Veranda, Two-State & 740-799px Portrait) */
 [data-compact-dock="true"] #consult-dock{display:grid;grid-template-columns:minmax(0,1fr) 44px;grid-template-rows:minmax(28px,1fr) auto;gap:3px 6px;padding:4px 6px;overflow:hidden}

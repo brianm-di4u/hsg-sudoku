@@ -11,12 +11,13 @@ async function key(t, name, {digit=1, locked=false, duplicate=false, retired=fal
     const pin = b.querySelector('.digit-lock-pin').getBoundingClientRect();
     const emblem = getComputedStyle(b, '::after');
     return { name:b.ariaLabel, badge:b.querySelector('.digit-rem').textContent,
-      width:r.width, height:r.height, match:b.dataset.activeMatch, locked:b.ariaPressed, pin:pin.width,
+      width:r.width, height:r.height, edge:getComputedStyle(b.querySelector(".digit-num"),"::after").borderInlineStartWidth, match:b.dataset.activeMatch, locked:b.ariaPressed, pin:pin.width,
       retired:b.dataset.retired, strike:getComputedStyle(b.querySelector('.digit-num')).textDecorationLine,
       symbol:emblem.content, type:parseFloat(emblem.fontSize), ink:emblem.color, bg:emblem.backgroundColor,
       count:window.__game.getState().digitPad[Number(b.dataset.digit)-1] };
   });
   t.log(JSON.stringify({name, info}));
+  t.equal(info.edge,info.match==="true"?"2px":"0px",name+" visible match brackets");
   t.expect(info.width >= 44 && info.height >= 44, name + ' full contact');
   t.equal(info.pin > 0 && info.locked === 'true', locked, name + ' pin matches lock');
   t.equal([info.symbol.includes('!'), info.name.includes('duplicate')], [duplicate,duplicate], name + ' independent clash');

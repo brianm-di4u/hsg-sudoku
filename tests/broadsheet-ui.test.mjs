@@ -1064,3 +1064,58 @@ export const tests = [
     },
   },
 ];
+
+import { solveMvr } from '../src/core/transforms.js';
+
+tests.push({
+  name:'First Medium invitation survives dismissal on the painted Notes face',
+  initScript:()=>localStorage.clear(),
+  async run(t) {
+    const { page } = t;
+    if (t.viewport === 'mobile') await page.setViewportSize({width:320,height:568});
+    const act = (...args) => t.game('act',...args);
+    const button = page.locator('#desk-controls [data-ctrl="pencil"]');
+    const open = () => t.game('newGame',{mode:'classic',tier:'medium',dateKey:'2026-12-12'});
+    for (const theme of ['daylight','night_lamp']) for (const kind of ['art','plain','forced']) {
+      const label = [t.viewport,theme,kind].join('-');
+      await page.emulateMedia({forcedColors:kind==='forced'?'active':'none',colorScheme:theme==='daylight'?'light':'dark',
+        reducedMotion:kind==='art'?'no-preference':'reduce'});
+      await page.goto(t.origin+'/index.html?art='+(kind==='plain'?0:1));
+      await page.waitForFunction(()=>!!window.__game);
+      await act('setPrefs',{theme,inputStyle:'smart'});
+      await open();
+      await t.waitIdle();
+      async function face(state, cue, pressed) {
+        const info = await button.evaluate(b=>{
+          const mark = getComputedStyle(b,'::after'), style=getComputedStyle(b);
+          const targets = [b,...document.querySelectorAll('#active-header-bar button')].map(x=>x.getBoundingClientRect())
+            .filter(r=>r.width).map(r=>[r.width,r.height]);
+          return {rails:mark.borderInlineStartStyle, width:mark.borderInlineStartWidth,ink:mark.borderInlineStartColor,
+            pressed:b.ariaPressed, background:style.backgroundColor, image:style.borderImageSource.split('/').pop(),
+            focus:b.matches(':focus-visible') && style.outlineStyle!=='none',targets};
+        });
+        t.log(JSON.stringify({label,state,info}));
+        t.equal([info.rails,info.width,info.pressed],[cue?'double':'none',cue?'3px':'0px',String(pressed)],label+' '+state);
+        t.expect(info.targets.length>1 && info.targets.every(([w,h])=>w>=44 && h>=44),label+' Notes and header contacts');
+        await t.shot(label+'-'+state);
+        return info;
+      }
+      const idle=await face('invited',true,false);
+      await act('dismissConsult');
+      await page.keyboard.press('Tab');
+      await button.focus();
+      t.expect((await face('focused',true,false)).focus,'focus outline separate from rails');
+      await button.press('Enter');
+      const active=await face('active',false,true);
+      t.expect(active.background!==idle.background || active.image!==idle.image,'distinct pressed face');
+      const start=await t.state(), cell=start.grid.indexOf(0), digit=solveMvr(start.givens,'classic')[cell];
+      await act('selectCell',{cell,toggleDeselect:false});
+      await page.locator('#desk-controls [data-digit="'+digit+'"]').click();
+      t.equal((await t.state()).manualNotes[cell],1<<(digit-1),'one legal note');
+      await act('togglePencil',false);
+      await open();
+      await t.waitIdle();
+      await face('return',false,false);
+    }
+  }
+});
