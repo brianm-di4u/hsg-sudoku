@@ -345,7 +345,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function markFirstMoveArmed() {
-    uim?.endCoverFold?.();
+    uim?.endFold?.();
     if (phase === P.DESK_READY_MOVE0) setPhase(P.DESK_ACTIVE);
   }
 
@@ -363,6 +363,7 @@ export function createMotionFsm(o = {}) {
 
   function resume() {
     if (phase !== P.PAUSED_CURTAIN) return { ok: false, phase };
+    uim?.endFold?.();
     expPaused = drwPaused = false; drawer = null; pauseEnd = 0;
     setPhase(solved ? P.SOLVED_SUMMARY : (prePause === P.PAUSED_CURTAIN ? P.DESK_ACTIVE : prePause));
     foldSfx('pause_up');
