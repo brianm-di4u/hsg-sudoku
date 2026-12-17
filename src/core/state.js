@@ -19,7 +19,7 @@ import {
   getFreeTransformSeed, getLocalDateKey, isStaleDateKey, makeFreeInstanceId,
   normalizeMode, normalizeTier, resolveDailyEdition,
 } from './daily.js';
-import { createSaveManager, decodeCleanSnapshot, encodeCleanSnapshot, syncStreak } from './save.js';
+import { claimFree, createSaveManager, decodeCleanSnapshot, encodeCleanSnapshot, syncStreak } from './save.js';
 
 const N = CELL_COUNT, CH = CLASSIC_HOUSE_COUNT, TH = TOTAL_HOUSE_COUNT, VH = VEIN_HOUSE_INDEX;
 const M = ALL_DIGITS_MASK, B = DIGIT_BIT, MA = M_ALPHA_CELLS_SORTED, RC = CELL_ROW, CC = CELL_COL, BC = CELL_BOX;
@@ -671,15 +671,14 @@ export function createGameState(options = {}) {
     const totBefore = save.ledgers.classic.totalSolves + save.ledgers.vein.totalSolves;
     const veinBefore = save.ledgers.vein.veinSolves;
     const lockKey = isDaily ? `${s.dateKey}|${s.tier}` : null;
+    const repeatFree = !isDaily && !s.isIntroSeed && !claimFree(save, s.puzzleInstanceId);
     const practiceReplay = Boolean((lockKey && (ledger.dailyFirstFinishLock[lockKey] || ledger.dailyCompleted[s.dateKey]?.[s.tier])) ||
-      f.everSolved || save.freeWins.includes(s.puzzleInstanceId) || save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId));
+      repeatFree || f.everSolved || save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId));
     s.cleanInkEligible = cleanInk;
     s.pureNewsprintEligible = pureNewsprint;
     s.restarted = everR;
 
     if (!practiceReplay) {
-      // The Free slot prunes superseded attempt flags on each deal.
-      if (!isDaily && !s.isIntroSeed) save.freeWins = [...save.freeWins, s.puzzleInstanceId].slice(-48);
       ledger.totalSolves += 1;
       if (s.mode === 'vein') ledger.veinSolves = ledger.totalSolves;
       (ledger.solvedTiers ||= { easy: false, medium: false, hard: false, expert: false })[s.tier] = true;

@@ -373,6 +373,35 @@ function sanitizePrefs(raw) {
   return out;
 }
 
+// Keep one interval per consecutive run, never a high-water mark across skipped issues.
+function freeRanges(rows) {
+  const ranges = [], merged = [];
+  for (const row of rows) {
+    const [group, start, end] = typeof row === 'string' ? freeRange(row) : Array.isArray(row) ? row : [];
+    if (typeof group === 'string' && /^free:(classic|vein):(easy|medium|hard|expert)$/.test(group) &&
+        Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end) ranges.push([group, start, end]);
+  }
+  for (const range of ranges.sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1])) {
+    const last = merged[merged.length - 1];
+    if (last && last[0] === range[0] && last[2] + 1 >= range[1]) last[2] = Math.max(last[2], range[2]);
+    else merged.push(range);
+  }
+  return merged;
+}
+
+function freeRange(id) {
+  const split = id.lastIndexOf(':'), issue = Number(id.slice(split + 1));
+  if (String(issue) !== id.slice(split + 1)) return [];
+  return [id.slice(0, split), issue, issue];
+}
+
+export function claimFree(save, id) {
+  const [group, issue] = freeRange(id);
+  if (save.freeWins.some(([key, start, end]) => key === group && issue >= start && issue <= end)) return false;
+  save.freeWins = freeRanges([...save.freeWins, id]);
+  return true;
+}
+
 export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now(), materialize, notice) {
   const base = createEmptySave(tabId, nowMs);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
@@ -383,7 +412,7 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now(), ma
   base.activeSlotIndex = [0, 1, 2].includes(raw.activeSlotIndex) ? raw.activeSlotIndex : 0;
   base.prefs = sanitizePrefs(raw.prefs);
   base.attemptFlags = sanitizeAttemptFlags(raw.attemptFlags);
-  if (Array.isArray(raw.freeWins)) base.freeWins = raw.freeWins.filter(id => typeof id === 'string' && id.startsWith('free:')).slice(-48);
+  if (Array.isArray(raw.freeWins)) base.freeWins = freeRanges(raw.freeWins);
   base.ledgers = {
     classic: sanitizeLedger(raw.ledgers && raw.ledgers.classic, false),
     vein: sanitizeLedger(raw.ledgers && raw.ledgers.vein, true),
@@ -472,7 +501,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
       ])).slice(0, 28),
     },
     attemptFlags: {},
-    freeWins: [...new Set([...local.freeWins, ...disk.freeWins])].slice(-48),
+    freeWins: freeRanges([...local.freeWins, ...disk.freeWins]),
     freeShuffleBags: { ...disk.freeShuffleBags, ...local.freeShuffleBags },
     freeIssueCounters: { ...local.freeIssueCounters },
     prefs: {
@@ -725,7 +754,7 @@ export function createSaveManager(options = {}) {
       if (decision === 'load_latest') {
         // No write on ordinary adoption. A local award or independent draft
         // still has to survive the subsequent reload.
-        const progress = s => JSON.stringify([s.slots.map(draftKey), s.ledgers, s.attemptFlags, s.clippings, s.freeIssueCounters]);
+        const progress = s => JSON.stringify([s.slots.map(draftKey), s.ledgers, s.attemptFlags, s.clippings, s.freeWins, s.freeIssueCounters]);
         if (progress(toWrite) === progress(disk)) {
           accept(disk);
           return { saved: true, doc: toWrite };

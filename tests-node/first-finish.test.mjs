@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameState } from '../src/core/state.js';
 import { solveMvr } from '../src/core/transforms.js';
-import { SAVE_KEY } from '../src/core/save.js';
+import { SAVE_KEY, normalizeSave, unionMergeSaves, writeWithCompaction } from '../src/core/save.js';
 
 const dateKey = '2026-12-12', next = '2026-12-13', key = dateKey + '|easy';
 function fixture() {
@@ -237,4 +237,63 @@ test('queued simultaneous credits publish only inside the exclusive section and 
   d.handleStorageEvent({ key: SAVE_KEY, newValue: null });
   queue.shift()();
   assert.equal(await held[2], null);
+});
+
+test('Free wins survive a full archive, 48 newer credits and a faster stale duplicate without closing a real hole', () => {
+  const { open, prepare, read, tick, storage } = fixture();
+  prepare(open('setup'), 'free');
+  const doc = read();
+  doc.clippings.unlocked = Array.from({ length: 28 }, (_, i) => i + 1);
+  storage.setItem(SAVE_KEY, JSON.stringify(doc));
+  const a = open('a'), duplicate = open('b');
+  duplicate.pause();
+  tick(4000);
+  finish(a);
+  for (let id = 3; id <= 50; id++) {
+    prepare(a, 'free', id);
+    tick(5000);
+    assert.equal(finish(a).practiceReplay, false);
+  }
+  const before = read();
+  assert.equal(before.ledgers.classic.totalSolves, 49);
+  duplicate.resume();
+  tick(1100);
+  const replay = finish(duplicate);
+  report(null, replay, read());
+  assert.equal(replay.elapsedMs, 1100);
+  assert.equal(replay.practiceReplay, true);
+  assert.equal(replay.newlyUnlockedClippingId, null);
+  assert.deepEqual(read().ledgers, before.ledgers);
+  assert.deepEqual(read().clippings, before.clippings);
+  const later = open('reload');
+  prepare(later, 'free', 2);
+  tick(2000);
+  assert.equal(finish(later).practiceReplay, false);
+  assert.equal(read().ledgers.classic.totalSolves, 50);
+  assert.equal(read().ledgers.classic.bestTimesMs.easy, 2000);
+  assert.equal(read().freeWins.length, 1);
+  assert.ok(Object.keys(read().attemptFlags).length <= 1);
+});
+
+test('Free receipts import isolated legacy wins, merge both ways by variant and tier, and survive tier-five compaction', () => {
+  const { open, prepare, read } = fixture();
+  prepare(open('a'), 'free');
+  const ids = Array.from({ length: 200 }, (_, i) => 'free:classic:easy:' + (i + 1));
+  const left = normalizeSave({ ...read(), freeWins: ids.filter((_, i) => i % 2) });
+  const right = normalizeSave({ ...read(), freeWins: [...ids.filter((_, i) => !(i % 2)),
+    'free:vein:easy:1', 'free:classic:hard:1'] });
+  assert.equal(left.freeWins.length, 100);
+  assert.deepEqual(normalizeSave({ freeWins: [null, 'free:classic:easy:', ['free:classic:easy', 3, 1],
+    ['free:classic:hard', 1, Number.MAX_SAFE_INTEGER + 1], ['free:vein:bogus', 1, 2]] }).freeWins, []);
+  for (const [a, b] of [[left, right], [right, left]]) {
+    const merged = unionMergeSaves(a, b);
+    let tries = 0, saved;
+    const result = writeWithCompaction({ setItem(_, json) {
+      if (tries++ < 5) throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' });
+      saved = normalizeSave(JSON.parse(json));
+    } }, merged);
+    assert.equal(result.compactedTier, 5);
+    assert.deepEqual(saved.freeWins, [['free:classic:easy', 1, 200], ['free:classic:hard', 1, 1], ['free:vein:easy', 1, 1]]);
+    assert.deepEqual(unionMergeSaves(saved, a).freeWins, saved.freeWins);
+  }
 });
