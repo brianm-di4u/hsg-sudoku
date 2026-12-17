@@ -13,6 +13,7 @@
 //   (6) Strict LF line endings & zero external https:// / http:// URLs in built index.html.
 
 import crypto from 'node:crypto';
+import { projectedInput } from './offline-inputs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -392,7 +393,7 @@ function treeShakeModuleExact(code, keptExports) {
 
 // Pure in-memory reproduction of shared/tools/inline.mjs bundling (0 disk writes, 0 mtime checks).
 function buildInlineHtmlInMemory(srcDir, entryHtmlPath) {
-  const readLf = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n?/g, '\n');
+  const readLf = (f) => projectedInput(path.dirname(srcDir), f).replace(/\r\n?/g, '\n');
   const safeScript = (s) => s.replace(/<\/script/gi, '<\\/script');
   const safeStyle = (s) => s.replace(/<\/style/gi, '<\\/style');
   const inlineCss = (file, seen = new Set()) => {
@@ -481,6 +482,14 @@ function buildInlineHtmlInMemory(srcDir, entryHtmlPath) {
         return '';
       });
       const used = usedExports.get(file);
+      // The canonical bank also supplies build-only tools. Never silently bind
+      // a new runtime import to undefined after projecting its smaller API.
+      if (file === path.resolve(srcDir, 'data/seeds-packed.js')) {
+        if (!(used instanceof Set)) throw Error('Import named runtime seed accessors only');
+        for (const name of used) {
+          if (!exportsList.includes(name)) throw Error('Missing runtime seed accessor: ' + name);
+        }
+      }
       let kept = exportsList;
       if (used instanceof Set) {
         kept = exportsList.filter((e) => used.has(e.split(':')[0].trim()));
@@ -723,7 +732,7 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
   const allSrcWired = graph.size > 0 && reachableFromMain.size === graph.size;
 
   // --- (2) Compiled index.html Byte Budgets & Per-Subsystem Telemetry ---
-  const htmlPath = path.join(rootDir, 'index.html');
+  const htmlPath = opts.candidate || path.join(rootDir, 'index.html');
   let htmlBuf = null;
   if (!fs.existsSync(htmlPath)) {
     failures.push('index.html missing (run npm.cmd run build)');
@@ -1654,14 +1663,15 @@ export function runPipelineChecks(rootDir = ROOT, opts = {}) {
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
-  const res = runPipelineChecks(ROOT);
+if (isMain) printChecks(runPipelineChecks(ROOT));
+export function printChecks(res) {
   const { indexHtml, projectedBundle, assets, cvd, radialWorst, elapsedMs, moduleCount } = res.telemetry;
   for (const w of res.warnings) console.warn(`WARN: ${w}`);
   if (!res.ok) {
     for (const f of res.failures) console.error(`FAIL: ${f}`);
     console.error(`FAIL check-pipeline (${res.failures.length} failure(s), ${elapsedMs} ms)`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   const rawKb = indexHtml ? (indexHtml.rawBytes / 1024).toFixed(2) : '0.00';
   const gzKb = indexHtml ? (indexHtml.gzipBytes / 1024).toFixed(2) : '0.00';

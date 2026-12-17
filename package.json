@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "setup": "cd shared/test-harness && npm install && npx playwright install chromium firefox webkit",
-    "build": "node shared/tools/inline.mjs . && node tools/check-pipeline.mjs",
+    "build": "node tools/export-offline.mjs",
     "pack:art": "node shared/test-harness/art-pack.mjs . --from-assets",
     "build:fonts": "node tools/build-font.mjs",
     "facts": "node tools/check-facts.mjs",
