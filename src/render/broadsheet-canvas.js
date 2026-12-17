@@ -1126,16 +1126,28 @@ export function createBroadsheetCanvas(options = {}) {
       const el = clockMs - arc.startMs, dur = rig.reducedMotion ? 220 : arc.durationMs;
       if (el >= dur || el < 0) { arc.active = false; continue; }
       activeArcs++; activeCount++;
-      if (CELL_ROW[arc.cellA] === CELL_ROW[arc.cellB] || CELL_COL[arc.cellA] === CELL_COL[arc.cellB]) continue;
       const x1 = cellX(arc.cellA) + c * 0.5, y1 = cellY(arc.cellA) + c * 0.5, x2 = cellX(arc.cellB) + c * 0.5, y2 = cellY(arc.cellB) + c * 0.5;
       const dx = x2 - x1, dy = y2 - y1, len = M.hypot(dx, dy) || 1, trim = c * 0.52, bow = M.min(28, len * 0.16);
       const sx = x1 + (dx / len) * trim, sy = y1 + (dy / len) * trim, ex = x2 - (dx / len) * trim, ey = y2 - (dy / len) * trim;
-      ctx.save();
+      if (activeArcs === 1) {
+        // Share the cutouts across both links. Reserve the full note field,
+        // including a departing note whose saved bit has already cleared.
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, bp, bp);
+        for (let cell = 0; cell < CELL_COUNT; cell++) {
+          const notes = boardState.manualNotes?.[cell] || boardState.activeHint?.overlayNotes?.some(n => n.cell === cell)
+            || notePool.some(n => n.active && n.cell === cell);
+          if (!notes && !boardState.grid[cell] && !isCellAnimatingDigit(cell)) continue;
+          const inset = notes ? 1 : c * 0.1;
+          ctx.rect(cellX(cell) + inset, cellY(cell) + inset, c - 2 * inset, c - 2 * inset);
+        }
+        ctx.clip('evenodd');
+      }
       ctx.globalAlpha = rig.reducedMotion ? 0.55 : M.min(0.72, 0.72 * (1 - (el / dur) * 0.65));
       ctx.strokeStyle = arc.kind === 'hint' ? colors.hintColor : colors.conflictColor; ctx.lineWidth = 1.5; ctx.setLineDash?.([4, 4]);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo((sx + ex) * 0.5 - (dy / len) * bow, (sy + ey) * 0.5 + (dx / len) * bow, ex, ey);
-      ctx.stroke(); ctx.restore(); countDraw();
+      ctx.stroke(); countDraw();
     }
+    if (activeArcs) ctx.restore();
     if (activeArcs > stats.poolWatermarks.arcs) stats.poolWatermarks.arcs = activeArcs;
     return activeCount;
   }
