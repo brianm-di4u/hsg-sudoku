@@ -483,10 +483,23 @@ export function createWebAudioEngine(o0 = {}) {
   const mAud = (a) => { a && (mSt === S5a || mSt === S5c) && sms(S5b); };
   const ePn = (p) => (p && 'pureNewsprint' in p ? !!p.pureNewsprint : pn !== null ? pn : !!rig.pureNewsprint);
   const resG = () => { clrS(); ep++; sRes(); rp(g.masterGate.gain, 1, .04, ct(ctx)); startMT(); };
+  // Chromium can synchronously query the output device for tens of ms. Use
+  // a task after first paint for that alone. No graph or resume until input.
+  let spare = null;
+  const prime = () => {
+    if (spare || ctx || resumePending || !Ctor || !(sEn && sV || mEn && mV)) return;
+    tryC(() => {
+      const silent = spare = new Ctor();
+      silent.suspend().catch(() => {
+        if (spare === silent) { spare = null; silent.close().catch(() => {}); }
+      });
+    });
+  };
   const ensCtx = () => {
     if (ctx) return true; if (!Ctor) return av = false;
     try {
-      ctx = new Ctor(); g = buildAudioGraph(ctx, lvObj(), { theme: th, seed: o0.seed }); av = true;
+      ctx = spare && spare.state !== 'closed' ? spare : new Ctor(); spare = null;
+      g = buildAudioGraph(ctx, lvObj(), { theme: th, seed: o0.seed }); av = true;
       ctx.addEventListener?.('statechange', () => {
         if (!ctx) return;
         if (ctx.state === 'interrupted' || ctx.state === 'suspended') { nRes = true; stopAmb(0); }
@@ -518,7 +531,12 @@ export function createWebAudioEngine(o0 = {}) {
     }
     a.push(v);
   };
-  const unlock = () => { if (!ensCtx()) return false; resG(); unl = true; nRes = ctx.state !== 'running'; return true; };
+  const unlock = () => {
+    if (!ensCtx()) { resumePending = false; pendingCues.length = 0; return false; }
+    resG(); unl = true; nRes = ctx.state !== 'running';
+    if (!nRes) { resumePending = false; flushPendingCues(); }
+    return true;
+  };
   const hide = (im = false) => {
     const e = ++ep, imm = !!im; stopMT(); stopAmb(imm ? 0 : .025); clrS(); pendingCues.length = 0; resumePending = false; if (!g) return { epoch: e, immediate: imm };
     const susp = () => { tryC(() => ctx.suspend?.()?.catch?.(() => {})); nRes = true; };
@@ -544,7 +562,7 @@ export function createWebAudioEngine(o0 = {}) {
     if (g && ctx?.state === 'running') {
       regV(lane, { cell: p.cell ?? -1, ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion: r0, jitter: jit(), musicOwnsHarmony: mOwns }) });
       sc = true;
-    } else if (g && ctx && resumePending && ctx.state !== 'running' && ctx.state !== 'closed') {
+    } else if (resumePending && ctx?.state !== 'running' && ctx?.state !== 'closed') {
       const qNow = monoNow();
       for (let i = pendingCues.length - 1; i >= 0; i--) {
         if (qNow - pendingCues[i].queuedAt > PENDING_CUE_TTL_MS) pendingCues.splice(i, 1);
@@ -578,14 +596,40 @@ export function createWebAudioEngine(o0 = {}) {
       us?.();
       const w = env.window || G.window, d = env.document || G.document, cl = [];
       const bindHide = env.attachWindowHide !== undefined ? Boolean(env.attachWindowHide) : attachWinHideDefault;
-      const pairs = [[w,'pointerdown',unlock,{capture:true}],[w,'keydown',unlock,{capture:true}]];
+      // Only prime on Chromium. Firefox warns even for an empty suspended
+      // context. Keep the default device, rate and gesture path everywhere.
+      const chromium = w?.navigator?.userAgentData?.brands?.some(b => b.brand === 'Chromium') || w?.chrome || Ctor?.prototype?.setSinkId;
+      if (chromium && w?.requestAnimationFrame) {
+        // An idle callback can be starved until the first press during load.
+        let task;
+        const frame = w.requestAnimationFrame(() => {
+          task = sT(() => { if (!d?.hidden) prime(); }, 0);
+        });
+        cl.push(() => { w.cancelAnimationFrame(frame); if (task != null) cT(task); });
+      }
+      const gesture = e => {
+        if (e?.isTrusted === false) return;
+        if (e?.type === 'pointercancel') {
+          if (!unl) { resumePending = false; pendingCues.length = 0; }
+          return;
+        }
+        if (e?.type === 'pointerup' && (unl || !resumePending)) return;
+        // Touch can receive its first activation on release. Preserve the
+        // press cue in the existing resume queue until the browser permits it.
+        if (!unl && w?.navigator?.userActivation?.hasBeenActive === false) {
+          if (e?.type === 'pointerdown') resumePending = !!Ctor;
+          return;
+        }
+        unlock();
+      };
+      const pairs = ['pointerdown','pointerup','pointercancel','keydown'].map(ev => [w,ev,gesture,{capture:true}]);
       if (bindHide) {
         pairs.push([d,'visibilitychange',()=>d.visibilityState==='hidden'||d.hidden?hide(0):ret()],[w,'blur',()=>hide(0)],[w,'focus',ret],[w,'pagehide',()=>hide(1)]);
       }
       pairs.forEach(([el,ev,fn,cap]) => {
         el?.addEventListener && (el.addEventListener(ev, fn, cap), cl.push(() => el.removeEventListener?.(ev, fn, cap)));
       });
-      us = () => { cl.forEach((f) => f()); us = null; }; return { attached: cl.length > 0 };
+      us = () => { cl.forEach((f) => f()); tryC(() => spare?.close().catch(() => {})); spare = null; us = null; }; return { attached: cl.length > 0 };
     },
     chokeVoice(cell, kind = 'stroke', ms = 11) {
       const a = ln[kind === 'note' ? 'note' : kind === 'eraser' ? 'eraser' : 'graphite']; let n = 0;

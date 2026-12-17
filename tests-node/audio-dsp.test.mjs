@@ -312,6 +312,98 @@ test('W6-S5-01: Sample-rate-agnostic buildAudioGraph (44.1/48/22.05 kHz), 4-tap 
   assert.equal(computeColumnPan(8), 0.28);
 });
 
+function coldAudio(t, prefs = {}, chromium = true) {
+  const env = createFakeBrowserEnv();
+  const { FakeAudioContext, instances } = createFakeAudioContextClass();
+  const userActivation = { hasBeenActive: false };
+  let frame, task;
+  Object.assign(env.window, {
+    navigator: { userActivation, userAgentData: { brands: chromium ? [{ brand: 'Chromium' }] : [] } },
+    requestAnimationFrame(fn) { frame = fn; return 1; },
+    cancelAnimationFrame() { frame = null; },
+  });
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, nowMs: () => 100,
+    setTimeout(fn) { task = fn; return 1; }, clearTimeout() { task = null; }, ...prefs });
+  engine.attachLifecycleListeners(env);
+  t.after(() => engine.dispose());
+  return { engine, instances, env, userActivation, idle() {
+    const before = instances.length;
+    frame?.();
+    assert.equal(instances.length, before, 'device query stays outside the first paint');
+    task?.();
+  }, send(type, isTrusted = true) {
+    for (const l of env.winListeners) if (l.ev === type) l.fn({ type, isTrusted });
+  } };
+}
+
+test('W3-S5-01: Chromium can prepare one silent device without enabling the graph or advancing activation', t => {
+  const { engine, instances, idle, send, userActivation } = coldAudio(t);
+  assert.equal(instances.length, 0, 'registration must not block on audio');
+  idle();
+  assert.equal(instances.length, 1, 'device query outside input');
+  const ctx = instances[0];
+  assert.equal(ctx.suspendCalls, 1);
+  send('focus'); send('keydown', false); send('pointerdown', false);
+  assert.equal(ctx.nodes.length, 0);
+  assert.equal(ctx.resumeCalls, 0);
+  assert.equal(engine.getState().unlocked, false);
+  assert.equal(engine.getGraph(), null);
+  userActivation.hasBeenActive = true;
+  send('keydown');
+  assert.equal(instances.length, 1);
+  assert.equal(ctx.resumeCalls, 1);
+  assert.equal(ctx.state, 'running');
+  assert.ok(engine.getGraph());
+  ctx.setState('interrupted');
+  send('pointerdown');
+  assert.equal(ctx.resumeCalls, 2);
+  assert.equal(ctx.state, 'running');
+});
+
+test('W3-S5-01: touch release owns activation and the pending key sounds exactly once', t => {
+  for (const chromium of [true, false]) {
+    const { engine, instances, idle, send, userActivation } = coldAudio(t, {}, chromium);
+    idle();
+    send('pointerdown');
+    assert.equal(engine.getState().unlocked, false, 'down lacks activation');
+    assert.equal(instances.length, chromium ? 1 : 0);
+    assert.equal(engine.playCue('sfx_ui_keycap').queued, true);
+    userActivation.hasBeenActive = true;
+    send('pointerup');
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].state, 'running');
+    assert.equal(engine.audioTrace().filter(c => c.scheduled && c.cueId === 'sfx_ui_keycap').length, 1);
+    assert.equal(engine.getState().pendingCueCount, 0);
+  }
+});
+
+test('W3-S5-01: cancel, mute, hide and detachment cannot leave a pending strike or an unused context', t => {
+  for (const end of ['pointercancel', 'pagehide', 'mute']) {
+    const { engine, idle, send, userActivation } = coldAudio(t);
+    idle(); send('pointerdown');
+    assert.equal(engine.playCue('sfx_ui_keycap').queued, true);
+    if (end === 'mute') engine.setSfxEnabled(false); else send(end);
+    userActivation.hasBeenActive = true;
+    send('pointerup'); send('keydown');
+    assert.equal(engine.audioTrace().filter(c => c.scheduled).length, 0);
+    assert.equal(engine.getState().pendingCueCount, 0);
+  }
+  const muted = coldAudio(t, { sfxEnabled: false, musicEnabled: false });
+  muted.idle();
+  assert.equal(muted.instances.length, 0);
+  const hidden = coldAudio(t);
+  hidden.env.document.hidden = true; hidden.idle();
+  assert.equal(hidden.instances.length, 0);
+  const unused = coldAudio(t);
+  unused.idle(); unused.engine.detachLifecycleListeners();
+  assert.equal(unused.instances[0].closeCalls, 1);
+  const early = coldAudio(t);
+  early.userActivation.hasBeenActive = true;
+  early.send('pointerdown'); early.idle();
+  assert.equal(early.instances.length, 1);
+  assert.equal(early.instances[0].state, 'running');
+});
+
 test('W6-S5-01: Capture-phase first-gesture unlock, iOS interrupted statechange recovery & atomic suspendEpoch guard', () => {
   const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 48000, initialState: 'suspended' });
   const env = createFakeBrowserEnv();
