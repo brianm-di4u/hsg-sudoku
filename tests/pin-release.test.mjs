@@ -33,14 +33,17 @@ export const tests = [{
         await t.game('act','togglePencil',notes);
         for(const gap of [100,1000]) for(const keyboard of [false,true]) {
           const press=()=>keyboard ? p.keyboard.press('9') : activate(key(9));
+          // Drain earlier narration outside the measured pair.
+          await p.clock.fastForward(250);
           await press();
           const locked=await snap(9);
           t.equal(locked.slice(0,2),['true','true'],'pin');
           await p.clock.fastForward(gap);
           await press();
+          await p.clock.fastForward(250);
           const free=await snap(9);
           t.equal([free[0],free[1],(await t.state()).digitFirstLocked],['false','false',0],'released');
-          t.expect(locked[2].includes('release') && locked[5] && free[3].includes('released'),'release guidance and speech');
+          t.expect(locked[2].includes('release') && locked[5] && locked[3]==='Digit 9 locked' && free[3].includes('released'),'release guidance and speech');
           if(width===863) {
             for(const n of [0,1,1]) await p.locator('.box-picker button').nth(n).tap();
           } else await activate('.grid-cell[data-cell="0"]');
@@ -65,6 +68,7 @@ export const tests = [{
       await t.game('act','setPrefs',{inputStyle:'smart',keyboardPreset,singleKeyShortcuts:true});
       await t.game('act','selectCell',{cell:0,toggleDeselect:false});
       await p.keyboard.press(key);
+      await p.waitForFunction(()=>document.querySelector('#sr-polite').textContent.includes('filled square'));
       t.expect(await p.isVisible('#ui-toast') && (await p.textContent('#sr-polite')).includes('filled square'),'visible polite guidance');
       const s=await t.state(), cell=s.grid.findIndex(Boolean);
       await t.game('act','selectCell',{cell,toggleDeselect:false});
