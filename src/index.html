@@ -13,6 +13,8 @@
 
 <svg class="svg-defs" aria-hidden="true" focusable="false">
 <defs>
+<!-- Lift the faint rectangular render matte before seating hardware in page light. -->
+<filter id="hardware" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="linear" slope="1.36" intercept="-.36"/></feComponentTransfer></filter>
 <filter id="hsg-night-woodcut" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.3917 -1.0370 -0.1047 0 0.94 -0.3083 -0.3370 -0.1047 0 0.91 -0.3083 -1.0370 0.5953 0 0.85 0 0 0 1 0"/></filter>
 <symbol id="ic-undo" viewBox="0 0 20 20"><path d="M7 5L3 9l4 4M4 9h8a4.5 4.5 0 1 1 0 9H9"/></symbol>
 <symbol id="ic-redo" viewBox="0 0 20 20"><path d="M13 5l4 4-4 4M16 9H8a4.5 4.5 0 1 0 0 9h3"/></symbol>
