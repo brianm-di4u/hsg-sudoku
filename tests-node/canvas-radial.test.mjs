@@ -1902,3 +1902,60 @@ test('W6-S5-04 (CD-WF6-42): Canvas enqueueNote syncs per-digit durationMs to NOT
 
   engine.dispose();
 });
+
+test('A revealed single borrows only its own interior, including the moving pencil', () => {
+  for (const [width,height,theme] of [[320,568,'daylight'],[1280,800,'night_lamp']]) {
+    for (const mode of ['classic','vein']) {
+      const cell = mode==='classic'?0:M_ALPHA_CENTER_CELL;
+      const harness = createMockCanvasHarness(), rig = createRigContext({theme,animClockMs:0});
+      const engine = createBroadsheetCanvas({createCanvas:harness.createCanvas,rigContext:rig,nowFn:()=>rig.animClockMs});
+      const metrics = computeBoardLayoutMetrics({width,height,dpr:2});
+      engine.setLayout(metrics);
+      const size = metrics.cellCss, x = metrics.colX[CELL_COL[cell]], y = metrics.rowY[CELL_ROW[cell]];
+      const state = makeBoardState({mode,selectedCell:cell});
+      state.grid.fill(0); state.givens.fill(0); state.manualNotes.fill(0);
+      state.manualNotes[cell]=346; state.manualNotes[80]=4;
+      const single = {cell,mask:256,eliminatedMask:0};
+      const hint = {stage:2,houses:[0],targetCells:[cell],proofCells:[],overlayNotes:[single]};
+      const settled = harness.canvases.find(cv=>cv!==engine.boardCanvas && cv.width===Math.round(metrics.boardPx*metrics.effectiveDpr))._ctx.ops;
+      const board=engine.boardCanvas._ctx.ops;
+      function draw(activeHint) {
+        settled.length=board.length=0;
+        engine.setBoardState({...state,activeHint});
+        const images=settled.filter(o=>o.op==='drawImage' && o.srcW===18*o.srcH);
+        const mask=images.reduce((bits,o)=>{
+          const [, ,w,,dx,dy]=o.args;
+          return dx>=x && dx<x+size && dy>=y && dy<y+size ? bits | (1<<Math.floor(o.args[0]/(2*w))) : bits;
+        },0);
+        const ring=board.some(o=>o.op==='arc' && o.x===x+size/2 && o.y===y+size/2);
+        assert.equal(state.manualNotes[cell],346);
+        return [mask,ring,images.some(o=>o.args[4]>=metrics.colX[8])];
+      }
+      assert.deepEqual(draw({...hint,stage:1}),[346,false,true]);
+      assert.deepEqual(draw(hint),[0,true,true]);
+      assert.equal(draw({...hint,overlayNotes:[{...single,eliminatedMask:256}]})[0],346);
+      assert.deepEqual(draw(hint),[0,true,true]);
+      assert.equal(draw({...hint,overlayNotes:[single,{cell:80,mask:4,eliminatedMask:4}]})[0],346);
+      assert.equal(draw(null)[0],346);
+      engine.enqueueNote(cell,5,false,100,{noStartLoop:true});
+      function moving(activeHint) {
+        engine.setBoardState({...state,activeHint});
+        board.length=0;
+        engine.renderAt(125);
+        const stroke=board.findIndex(o=>o.op==='stroke' && o.strokeStyle===PALETTES[theme].foregrounds.notes_3x3);
+        assert.ok(stroke>=0);
+        return board[stroke-1].op!=='beginPath';
+      }
+      assert.ok(moving(null));
+      assert.equal(moving(hint),false);
+      assert.ok(moving(null));
+      state.grid[cell+1]=5;
+      assert.equal(moving(null),false);
+      rig.pureNewsprint=true;
+      assert.ok(moving(null));
+      rig.pureNewsprint=false;
+      state.grid[cell+1]=0;
+      assert.ok(moving(null));
+    }
+  }
+});

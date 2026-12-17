@@ -498,7 +498,11 @@ export function createBroadsheetCanvas(options = {}) {
     return true;
   }
 
+  // The explanation borrows one interior. Keep the stored candidates untouched.
+  let explainedCell = -1;
   function computeVisibleNoteMask(cellIdx, rawMask) {
+    if (cellIdx === explainedCell) return 0;
+    if (rig.pureNewsprint) return rawMask;
     if (!boardState?.grid) return rawMask;
     const peers = isVeinMode(boardState.mode) ? PEERS_VEIN[cellIdx] : PEERS_CLASSIC[cellIdx];
     let blocked = 0;
@@ -572,7 +576,7 @@ export function createBroadsheetCanvas(options = {}) {
     } else if (digit === 0 && boardState.manualNotes && cacheState.microStrip) {
       const rawMask = boardState.manualNotes[cellIdx] & 0x1ff;
       if (rawMask) {
-        const visibleMask = rig.pureNewsprint ? rawMask : computeVisibleNoteMask(cellIdx, rawMask);
+        const visibleMask = computeVisibleNoteMask(cellIdx, rawMask);
         const strip = cacheState.microStrip, sw = g.slotWidth, snap1x = settledDpr <= 1.05;
         for (let d = 1; d <= 9; d++) {
           if ((visibleMask & CELL_DIGIT_BIT[d]) === 0 || isCellAnimatingNote(cellIdx, d)) continue;
@@ -853,14 +857,9 @@ export function createBroadsheetCanvas(options = {}) {
       }
       if (!isStage0 && hint.overlayNotes?.length) {
         ctx.save();
-        const single = hint.overlayNotes.length === 1 ? hint.overlayNotes[0] : null;
-        const sMask = single ? ((single.mask || 0) & 0x1ff) : 0;
-        const singlePlacement = Boolean(single && sMask > 0 && (sMask & (sMask - 1)) === 0 && !((single.eliminatedMask || 0) & 0x1ff)
-          && validCell(single.cell) && (!boardState.grid || (boardState.grid[single.cell] | 0) === 0));
-        if (singlePlacement) {
-          let targetDigit = 1;
-          for (let d = 1; d <= 9; d++) if (sMask & CELL_DIGIT_BIT[d]) { targetDigit = d; break; }
-          const cx = cellX(single.cell) + c * 0.5, cy = cellY(single.cell) + c * 0.5, gh = M.max(14, c * 0.42), gw = gh * 0.72;
+        if (explainedCell >= 0) {
+          const targetDigit = 32 - M.clz32(hint.overlayNotes[0].mask);
+          const cx = cellX(explainedCell) + c * 0.5, cy = cellY(explainedCell) + c * 0.5, gh = M.max(14, c * 0.42), gw = gh * 0.72;
           setRoundStroke(ctx, colors.hintColor, M.max(1.5, c * 0.032)); ctx.setLineDash?.([]);
           ctx.beginPath(); traceNoteSkeleton(ctx, NOTE_MICRO_SKELETONS[targetDigit][0], cx - gw * 0.5, cy - gh * 0.5, gw, gh); ctx.stroke(); countDraw();
           ctx.lineWidth = 1.35; ctx.setLineDash?.([2.2, 2]);
@@ -876,7 +875,7 @@ export function createBroadsheetCanvas(options = {}) {
             const item = hint.overlayNotes[i], cell = item.cell;
             if (!validCell(cell) || (boardState.grid && (boardState.grid[cell] | 0) !== 0)) continue;
             const rawM = boardState.manualNotes ? (boardState.manualNotes[cell] & 0x1ff) : 0;
-            const visM = rig.pureNewsprint ? rawM : computeVisibleNoteMask(cell, rawM);
+            const visM = computeVisibleNoteMask(cell, rawM);
             const needed = (((item.mask || 0) | (item.eliminatedMask || 0)) & 0x1ff) & ~visM;
             if (needed) forMask(cellX(cell), cellY(cell), needed, (d, sr) => { traceNoteSkeleton(ctx, NOTE_MICRO_SKELETONS[d][0], sr.x, sr.y, sr.width, sr.height); hasTransientNum = true; });
           }
@@ -956,7 +955,7 @@ export function createBroadsheetCanvas(options = {}) {
       ctx.beginPath();
       for (let i = 0; i < NOTE_POOL_SIZE; i++) {
         const slot = notePool[i];
-        if (!slot.active) continue;
+        if (!slot.active || !computeVisibleNoteMask(slot.cell, CELL_DIGIT_BIT[slot.digit])) continue;
         const p = M.min(1, M.max(0, (clockMs - slot.startMs) / slot.durationMs)), ease = 1 - (1 - p) ** 3;
         const u = slot.removing ? (1 - ease) : (0.18 + 0.82 * ease);
         if (u <= 0.01) continue;
@@ -1318,7 +1317,11 @@ export function createBroadsheetCanvas(options = {}) {
     }
 
     const ah = nextState?.activeHint;
-    const hintKey = ah ? `${ah.stage}:${ah.stage0Kind || ''}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
+    const single = ah?.stage === 2 && ah.overlayNotes?.length === 1 ? ah.overlayNotes[0] : null;
+    const mask = single?.mask;
+    explainedCell = Number.isInteger(mask) && mask > 0 && mask <= 256 && !(mask & (mask - 1)) && !single.eliminatedMask
+      && Number.isInteger(single.cell) && validCell(single.cell) && nextState.grid?.[single.cell] === 0 ? single.cell : -1;
+    const hintKey = ah ? `${explainedCell}:${ah.stage}:${ah.stage0Kind || ''}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
     const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${hintKey}|${nextState?.puzzleInstanceId}`;
 
     if (!opts.forceRebuild && !offscreenCaches.isFullBoardDirty() && nextSettledKey === lastSettledKey) {
