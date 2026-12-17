@@ -206,8 +206,8 @@ export function formatDeskGuideCopy(pf = {}, t = false) {
   const lk = !sk ? '' : (p === 'wasd' ? ' (or press X)' : (p === 'standard' ? ' (or press L)' : ''));
   const nc = t ? 'Tap Notes for pencil marks.' : (sk ? `Press ${getNotesKeyLabel(pf)} for pencil notes.` : 'Click Notes or hold Shift+1–9 for pencil marks.');
   if (sy === 'cell_first') return `${nv}${nm} to inscribe. ${nc}`;
-  if (sy === 'digit_first') return `${vb} a digit${lk} to lock & stamp across the sheet. ${nc}`;
-  return `${nv}${nm} to inscribe. Hold any digit key${lk} to lock & stamp across the sheet. ${nc}`;
+  if (sy === 'digit_first') return `${vb} a digit${lk} to pin. Repeat to release. ${nc}`;
+  return `${nv}${nm} to inscribe. Hold a key${lk} to pin a digit. ${nc}`;
 }
 
 const SLIP_RETURN_FOCUS = F({
@@ -1037,9 +1037,10 @@ export function createBroadsheetUi(deps = {}) {
     T('stamp-lock', sn.digitFirstLocked || '•');
     root.dataset.pencilMode = `${pen}`; if (dc) dc.dataset.pencilMode = `${pen}`;
     const aSt = !iS && (bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL || ((cm?.spareH ?? 0) >= 24 && bp !== BP.MOBILE_LANDSCAPE));
-    const noK = isTouchOrNoSingleKey(st, cm, win), lV = noK ? 'Tap' : 'Click', rC = noK ? '(tap digit again to release)' : '(Esc to release)';
-    const wsp = !aSt ? '' : (sn.digitFirstLocked > 0
-      ? (pen ? `Notes · Digit ${sn.digitFirstLocked} Locked · ${lV} squares to toggle note ${rC}` : `Digit ${sn.digitFirstLocked} Locked · ${lV} squares to inscribe ${rC}`)
+    const pin = sn.digitFirstLocked;
+    const release = sn.inputStyle === 'smart' ? 'Pause briefly, then press' : 'Press';
+    const wsp = !aSt ? '' : (pin
+      ? `${pen ? 'Notes' : 'Ink'} · ${release} ${pin} to release`
       : (pen ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (ar.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
     H('whisper-strip', !wsp); if (wsp) T('whisper-strip-text', wsp);
 
@@ -1082,7 +1083,7 @@ export function createBroadsheetUi(deps = {}) {
         b.dataset.activeMatch = `${!lk && !iS && !iP && !ar.pureNewsprint && sD === d}`; P(b, lk);
         const rm = Q(b, '.digit-rem'); if (rm) rm.textContent = !inf.showCount ? '' : (inf.overCountBadge || (inf.retired ? '✓' : `${inf.remaining}`));
         const count = !inf.showCount ? '' : inf.retired ? ', all 9 placed' : excess ? `, ${inf.overCount} over` : `, ${inf.remaining} remaining`;
-        SA(b, 'aria-label', `Digit ${d}${lk ? ', locked' : ''}${clash ? ', duplicate' : ''}${count}`);
+        SA(b, 'aria-label', `Digit ${d}${lk ? `, locked. ${release} again to release` : ''}${clash ? ', duplicate' : ''}${count}`);
       }
       for (const [k, dis] of [['undo', st.undoDepth <= 0], ['redo', st.redoDepth <= 0]]) { const b = cb.get(k); if (b) { b.disabled = dis; b.classList.toggle('is-disabled', dis); } }
       const pnB = cb.get('pencil'); if (pnB) { P(pnB, pen); pnB.dataset.rung2Pulse = `${r2P && !pen}`; }
@@ -1709,7 +1710,14 @@ export function createBroadsheetUi(deps = {}) {
     }
     if (tp === 'digit') return void act.onBoardInteraction?.((cmD.viaShift && sn.selectedCell >= 0) ? fsm.executeDigitOnCell(sn.selectedCell, cmD.digit, { viaShift: true }) : fsm.tapDigitPad(cmD.digit, { viaShift: cmD.viaShift }));
     if (['erase', 'undo', 'redo', 'pencil', 'hint', 'proofread'].includes(tp)) return void act.dispatchControl?.(tp);
-    if (tp === 'lock_digit') { fsm.toggleDigitLock(); act.onBoardInteraction?.({}); return; }
+    if (tp === 'lock_digit') {
+      const result = fsm.toggleDigitLock();
+      if (!result.ok) {
+        const msg = result.reason === 'cell_first_only' ? 'Cell-First uses no locks.' : 'Select a filled square to lock its digit.';
+        showToast(msg); announce('polite', msg);
+      }
+      return;
+    }
     if (tp === 'pause') return void act.pause?.();
     if (tp === 'mute') return void act.toggleMute?.();
     if (tp === 'help') return void act.openDrawer?.('colophon', doc.activeElement);

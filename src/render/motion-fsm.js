@@ -899,10 +899,10 @@ export function createMotionFsm(o = {}) {
     if (badDigit(d)) return fail('invalid_digit');
     const t = inputNowMs(), dt = t - lastTap.t;
 
-    if (inStyle === I.DIGIT_FIRST) { setDigitFirstLock(d, 'always_digit_first'); setTap(d, t, -1, false, true); return lockRes(d, 'always_digit_first'); }
+    if (inStyle === I.DIGIT_FIRST && !dfLock) { setDigitFirstLock(d, 'always_digit_first'); setTap(d, t, -1, false, true); return lockRes(d, 'always_digit_first'); }
     if (dfLock > 0) {
       if (dfLock === d) {
-        if (lastTap.unsel && !lastTap.boardAct && dt >= 0 && dt <= K.doubleTapWindowMs) { lastTap.unsel = false; return lockRes(d, 'double_tap_unselected'); }
+        if (inStyle === I.SMART && lastTap.unsel && !lastTap.boardAct && dt >= 0 && dt <= K.doubleTapWindowMs) { lastTap.unsel = false; return lockRes(d, 'double_tap_unselected'); }
         setDigitFirstLock(0, 'tap_unlock'); return ok({ action: 'unlock_digit', digit: d, digitFirstLocked: 0 });
       }
       setDigitFirstLock(d, 'switch_lock'); setTap(d, t, -1, false, sel < 0); return lockRes(d, 'switch_lock');
