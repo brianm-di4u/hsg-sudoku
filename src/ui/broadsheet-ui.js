@@ -1391,32 +1391,46 @@ export function createBroadsheetUi(deps = {}) {
     picker.replaceChildren(choose);
     dc.classList.remove('picking');
   }
+  // Browsers can suppress the click following a canceled drag. Handle
+  // physical releases here and leave click for keyboard and assistive input.
+  function pickerInput(key, action) {
+    let start;
+    const apply = () => {
+      if (dc.contains(key) && !dc.closest('[hidden],[inert]')) action();
+    };
+    key.onpointerdown = e => {
+      if (e.button || !e.isPrimary) return;
+      start = e;
+      key.setPointerCapture(e.pointerId);
+    };
+    key.onpointercancel = () => { start = null; };
+    key.onpointermove = key.onpointerup = e => {
+      if (start?.pointerId !== e.pointerId) return;
+      if (Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > (e.pointerType === 'mouse' ? 14 : 12)) start = null;
+      if (start && e.type === 'pointerup') { start = null; apply(); }
+    };
+    key.onclick = e => { if (!e.detail) apply(); };
+  }
   function showPicker(box) {
     dc.classList.add('picking');
     const cancel = E('button', 'keycap', box ? box.label + ' · Cancel' : 'Cancel');
-    cancel.onclick = () => { closePicker(); tryFocus(choose); };
+    pickerInput(cancel, () => { closePicker(); tryFocus(choose); });
     picker.replaceChildren(cancel);
     const grid = gs.getState().grid;
     for (let i = 0; i < 9; i++) {
       const cell = box?.cells[i], house = HOUSES[18 + i];
       const key = E('button', 'keycap', box ? grid[cell] || '·' : house.label);
       if (box) SA(key, 'aria-label', cells[cell].getAttribute('aria-label'));
-      let start, moved;
-      key.onpointerdown = e => { start = e; moved = false; };
-      key.onpointermove = key.onpointerup = e => {
-        if (start && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > (e.pointerType === 'mouse' ? 14 : 12)) moved = true;
-      };
-      key.onclick = e => {
-        if (!picker.contains(key) || (e.detail && moved)) return;
+      pickerInput(key, () => {
         if (!box) return showPicker(house);
         closePicker();
         actKbd(cell);
-      };
+      });
       picker.append(key);
     }
     tryFocus(cancel.nextSibling);
   }
-  choose.onclick = () => { if (dc.contains(choose) && !dc.closest('[hidden],[inert]')) showPicker(); };
+  pickerInput(choose, () => showPicker());
   on(G('square-nav'), 'click', e => {
     const b = e.target.closest('button'), sn = fsm.getSnapshot();
     if (!b || b.disabled || G('square-nav').inert || !cm.navigatorWidth) return;

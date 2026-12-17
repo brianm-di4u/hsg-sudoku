@@ -115,6 +115,10 @@ export const tests = [{
         const [cancel,...boxes]=await readKeys(10);
         if (android && hand==='right') await t.shot('boxes-'+tag);
         await tap(cancel);
+        await p.locator(picker).press('Enter');
+        await p.keyboard.press('Enter');
+        await p.keyboard.press('Enter');
+        t.equal((await t.state()).selectedCell,0,'keyboard box and square use the same map');
         const contacts=[], visits=[];
         const select = async i=>{
           const x=i%9, y=Math.floor(i/9);
