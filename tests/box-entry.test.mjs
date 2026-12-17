@@ -10,6 +10,9 @@ async function resize(page, width, height) {
     const m = window.__game.layoutMetrics();
     return m.viewportWidth === w && m.viewportHeight === h;
   }, [width,height]);
+  // Layout metrics update before the header swaps orientation.
+  await page.waitForFunction(()=> (innerWidth>innerHeight && innerHeight<=540 ?
+    document.querySelector('#landscape-active-bar') : document.querySelector('#active-header-bar')).getClientRects().length>0);
 }
 
 async function prepare(t, android, hand) {
@@ -71,6 +74,7 @@ export const tests = [{
         const {rects,keys,...summary}=g;
         if (android && width>=floor*9+48) t.expect(Math.min(...g.board.slice(0,2))>=24,'feasible strip '+width);
         rows.push({...summary,deficit:Math.max(0,floor-g.min)});
+        if (android && g.buttons.length) t.log('button guard',hand,width,height,JSON.stringify(g.buttons));
         if (android && hand==='left' && [320,414,430,568].includes(width)) await t.shot('inset-'+width);
       }
       t.log('margins',JSON.stringify({android,hand,rows}));
@@ -139,6 +143,7 @@ export const tests = [{
         await t.touchDrag([x,y],[x+18,y],{steps:3});
         t.equal((await t.state()).manualNotes[blank],0,'drag over slop cancels a locked picker stamp');
         await tap(keys[0]);
+        await readKeys(1);
         await select(blank);
         const mask=1<<(digit-1);
         t.equal((await t.state()).manualNotes[blank],mask,'locked candidate');

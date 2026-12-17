@@ -870,7 +870,7 @@ html.android .scrapbook-grid{padding:0 3px} /* the clippings tilt a pixel or two
 html[data-bp] #desk-controls.short-grid{grid-template-columns:repeat(auto-fit,minmax(44px,1fr));max-width:306px;gap:2px}
 [data-navigator="true"] .box-picker button:only-child{grid-area:1/6/4/7}
 .box-picker{display:contents}
-.box-picker button{padding:1px;font-size:calc(12px*var(--fs));overflow-wrap:anywhere}
+.box-picker button{touch-action:pinch-zoom;padding:1px;font-size:calc(12px*var(--fs));overflow-wrap:anywhere}
 html[data-bp] #desk-controls.picking{grid-template-columns:repeat(4,1fr)}
 .picking [data-ctrl]{display:none}
 .picking .box-picker button:first-child{grid-area:1/4/4/5}
