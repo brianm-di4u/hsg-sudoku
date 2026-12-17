@@ -33,8 +33,8 @@ export const tests = [{
         await t.game('act','togglePencil',notes);
         for(const gap of [100,1000]) for(const keyboard of [false,true]) {
           const press=()=>keyboard ? p.keyboard.press('9') : activate(key(9));
-          // Drain earlier narration outside the measured pair.
-          await p.clock.fastForward(250);
+          // Drain the pending message and its throttle outside the measured pair.
+          await p.clock.fastForward(500);
           await press();
           const locked=await snap(9);
           t.equal(locked.slice(0,2),['true','true'],'pin');
