@@ -461,7 +461,11 @@ test('W10-TrackC (W6-S6-02, W6-S4-01/03/06, W6-S5-01, W6-P-N04, W6-S3-03): Flat 
 
   // Paired -webkit-mask-image on EVERY mask-image declaration
   const maskBlocks = [...css.matchAll(/\{[^{}]*\bmask-image\s*:[^{}]*\}/g)];
-  assert.equal(maskBlocks.length, 2, 'W6-S6-02: both mask-image blocks located');
+  assert.equal(maskBlocks.length, 3, 'W6-S6-02: two fades and one full hardware mask');
+  assert.equal(maskBlocks.filter(([rule]) => rule.includes('mask-image:var(--m)')).length, 2, 'both original scroll fades');
+  assert.match(css, /\.consult-prose-scroll\[data-overflow="true"\]\{[^}]*;mask-image:var\(--m\)/);
+  assert.match(css, /\.drawer-body\{[^}]*;mask-image:var\(--m\)/);
+  assert.match(css, /\.desk-prop-img\{[^}]*;-webkit-mask-image:linear-gradient\(black,black\);mask-image:linear-gradient\(black,black\)/);
   for (const m of maskBlocks) {
     assert.match(m[0], /-webkit-mask-image\s*:/, `W6-S6-02: missing -webkit-mask-image pair in ${m[0].slice(0, 60)}`);
   }
