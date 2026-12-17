@@ -678,9 +678,11 @@ export function createMotionFsm(o = {}) {
     return ok({ phase, victoryStartMs: t, contactAtMs: t + T.victoryPlatenContactMs, flipAtMs: t + T.victoryFlipStartMs, shearAtMs: vClip !== null ? t + T.victoryShearStartMs : null, totalMs: T.victoryTotalMs });
   }
 
+  const victoryElapsed = t => Math.round(Math.max(0, t - vStart) * 1000) / 1000;
+
   function skipVictory({ programmatic = false } = {}) {
     if (!inVic() || vStart < 0) return fail('not_in_victory');
-    const elapsed = now() - vStart;
+    const elapsed = victoryElapsed(now());
     if (elapsed < T.victoryReleaseEndMs) return fail('too_early', { elapsedMs: elapsed, minSkipMs: T.victoryReleaseEndMs });
     if (!vStamp) { vStamp = true; emit('sfx_stamp_victory', { skipped: true }); }
     vFlip = true;
@@ -711,7 +713,7 @@ export function createMotionFsm(o = {}) {
     if (depCtrl && !cPtr.active && it >= depCtrl.untilMs) depCtrl = null;
     checkCtrlLongPress(it);
     if (solved && vStart >= 0 && phase !== P.SOLVED_SUMMARY) {
-      const el = Math.round(Math.max(0, t - vStart) * 1000) / 1000;
+      const el = victoryElapsed(t);
       const vp = evalVictoryTimeline(el, rig.reducedMotion);
       if (!vStamp && el >= T.victoryPlatenContactMs) { vStamp = true; emit('sfx_stamp_victory', { offsetMs: T.victoryPlatenContactMs, boardShiftPx: 0 }); }
       if (!vFlip && el >= T.victoryFlipStartMs) { vFlip = true; onAction?.onVictoryBeat2?.(el); }
@@ -738,7 +740,7 @@ export function createMotionFsm(o = {}) {
       const start = now();
       if (target <= start) { setAnimClock(target, rig); evalClock(); }
       else for (let cur = start; cur < target;) { cur = Math.min(target, cur + T.animSubstepMs); setAnimClock(cur, rig); evalClock(); }
-      const victoryPose = (solved && vStart >= 0) ? evalVictoryTimeline(Math.round(Math.max(0, target - vStart) * 1000) / 1000, rig.reducedMotion) : null;
+      const victoryPose = (solved && vStart >= 0) ? evalVictoryTimeline(victoryElapsed(target), rig.reducedMotion) : null;
       return { clockMs: now(), phase, handMode: hand.mode, activeStrokes: activeCount(sPool), activeNotes: activeCount(nPool), victoryPose, idle: isIdle() };
     } finally { muteLive = prev; scrubActive = prevScrub; }
   }

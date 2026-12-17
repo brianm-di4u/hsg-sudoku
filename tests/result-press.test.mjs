@@ -58,7 +58,7 @@ export const tests=['full','skip','reduced'].map(mode=>({
         window.pressClock+=100;
       }
       document.querySelector('[data-cell="'+last+'"]').click();
-      g.act('animAt',g.getState().animClockMs);
+      g.act('animAt',152.05);
       window.contacts.length=0;
       // Keep Tab inside the document. Exiting the frame is a separate blur barrier.
       const sentinel=document.createElement('button');
@@ -117,6 +117,7 @@ export const tests=['full','skip','reduced'].map(mode=>({
         Object.defineProperty(performance,'now',{value:()=>time,configurable:true});
       });
       await p.keyboard.down('Enter');
+      t.equal((await read()).phase,'SOLVED_SUMMARY','skip at fractional origin plus 360 ms');
       await scrub(609);
       await press(control);
       await f.evaluate(()=>document.querySelector('#keepsake-share-btn').click());
