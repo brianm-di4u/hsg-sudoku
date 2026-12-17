@@ -553,19 +553,19 @@ export function createBroadsheetUi(deps = {}) {
     for (let d = 1; d <= 9; d++) ps.push(`<button type="button" class="keycap keycap-digit" data-ctrl="digit" data-digit="${d}" aria-label="Digit ${d}">${seat}<span class="digit-num tabular">${d}</span><span class="digit-rem tabular">9</span><span class="digit-lock-pin" aria-hidden="true"></span><span class="digit-charge" aria-hidden="true"></span></button>`);
     for (const [id, ic, lb, cp, kb, ar, ex] of ACTION_BUTTON_DEFS) {
       const lbH = cp ? `<span class="act-label act-label-full">${lb}</span><span class="act-label act-label-compact" aria-hidden="true">${cp}</span>` : `<span class="act-label">${lb}</span>`;
-      ps.push(`<button type="button" class="keycap keycap-action ${ex}" data-ctrl="${id}" aria-label="${ar}"${id === 'pencil' ? ' aria-pressed="false"' : ''}>${seat}<svg class="icon" aria-hidden="true"><use href="#${ic}"/></svg>${lbH}<span class="kbd-hint" aria-hidden="true">${kb}</span></button>`);
+      ps.push(`<button type="button" class="keycap keycap-action ${ex}" data-ctrl="${id}" aria-label="${cp ? cp + ' — ' : ''}${ar}"${id === 'pencil' ? ' aria-pressed="false"' : ''}>${seat}<svg class="icon" aria-hidden="true"><use href="#${ic}"/></svg>${lbH}<span class="kbd-hint" aria-hidden="true">${kb}</span></button>`);
     }
     dc.innerHTML = ps.join('');
     for (const b of QA(dc, '[data-ctrl]')) cb.set(b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl, b);
   }
 
-  const rH = (id, lb, ds, a, ag = '') => `<div class="setting-row"><div class="setting-meta"><span class="setting-label">${lb}</span><span class="setting-desc">${ds}</span></div><button id="${id}" type="button" class="press-switch" role="switch" aria-checked="false" aria-label="${lb}" data-act="${a}"${ag ? ` data-arg="${ag}"` : ''}>OFF</button></div>`;
+  const rH = (id, lb, ds, a, ag = '') => `<div class="setting-row"><div class="setting-meta"><span class="setting-label">${lb}</span><span class="setting-desc" id="${id}-desc">${ds}</span></div><button id="${id}" type="button" class="press-switch" role="switch" aria-checked="false" aria-label="${lb}" data-act="${a}"${ag ? ` data-arg="${ag}"` : ''}>OFF</button></div>`;
   const sH = (lb, k, os) => `<div class="setting-block"><span class="setting-label">${lb}</span><div class="segmented-group" role="group" aria-label="${lb}">${os.map(([v, t]) => `<button type="button" class="keycap seg-btn" data-pref="${k}" data-val="${v}" aria-pressed="false">${t}</button>`).join('')}</div></div>`;
   const slH = (id, cl, tx, cL, cA, cAg, oL, oA, oC = '', oI = '') => `<div id="${id}" class="inline-slip ${cl}" hidden><p${id === 'preview-pure-slip' ? ' id="preview-pure-text"' : ''} class="slip-text">${tx}</p><div class="slip-actions"><button type="button" class="keycap keycap-sm" data-act="${cA}"${cAg ? ` data-arg="${cAg}"` : ''}>${cL}</button><button${oI ? ` id="${oI}"` : ''} type="button" class="keycap keycap-sm ${oC}" data-act="${oA}">${oL}</button></div></div>`;
 
   const sPnl = G('panel-settings');
   if (sPnl) {
-    const aN = (id, key) => `<div id="set-${id}-active-note" class="setting-active-note" hidden><span id="set-${id}-active-text"></span><button id="set-${id}-apply-btn" type="button" class="keycap keycap-sm" data-act="applySlotRule" data-arg="${key}">Apply to This Issue</button></div>`;
+    const aN = (id, key) => `<div id="set-${id}-active-note" class="setting-active-note" hidden><span id="set-${id}-active-text"></span><button id="set-${id}-apply-btn" type="button" class="keycap keycap-sm" aria-labelledby="set-${id}-apply-btn set-${id}" aria-describedby="set-${id}-active-text set-${id}-desc" data-act="applySlotRule" data-arg="${key}">Apply to This Issue</button></div>`;
     const sc = (s, h, b) => `<section class="scotch-section" data-section="${s}"><h3 class="section-heading">${h}</h3>${b}</section>`;
     sPnl.innerHTML = [
       sc('edition-solving', 'Edition &amp; Solving', [
@@ -783,7 +783,12 @@ export function createBroadsheetUi(deps = {}) {
     const top = Math.max(0, bd.scrollTop + (section.getBoundingClientRect().top - bd.getBoundingClientRect().top) - 2);
     bd.scrollTo({ top, behavior: isRm() ? 'auto' : 'smooth' });
   }
-  function revealPreview(id) {
+  let previewCaller;
+  function revealPreview(id, caller) {
+    previewCaller = caller;
+    const text = Q(G(id), 'p');
+    if (!text.id) text.id = id + '-text';
+    for (const button of QA(G(id), 'button')) SA(button, 'aria-describedby', text.id);
     H(id, false);
     tryFocus(Q(G(id), 'button'));
   }
@@ -832,6 +837,7 @@ export function createBroadsheetUi(deps = {}) {
     if (id === 'preview-pure-slip') pPt = null;
     if (id === 'preview-autocheck-slip') pAcSlot = false;
     H(id, true);
+    if (previews.includes(id) && tryFocus(previewCaller)) return;
     const ret = SLIP_RETURN_FOCUS[id]; if (ret) tryFocus(G(ret));
   };
   const syncOvSlip = (pfx, pend, fresh = false) => {
@@ -1532,7 +1538,7 @@ export function createBroadsheetUi(deps = {}) {
     if (a !== 'toggleTheme') uKcp(a);
     const askPure = (nv, slotOnly) => {
       const st = gs.getState();
-      if (st.firstMoveArmed && !st.solved) { pPt = { value: nv, slotOnly }; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); revealPreview('preview-pure-slip'); }
+      if (st.firstMoveArmed && !st.solved) { pPt = { value: nv, slotOnly }; T('preview-pure-text', nv ? 'Turning Pure Newsprint ON mid-solve bakes current notes; Pure seal requires Move-0 (both Hint and Check waive honor seals).' : 'Turning Pure Newsprint OFF restores highlights & counts and forfeits Pure seal.'); revealPreview('preview-pure-slip', tg); }
       else if (slotOnly) act.setActiveSlotRule?.('pureNewsprint', nv); else act.setPrefs?.({ pureNewsprint: nv });
     };
     const mp = {
@@ -1541,11 +1547,11 @@ export function createBroadsheetUi(deps = {}) {
         const st = gs.getState(), p = st.prefs, ar = getActRules(st);
         if (ag === 'relaxed') {
           const nv = !!p.relaxedDefault;
-          if (nv && !ar.relaxed && !st.solved && (st.firstMoveArmed || (st.moveCount | 0) > 0)) { revealPreview('preview-relaxed-slip'); }
+          if (nv && !ar.relaxed && !st.solved && (st.firstMoveArmed || (st.moveCount | 0) > 0)) { revealPreview('preview-relaxed-slip', tg); }
           else act.setActiveSlotRule?.('relaxed', nv);
         }
         else if (ag === 'pureNewsprint') askPure(!!p.pureNewsprint, true);
-        else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; revealPreview('preview-autocheck-slip'); } else act.setActiveSlotRule?.('autoCheck', false); }
+        else if (ag === 'autoCheck') { if (p.autoCheck) { pAcSlot = true; revealPreview('preview-autocheck-slip', tg); } else act.setActiveSlotRule?.('autoCheck', false); }
       },
       startPrimary: () => act.startPrimaryFromCover?.(), startFeatured: () => act.startFeaturedFromCover?.(tg), startVein: () => act.startVeinFromCover?.(tg),
       togglePref: () => { if (ag === 'relaxedDefault') H('preview-relaxed-slip', true); act.togglePref?.(ag); }, toggleTheme: () => act.toggleTheme?.({ tugLamp: true }),
@@ -1572,7 +1578,7 @@ export function createBroadsheetUi(deps = {}) {
       confirmRelaxed: () => { closeSlip('preview-relaxed-slip'); act.setActiveSlotRule?.('relaxed', true); },
       requestPure: () => { H('preview-pure-slip', true); pPt = null; act.setPrefs?.({ pureNewsprint: !gs.getState().prefs.pureNewsprint, applyToActiveSlot: false }); }, cancelPure: () => closeSlip('preview-pure-slip'),
       confirmPure: () => { const t = pPt; closeSlip('preview-pure-slip'); if (t !== null) (t.slotOnly ? act.setActiveSlotRule?.('pureNewsprint', t.value) : act.setPrefs?.({ pureNewsprint: t.value, applyToActiveSlot: false })); },
-      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { revealPreview('preview-autocheck-slip'); } else act.setPrefs?.({ autoCheck: false, applyToActiveSlot: false }); },
+      requestAutoCheck: () => { pAcSlot = false; if (!gs.getState().prefs.autoCheck) { revealPreview('preview-autocheck-slip', tg); } else act.setPrefs?.({ autoCheck: false, applyToActiveSlot: false }); },
       confirmAutoCheck: () => { const so = pAcSlot; closeSlip('preview-autocheck-slip'); if (so) act.setActiveSlotRule?.('autoCheck', true); else act.setPrefs?.({ pureNewsprint: false, autoCheck: true, applyToActiveSlot: false }); },
       toggleKbd: () => { const op = tg.getAttribute('aria-expanded') === 'true'; SA(tg, 'aria-expanded', `${!op}`); H('kbd-settings-body', op); },
       clearStep1: () => ask('set-clear-step1'),

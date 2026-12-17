@@ -534,7 +534,7 @@ export const tests = [
       t.equal(slipOpen, true, 'W6-S3-01: Clicking Apply to This Issue on armed Timed slot opens preview-relaxed-slip');
       await t.shot('r9-preview-relaxed-slip-desktop');
 
-      // Escape cancels preview-relaxed-slip and leaves Slot 0 Timed with focus returned to #set-relaxed
+      // Escape cancels preview-relaxed-slip and leaves Slot 0 Timed with focus returned to #set-relaxed-apply-btn
       await t.page.keyboard.press('Escape');
       await t.waitIdle();
       const afterEsc = await t.page.evaluate(() => ({
@@ -543,7 +543,7 @@ export const tests = [
         relaxed: Boolean(window.__game.getState().activeRules?.relaxed),
       }));
       t.equal(afterEsc.slipHidden, true, 'W6-S3-01: Escape dismisses preview-relaxed-slip');
-      t.equal(afterEsc.activeId, 'set-relaxed', 'W6-S3-01: Escape returns focus to #set-relaxed via SLIP_RETURN_FOCUS');
+      t.equal(afterEsc.activeId, 'set-relaxed-apply-btn', 'W5-S2-13: Escape returns to the exact issue requester');
       t.equal(afterEsc.relaxed, false, 'W6-S3-01: Canceling preview-relaxed-slip keeps Slot 0 Timed');
 
       // Confirm applies Relaxed cleanly to Slot 0
