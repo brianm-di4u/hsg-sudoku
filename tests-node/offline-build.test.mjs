@@ -17,15 +17,21 @@ test('all 513 shipped codes, accessors and 4000 transformed Daily grids and solu
   const stop = text.indexOf('})();', text.indexOf('function decodeIntroAlphaSeed(')) + 5;
   const modules = text.slice(start, stop);
   const name = [...modules.matchAll(/const (__m\d+)=\(\(\)=>/g)].at(-1)[1];
+  const bytes = Buffer.byteLength(modules.slice(modules.lastIndexOf('const ' + name + '=')));
+  console.log('Shipped puzzle module bytes', bytes);
+  assert.ok(bytes <= 14800, 'Keep the shipped puzzle bank and decoder within 14800 bytes');
   const staged = new Script('(()=>{ "use strict"; '+modules+';return '+name+';})()').runInThisContext();
   assert.equal(staged.INTRO_ALPHA_SEED_ID, original.INTRO_ALPHA_SEED_ID);
   assert.deepEqual(Object.keys(staged).sort(), ['INTRO_ALPHA_SEED_ID','decodeBankSeed','decodeIntroAlphaSeed','getSeedCount']);
   for (const mode of ['thermal_vein', true, 'classic']) {
-    for (const i of [-1, 64]) {
+    for (const i of [-65, -1, 0, 1, 2, 3, 4, 63, 64, 127]) {
       const out = new Uint8Array(81).fill(8);
       assert.equal(staged.decodeBankSeed(mode, 'easy', i, out), out);
       assert.deepEqual(out, original.decodeBankSeed(mode, 'easy', i));
     }
+  }
+  for (const index of [NaN, Infinity, 0.5]) {
+    assert.throws(() => staged.decodeBankSeed('classic', 'easy', index), TypeError);
   }
   const digest = createHash('sha256');
   for(const mode of original.SEED_MODES) for(const tier of original.SEED_TIERS) {
