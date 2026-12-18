@@ -1912,3 +1912,19 @@ test('The effects-only cadence and reloaded proof cannot trigger music later', (
     engine.dispose();
   }
 });
+
+test('A reversed rub cannot survive touch unlock in the pending cue list', t => {
+  for (const chromium of [true,false]) {
+    const {engine,idle,send,userActivation}=coldAudio(t,{},chromium);
+    idle();
+    send('pointerdown');
+    assert.ok(engine.playCue('sfx_eraser_rub',{cells:[0,2]}).queued);
+    assert.ok(engine.playCue('sfx_inscribe_digit',{cell:3,digit:9}).queued);
+    assert.equal(engine.chokeVoice(3,'eraser'),0);
+    assert.equal(engine.chokeVoice(2,'eraser'),1);
+    userActivation.hasBeenActive=true;
+    send('pointerup');
+    assert.deepEqual(engine.audioTrace().filter(e=>e.scheduled).map(e=>e.cueId),['sfx_inscribe_digit']);
+    assert.equal(engine.getState().pendingCueCount,0);
+  }
+});
