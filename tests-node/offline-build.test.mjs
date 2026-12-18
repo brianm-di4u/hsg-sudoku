@@ -88,15 +88,19 @@ test('offline build is repeatable, checks links and refuses interrupted or stale
   }
   for (const k of ['mastheadFontStyle','mastheadFontFamily','mastheadFontCss']) assert.equal(inline[k],canonical[k]);
   assert.equal(Object.keys(inline).length,28);
-  function build(broken, expected) {
+  const hash = data => createHash('sha256').update(data).digest('hex');
+  const manifestHash = hash(read('assets/manifest.json'));
+  console.log({manifestHash, pageHash:hash(text), runtimeKeys:Object.keys(inline)});
+  function build(broken, expected, env = process.env) {
     const manifest = read('assets/manifest.json');
     const input = read('src/data/seeds-packed.js');
-    const { status, stdout, stderr } = spawnSync(process.execPath,['tools/export-offline.mjs'],{cwd,encoding:'utf8'});
+    const { status, stdout, stderr } = spawnSync(process.execPath,['tools/export-offline.mjs'],{cwd,encoding:'utf8',env});
     const log = stdout + stderr;
     assert.equal(status, broken ? 1 : 0, log);
     assert.match(log, expected);
     console.log('exit', status, log.match(expected)[0]);
     assert.equal(text === read('index.html'), true);
+    console.log('preserved page', hash(read('index.html')), 'inventory', hash(manifest));
     assert.deepEqual(fs.readdirSync(cwd).filter(x=>x.startsWith('.offline-')),[]);
     assert.equal(read('assets/manifest.json'), manifest);
     assert.equal(read('src/data/seeds-packed.js'), input);
@@ -114,6 +118,36 @@ test('offline build is repeatable, checks links and refuses interrupted or stale
   broken('assets/manifest.json',s=>s.replace(images[0][1].sha256,'1234567890abcdef'),/sha256 mismatch/);
   broken('src/core/state.js',s=>s.replace('decodeBankSeed,','encodeSeed as writeSeed, decodeBankSeed,'),/Missing runtime seed accessor: encodeSeed/);
   broken('src/core/state.js',s=>"import * as full from '../data/seeds-packed.js';\n"+s,/Import named runtime seed accessors only/);
+  // Inject a stale link only in the private projection, after staging and before inline.
+  fs.writeFileSync(path.join(cwd,'interrupt.mjs'), `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    if (path.basename(process.argv[1]) === 'inline.mjs') {
+      const stage = process.argv[2];
+      if (path.dirname(stage) !== process.cwd() || !path.basename(stage).startsWith('.offline-')) throw Error('unsafe stage');
+      const target = path.join(stage,'assets/manifest.json');
+      const projected = JSON.parse(fs.readFileSync(target));
+      projected['clip-geology'].file = 'missing-local.webp';
+      fs.writeFileSync(target,JSON.stringify(projected));
+      fs.copyFileSync('assets/manifest.json','during.json');
+      fs.copyFileSync('index.html','during.html');
+    }
+  `);
+  build(true,/Stale index.html/,{...process.env,NODE_OPTIONS:'--import=./interrupt.mjs'});
+  assert.equal(hash(read('during.json')),manifestHash);
+  assert.deepEqual(JSON.parse(read('during.json')),canonical);
+  assert.equal(hash(read('during.html')),hash(text));
+  console.log('during staged fault',manifestHash,hash(text),images.length,'full image records');
+  broken('assets/manifest.json',s=>{
+    const audit=JSON.parse(s);
+    audit['clip-geology'].hueAudit.orangeSharePct=2;
+    return JSON.stringify(audit);
+  },/Yellowstone-orange share/);
+  broken('assets/manifest.json',s=>{
+    const audit=JSON.parse(s);
+    Object.values(audit).find(item=>item?.opaquePaperInteriorPx===0).opaquePaperInteriorPx=1;
+    return JSON.stringify(audit);
+  },/opaquePaperInteriorPx/);
   const candidate = path.join(cwd,'stale.html');
   fs.writeFileSync(candidate,text.replace('"file":"cover-hero.webp"','"file":"different.webp"'));
   const stale = runPipelineChecks(cwd,{candidate});
