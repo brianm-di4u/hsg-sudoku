@@ -511,6 +511,22 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
 }
 
 /* Carry the stock past Android's gesture gutters without widening its type area. */
+@media screen and (forced-colors:none){
+  [data-bp="mobile_portrait"][data-art="1"] .desk-folio::before{
+    content:"";position:absolute;inset:1px;pointer-events:none;
+    background:
+      linear-gradient(90deg,var(--tooth),var(--lip) 2px,transparent 4px,#51280519 6px,transparent) left/18px 100%,
+      linear-gradient(270deg,var(--contact),transparent 2px,var(--lip) 3px,transparent 4px,#2514051f 6px,transparent) right/24px 100%,
+      radial-gradient(ellipse at left,var(--bounce,#fffbed61),transparent 70%) left 74%/57% 38%;
+    background-repeat:no-repeat
+  }
+  [data-theme="night_lamp"] .desk-folio{--bounce:#ffae411c}
+  [data-bp="mobile_portrait"][data-art="1"] .board-well::before{
+    content:"";position:absolute;inset:100% 0 auto;height:5px;pointer-events:none;
+    background:linear-gradient(95deg,transparent,var(--lip) 15%,transparent 82%) top/100% 1px no-repeat,
+      radial-gradient(ellipse at 64% top,#26110047,transparent 70%)
+  }
+}
 [data-bp="mobile_portrait"] .desk-folio{
   --bleed:max(0px,(100vw - 100%)/2 - 3px);
   align-self:center;width:calc(100% + 2*var(--bleed));padding:0 calc(2px + var(--bleed)) 1px
