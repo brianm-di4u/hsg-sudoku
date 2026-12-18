@@ -517,8 +517,8 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
 @media screen and (forced-colors:none){
   [data-bp="mobile_portrait"][data-art="1"] .desk-folio::before{
     content:"";position:absolute;inset:1px;pointer-events:none;
-    box-shadow:inset 2px 0 var(--lip),inset 4px 0 #51280519,inset -1px 0 var(--contact),inset -2px 0 var(--lip),inset -5px 0 #2514051f;
-    background:radial-gradient(ellipse at left,var(--bounce,#fffbed61),transparent 70%) left 74%/57% 38%;
+    box-shadow:inset 2px 0 var(--lip),inset -1px 0 var(--contact),inset -2px 0 var(--lip);
+    background:linear-gradient(100deg,var(--bounce,#fffbed61),transparent 68%) left 74%/42% 38%;
     background-repeat:no-repeat
   }
   [data-theme="night_lamp"] .desk-folio{--bounce:#ffae411c}

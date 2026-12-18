@@ -32,6 +32,11 @@ export const tests=[{
         const data=await geometry();
         t.log(id,JSON.stringify(data));
         t.equal(data.focus,String(cell),'focused square');
+        if (mobile) {
+          t.log(id,'edge layers',data.lip.split('inset').length-1);
+          t.expect(data.lip.split('inset').length===4 && data.edge.startsWith('linear-gradient'),
+            'three crisp inset edges and a linear wash');
+        }
         if(mobile && (!data.lip.includes('inset')||!data.edge.includes('gradient')||!data.base.includes('gradient')||!data.fixed)) missing.push(id);
         const clip=await p.locator('#board-well').boundingBox();
         const pixels=await p.screenshot({clip});
