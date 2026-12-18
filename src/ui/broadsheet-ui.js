@@ -5,13 +5,14 @@ import { PALETTES } from '../core/config.js';
 import { HOUSES, BOARD_SIZE, CELL_COL, CELL_COUNT, CELL_ROW, IS_VEIN_CELL, M_ALPHA_BRIDGES, M_ALPHA_CENTER_CELL, isVeinMode } from '../core/houses.js';
 import { DAILY_TIERS, EDITION_TITLES, formatDateShort, formatDatelineShort, getAlmanacIssueMeta, getFeaturedTierForDate } from '../core/daily.js';
 import { CLIPPING_BEATS, PRESS_CLIPPINGS, getBeatMeta, getClippingById } from '../data/clippings.js';
+import { BEAT_WOODCUT_KEYS } from '../render/art-loader.js';
 import { BREAKPOINTS } from '../render/layout-metrics.js';
 import { DESK_PHASES } from '../render/motion-fsm.js';
 
 const F = Object.freeze, BP = BREAKPOINTS, DP = DESK_PHASES;
 const TL = F({ easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' });
 const TC = F({ easy: 'Easy', medium: 'Med', hard: 'Hard', expert: 'Exp' });
-const BK = F({ 1: 'clip-geology', 2: 'clip-landmarks', 3: 'clip-civic', 4: 'clip-legends' });
+
 const MP = ['medium', 'hard', 'expert'];
 export const COMPLETE_ARCHIVE_LABEL = 'Complete Press Morgue (Archive) · 28/28';
 
@@ -1182,7 +1183,7 @@ export function createBroadsheetUi(deps = {}) {
       }
       const cl = st.newlyUnlockedClippingId, cR = cl !== null ? getClippingById(cl) : null, iPR = st?.practiceReplay, tE = G('keepsake-clip-thumb');
       if (tE) {
-        const src = ((iW ? shC : cm?.spareH >= 220) && aOk && !!cR && !iPR) ? art?.getAssetSrc?.(BK[cR.beat] || 'clip-geology') : null;
+        const src = ((iW ? shC : cm?.spareH >= 220) && aOk && !!cR && !iPR) ? art?.getAssetSrc?.(BEAT_WOODCUT_KEYS[cR.beat]) : null;
         if (!src) {
           tE.hidden = true;
           tE.onload = null;
