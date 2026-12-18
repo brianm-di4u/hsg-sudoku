@@ -12,7 +12,7 @@ async function key(t, name, {digit=1, locked=false, duplicate=false, retired=fal
     const emblem = getComputedStyle(b, '::after');
     return { name:b.ariaLabel, badge:b.querySelector('.digit-rem').textContent,
       width:r.width, height:r.height, edge:getComputedStyle(b.querySelector(".digit-num"),"::after").borderInlineStartWidth, match:b.dataset.activeMatch, locked:b.ariaPressed, pin:pin.width,
-      retired:b.dataset.retired, strike:getComputedStyle(b.querySelector('.digit-num')).textDecorationLine,
+      filter:getComputedStyle(b).filter, retired:b.dataset.retired, strike:getComputedStyle(b.querySelector('.digit-num')).textDecorationLine,
       symbol:emblem.content, type:parseFloat(emblem.fontSize), ink:emblem.color, bg:emblem.backgroundColor,
       count:window.__game.getState().digitPad[Number(b.dataset.digit)-1] };
   });
@@ -22,7 +22,11 @@ async function key(t, name, {digit=1, locked=false, duplicate=false, retired=fal
   t.equal(info.pin > 0 && info.locked === 'true', locked, name + ' pin matches lock');
   t.equal([info.symbol.includes('!'), info.name.includes('duplicate')], [duplicate,duplicate], name + ' independent clash');
   t.equal([info.strike==='line-through', info.retired==='true'],[retired,retired],name + ' strike only for legal ninth');
-  if (retired) t.equal(info.badge,'✓',name + ' retirement tick');
+  if (retired) {
+    t.equal(info.badge,'✓',name + ' retirement tick');
+    t.equal(info.filter,'none',name + ' no filter pass on the printed ninth');
+    await t.shot(name+'-retired');
+  }
   if (pure) t.expect(!info.badge && !/placed|remaining|over/.test(info.name),name + ' no counts in Pure');
   if (surplus) t.expect(info.badge==='+1' && info.name.includes('1 over'),name + ' signed Standard surplus');
   if (sample || expanded) {

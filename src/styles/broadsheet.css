@@ -22,7 +22,7 @@
   --dgg:radial-gradient(circle at 35% 30%,#F9F4E8,#E5DEC9 68%,#CFC4AC);--dgb:#DCD5C7;--dgc:#1A1511;--dgs:inset 0 1.5px 2px rgb(255 255 255/.72),0 3px #4B381B,0 5px 8px rgb(6 3 1/.58);
   --dga:url(assets/typewriter-key-ivory.webp);
   --dgr:#3D342A;--dgo:#7E160B;--dgrb:#D8CEBC;--dgrc:#241F1A;--dgrd:var(--bm);
-  --dgra:linear-gradient(rgb(222 214 196/.42),rgb(208 199 180/.46)),url(assets/typewriter-key-ivory.webp);--dgrab:#CFC6B4;--dgrs:inset 0 0 0 2px rgb(96 86 70/.56),inset 0 2px 5px rgb(24 18 12/.26),0 1px 2px rgb(8 4 2/.44);--dgrf:saturate(.28);
+  --dgra:linear-gradient(rgb(222 214 196/.42),rgb(208 199 180/.46)),url(assets/typewriter-key-ivory.webp);--dgrab:#CFC6B4;--dgrs:inset 0 0 0 2px rgb(96 86 70/.56),inset 0 2px rgb(24 18 12/.26),0 1px rgb(8 4 2/.44);
   --akg:radial-gradient(ellipse at 36% 24%,#FFFDF7,#EFE5CE 62%,#DDD0B3);--akb:#DCD5C7;--akc:#1A1511;--akd:#A8813D;
   --aks:inset 0 1.5px rgb(255 253 246/.92),inset 0 -2px 3px rgb(72 49 18/.22),0 3px #5C441E,0 5px 8px rgb(8 4 2/.54);
   --akab:#D8D0C0;--aki:url(assets/action-key-ivory.webp);
@@ -61,7 +61,7 @@
   --dgg:radial-gradient(circle at 35% 28%,#4F463E,#3B332C 66%,#2A241E);--dgb:#3E362F;--dgc:#F7EEDB;--dgs:inset 0 1px 2px rgb(242 216 154/.24),0 3px #0E0A07,0 5px 9px rgb(0 0 0/.74);
   --dga:url(assets/typewriter-key-ebony.webp);
   --dgr:#DDD0B8;--dgo:#FFB09E;--dgrb:#2A241F;--dgrc:#EBE0C8;--dgrd:var(--br);
-  --dgra:linear-gradient(rgb(28 23 19/.44),rgb(24 20 16/.5)),url(assets/typewriter-key-ebony.webp);--dgrab:#2A241F;--dgrs:inset 0 0 0 2px rgb(178 158 124/.5),inset 0 2px 6px rgb(0 0 0/.52),0 1px 2px rgb(0 0 0/.55);--dgrf:saturate(.24);
+  --dgra:linear-gradient(rgb(28 23 19/.44),rgb(24 20 16/.5)),url(assets/typewriter-key-ebony.webp);--dgrab:#2A241F;--dgrs:inset 0 0 0 2px rgb(178 158 124/.5),inset 0 2px rgb(0 0 0/.52),0 1px rgb(0 0 0/.55);
   --akg:radial-gradient(ellipse at 36% 22%,#453B32,#302822 64%,#221C17);--akb:#342D27;--akc:#F5EBD6;--akd:#A88649;
   --aks:inset 0 1px rgb(244 218 158/.28),inset 0 -2px 3px rgb(0 0 0/.44),0 3px #100C09,0 5px 9px rgb(0 0 0/.68);
   --akab:#26201B;--aki:url(assets/action-key-ebony.webp);
@@ -392,7 +392,7 @@ html:not([data-forced-colors="true"]) [inert] .solved-ribbon button{opacity:.48}
 [data-pure-newsprint="true"] .digit-rem{visibility:hidden}
 .keycap-digit[data-active-match="true"]:not([data-locked="true"]){box-shadow:0 0 0 2px var(--bh),0 3px rgb(8 4 2/.64)}
 .keycap-digit.keycap--retired{background:var(--dgrb);color:var(--dgrc);border:1.5px dashed var(--dgrd);box-shadow:inset 0 1px 3px rgb(24 18 12/.22)}
-[data-art="1"]:not([data-forced-colors="true"]) .keycap-digit.keycap--retired{border:0;opacity:1;filter:var(--dgrf);background-color:var(--dgrab);background-image:var(--dgra);background-position:center;background-size:100% 100%,116% 116%;background-repeat:no-repeat;color:var(--dgrc);box-shadow:var(--dgrs)}
+[data-art="1"]:not([data-forced-colors="true"]) .keycap-digit.keycap--retired{border:0;opacity:1;background-color:var(--dgrab);background-image:var(--dgra);background-position:center;background-size:100% 100%,116% 116%;background-repeat:no-repeat;color:var(--dgrc);box-shadow:var(--dgrs)}
 .keycap-digit.keycap--retired .digit-num{text-decoration:line-through;text-decoration-thickness:1.75px}
 .keycap-digit.keycap--over .digit-rem{color:var(--dgo);font-weight:800}
 .keycap-digit:is([data-locked="true"],.keycap--retired) .digit-rem{color:inherit}
@@ -726,11 +726,11 @@ html[data-bp="mobile_landscape"][data-emergency-compact="true"] :is(.pause-eyebr
 [data-theme="night_lamp"] .pause-curtain[data-fold-reason="drawer"] .pause-inner{border-color:rgb(226 188 108/.56);background:rgb(32 26 20/.72);box-shadow:inset 0 0 0 1px rgb(238 210 148/.12),0 8px 24px rgb(0 0 0/.55)}
 [data-theme="night_lamp"] .consult-dock{box-shadow:inset 0 0 0 1px rgb(238 210 148/.12),1px 3px rgb(0 0 0/.5)}
 [data-theme="night_lamp"][data-wide="true"] .kbd-hint{color:#DFD2BA}
-[data-theme="night_lamp"] .keepsake-certificate{background:linear-gradient(rgb(38 31 25/.92),rgb(26 21 17/.88));box-shadow:inset 0 0 0 1px rgb(238 210 148/.12),0 4px 10px rgb(0 0 0/.48)}
+[data-theme="night_lamp"] .keepsake-certificate{background:linear-gradient(rgb(38 31 25/.92),rgb(26 21 17/.88));box-shadow:inset 0 0 0 1px rgb(238 210 148/.12),1px 3px rgb(0 0 0/.48)}
 
 /* Keepsake Tray & Compact Certificate */
 .keepsake-tray{gap:6px;padding-top:2px;will-change:transform,opacity}
-.keepsake-certificate{display:flex;align-items:center;gap:10px;padding:10px;border:2px double var(--br);border-radius:3px;background:linear-gradient(rgb(251 246 234/.92),rgb(240 229 204/.84));box-shadow:inset 0 0 0 1px rgb(255 253 245/.65),0 3px 8px rgb(18 12 6/.16)}
+.keepsake-certificate{display:flex;align-items:center;gap:10px;padding:10px;border:2px solid var(--br);background:linear-gradient(rgb(251 246 234/.92),rgb(240 229 204/.84));box-shadow:inset 0 0 0 1px rgb(255 253 245/.65),1px 3px rgb(18 12 6/.16)}
 .keepsake-seal-img{width:56px;height:56px;object-fit:contain;flex:0 0 auto}
 .keepsake-cert-body{flex:1 1 auto;min-width:0;gap:4px}
 .keepsake-cert-kicker{font:700 11px/1.15 var(--fd);letter-spacing:.07em;color:var(--inm)}
@@ -750,7 +750,7 @@ html:not([data-wide="true"]) .keepsake-clip-thumb{max-height:80px;max-width:248p
 .seal-pill{display:inline-flex;align-items:center;padding:2px 8px;font-size:11px;font-weight:700;letter-spacing:.03em;border:1px solid var(--br);border-radius:2px;background:var(--kb);color:var(--ink)}
 .seal-pill.is-vein{background:var(--vnb);border-color:var(--vn);color:var(--vn)}
 .keepsake-clipping-btn{min-height:52px;flex-direction:column;align-items:stretch;justify-content:flex-start;text-align:left;padding:8px 10px;gap:7px;border-style:dashed;border-color:var(--br)}
-.keepsake-clip-thumb{aspect-ratio:16/9;object-fit:cover;border-radius:2px;border:1.5px solid var(--br);box-shadow:0 2px 5px rgb(12 8 4/.22);display:block}
+.keepsake-clip-thumb{aspect-ratio:16/9;object-fit:cover;border-radius:2px;border:1.5px solid var(--br);box-shadow:1px 2px rgb(12 8 4/.22);display:block}
 .keepsake-clip-row{display:flex;align-items:flex-start;gap:7px}
 .keepsake-clip-copy{min-width:0;gap:2px}
 .keepsake-clip-kicker{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--inm)}
