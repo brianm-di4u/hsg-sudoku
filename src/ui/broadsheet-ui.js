@@ -1142,7 +1142,8 @@ export function createBroadsheetUi(deps = {}) {
     const release = sn.inputStyle === 'smart' ? 'Pause briefly, then press' : 'Press';
     const wsp = !aSt ? '' : (pin
       ? `${pen ? 'Notes' : 'Ink'} · ${release} ${pin} to release`
-      : (pen ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (ar.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts' : '')));
+      : (pen ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (ar.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts'
+        : bp === BP.MOBILE_PORTRAIT && !st.firstMoveArmed && sn.inputStyle !== 'digit_first' ? 'Tap an empty square, then tap a digit.' : '')));
     H('whisper-strip', !wsp); if (wsp) T('whisper-strip-text', wsp);
 
     const dkK = st.consultDock?.kind || 'IDLE', shG = !iS && !!G('consult-dock')?.hidden && bp === BP.DESKTOP_WIDE;
