@@ -2,6 +2,13 @@ export const tests = [{
   name: 'Erase groups retire by affected cell on a controlled audio clock',
   viewports: ['desktop'],
   async run(t) {
+    await t.game('newGame',{dateKey:'2026-12-12',mode:'classic',tier:'easy'});
+    await t.game('act','selectCell',{cell:0,toggleDeselect:false});
+    for (const [key,value] of [['1',1],['Backspace',0],['z',1],['Backspace',0],['9',9]]) {
+      await t.page.keyboard.press(key);
+      t.equal((await t.state()).grid[0],value,'live history after '+key);
+    }
+    await t.shot('replacement');
     const rows = await t.page.evaluate(async () => {
       const {createMotionFsm} = await import('/src/render/motion-fsm.js');
       const {createRigContext} = await import('/src/core/rig-context.js');
@@ -49,7 +56,7 @@ export const tests = [{
         const buffer=await ctx.startRendering();
         const data=buffer.getChannelData(0);
         const peak=(a,b)=>data.slice(a*44100,b*44100).reduce((m,x)=>Math.max(m,Math.abs(x)),0);
-        rows.push({action,cells,rub,fades,hand:fsm.animAt(20).handMode,
+        rows.push({action,cells,rub:structuredClone(rub),fades,hand:fsm.animAt(20).handMode,
           late:peak(.6,.66),attack:peak(.51,.54),cues:audio.audioTrace().filter(e=>e.cueId==='audio_choke')});
         audio.dispose();
       }
