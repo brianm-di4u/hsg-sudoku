@@ -2036,3 +2036,65 @@ test('W3-P-N02: only a loaded heavy face invalidates optics and repaints, once',
   cv.dispose();
   assert.equal(cv.notifyFontLoaded(true),false);
 });
+
+test('Inclined nib tracks all hands through approach, lifts and release without spinning', async () => {
+  const { selectGlyphHandStyle, evalStrokePose, getPlayerGlyphRig, PLAYER_FRAME0_BITE } = await import('../src/render/glyph-rigs.js');
+  const angle = NIB_GRIP_ANGLE_DEG * Math.PI / 180;
+  let worst = 0, samples = 0;
+  for (const width of [320, 1280]) {
+    const harness = createMockCanvasHarness(), rig = createRigContext({ animClockMs: 0 });
+    const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig });
+    const m = computeBoardLayoutMetrics({width, height: width === 320 ? 568 : 800, dpr: 2});
+    const c = m.cellCss;
+    assert.equal(c, width === 320 ? 33 : 62);
+    engine.setLayout(m);
+    const ops = engine.boardCanvas._ctx.ops;
+    for (const cell of [77, 8]) for (let digit = 1; digit <= 9; ++digit) {
+      const seen = new Set();
+      for (let seed = 0; seen.size < 3 && seed < 100; ++seed) {
+        const puzzleInstanceId = seed ? 'hand-' + seed : 'daily:classic:2026-12-12:easy';
+        const {variant, cantRad} = selectGlyphHandStyle(puzzleInstanceId, cell, digit);
+        if (seen.has(variant)) continue;
+        seen.add(variant);
+        const state = makeBoardState({mode:'classic', puzzleInstanceId, selectedCell:-1});
+        state.grid[cell] = digit;
+        engine.setBoardState(state);
+        const row = Math.floor(cell / 9), col = cell % 9;
+        const tuck = computeNibTuckParams(row, col, m);
+        for (const cascadeStreak of [1, 2]) {
+          const opts = {cascadeStreak, interInputMs:100, noStartLoop:true};
+          engine.enqueueStroke(cell, digit, 0, opts);
+          const duration = getEffectiveDurationMs(digit, opts);
+          const times = Array.from({length:duration + 1}, (_, i) => i);
+          for (const t of getPlayerGlyphRig(digit, variant).liftWindowNorm || []) {
+            times.push(duration * (t - PLAYER_FRAME0_BITE) / (1 - PLAYER_FRAME0_BITE));
+          }
+          for (const ms of times.sort((a,b) => a-b)) {
+            ops.length = 0;
+            engine.renderAt(ms);
+            const sprites = ops.filter(o => o.op === 'drawImage' && o.args.length === 4 && o.args[2] <= 20);
+            assert.equal(sprites.length, 1);
+            const [x,y,size] = sprites[0].args;
+            const pose = evalStrokePose(digit, variant, ms, opts);
+            const approach = Math.max(0, 1 - ms / 18);
+            const tx = x + size / 24 - tuck.scale * (1.8 * approach + pose.airborneLiftPx * Math.cos(angle));
+            const ty = y + size * 23 / 24 + tuck.scale * (1.7 * approach + pose.airborneLiftPx * Math.sin(angle));
+            const a = Math.atan2(pose.nibY - .5, pose.nibX - .5) + cantRad;
+            const radius = Math.hypot(pose.nibY - .5, pose.nibX - .5) * .64 * c;
+            const ex = m.colX[col] + c / 2 + radius * Math.cos(a);
+            const ey = m.rowY[row] + c / 2 + radius * Math.sin(a);
+            const error = Math.hypot(tx - ex, ty - ey);
+            if (!seed && cell === 77 && digit === 7 && cascadeStreak === 1 && (ms === 53 || ms === duration))
+              console.log({c, ms, tx, ty, ex, ey, error});
+            worst = Math.max(worst,error);
+            samples++;
+          }
+        }
+      }
+      assert.equal(seen.size, 3);
+    }
+    engine.dispose();
+  }
+  console.log({samples, worst});
+  assert.ok(worst <= .1);
+});

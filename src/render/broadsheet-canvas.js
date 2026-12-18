@@ -244,7 +244,7 @@ export function createBroadsheetCanvas(options = {}) {
   const ephPools = [crumbPool, sweepPool, veinArcPool];
   const writePools = [strokePool, notePool];
   const veinMasks = [0, 0, 0];
-  const handState = { mode: 'hidden', cell: -1, digit: 0, variant: 0, startMs: 0, durationMs: 190, flickStartMs: -1, flickX: 0, flickY: 0, flickRow: 0, flickCol: 0, eraserCells: [-1, -1, -1], eraserDigits: [0, 0, 0], eraserCount: 0 };
+  const handState = { mode: 'hidden', cell: -1, digit: 0, variant: 0, startMs: 0, durationMs: 190, flickStartMs: -1, tipX: 0, tipY: 0, flickMs: 45, flickRow: 0, flickCol: 0, eraserCells: [-1, -1, -1], eraserDigits: [0, 0, 0], eraserCount: 0 };
   const refusalState = { active: false, cell: -1, startMs: 0 };
   const victoryState = { active: false, startMs: 0, label: 'EXTRA! SOLVED' };
   const peerPulseState = { active: false, cells: new Int8Array(8), count: 0, startMs: 0, durationMs: PEER_PULSE_DURATION_MS };
@@ -878,8 +878,16 @@ export function createBroadsheetCanvas(options = {}) {
     }
   }
 
+  function positionNib(slot, pose) {
+    const c = metrics.cellCss, box = 0.64 * c;
+    const x = (pose.nibX - 0.5) * box, y = (pose.nibY - 0.5) * box;
+    const cosC = M.cos(slot.cantRad), sinC = M.sin(slot.cantRad);
+    handState.tipX = cellX(slot.cell) + c * 0.5 + x * cosC - y * sinC;
+    handState.tipY = cellY(slot.cell) + c * 0.5 + x * sinC + y * cosC;
+  }
+
   function settleCompletedPools(clockMs) {
-    const c = metrics.cellCss, dirty = [];
+    const dirty = [];
     for (let i = 0; i < STROKE_POOL_SIZE; i++) {
       const slot = strokePool[i];
       if (!slot.active) continue;
@@ -890,11 +898,10 @@ export function createBroadsheetCanvas(options = {}) {
         if (handState.mode === 'nib' && handState.cell === slot.cell) {
           if (rig.reducedMotion) hideNib();
           else {
-            const box = 0.64 * c;
+            positionNib(slot, pose);
+            handState.flickMs = slot.isFinal81st ? 15 : 45;
             handState.flickStartMs = slot.startMs + slot.durationMs;
             handState.flickRow = CELL_ROW[slot.cell]; handState.flickCol = CELL_COL[slot.cell];
-            handState.flickX = metrics.colX[handState.flickCol] + (c - box) * 0.5 + pose.nibX * box;
-            handState.flickY = metrics.rowY[handState.flickRow] + (c - box) * 0.5 + pose.nibY * box;
           }
         }
       }
@@ -984,17 +991,18 @@ export function createBroadsheetCanvas(options = {}) {
       if (activeSlot) {
         const el = M.max(0, clockMs - activeSlot.startMs), pose = poseOf(activeSlot, clockMs);
         const row = CELL_ROW[activeSlot.cell], col = CELL_COL[activeSlot.cell], tuck = computeNibTuckParams(row, col, metrics);
-        const box = 0.64 * c, touchOff = 1 - M.min(1, el / 18), lift = pose.airborne ? pose.airborneLiftPx : 0;
-        const wx = metrics.colX[col] + (c - box) * 0.5 + pose.nibX * box + (1.8 * touchOff + lift * cosG) * tuck.scale;
-        const wy = metrics.rowY[row] + (c - box) * 0.5 + pose.nibY * box - (1.7 * touchOff + lift * sinG) * tuck.scale;
+        positionNib(activeSlot, pose);
+        const touchOff = 1 - M.min(1, el / 18), lift = pose.airborne ? pose.airborneLiftPx : 0;
+        const wx = handState.tipX + (1.8 * touchOff + lift * cosG) * tuck.scale;
+        const wy = handState.tipY - (1.7 * touchOff + lift * sinG) * tuck.scale;
         drawNibSprite(ctx, nib, wx, wy, M.max(14, M.min(20, c * 0.36)) * tuck.scale, pose.airborne ? 0.55 : (tuck.tucked ? tuck.edgeFeatherAlpha : pose.nibAlpha));
         return 1;
       }
       if (handState.flickStartMs >= 0) {
         const fe = clockMs - handState.flickStartMs;
-        if (fe >= 45 || fe < 0) { hideNib(); return 0; }
-        const p = fe / 45, tuck = computeNibTuckParams(handState.flickRow, handState.flickCol, metrics), slide = tuck.flickExcursionPx * p;
-        drawNibSprite(ctx, nib, handState.flickX + slide * cosG, handState.flickY - slide * sinG, M.max(14, M.min(20, c * 0.36)) * tuck.scale, (tuck.tucked ? tuck.edgeFeatherAlpha : tuck.baseAlpha) * (1 - p));
+        if (fe >= handState.flickMs || fe < 0) { hideNib(); return 0; }
+        const p = fe / handState.flickMs, tuck = computeNibTuckParams(handState.flickRow, handState.flickCol, metrics), slide = tuck.flickExcursionPx * p;
+        drawNibSprite(ctx, nib, handState.tipX + slide * cosG, handState.tipY - slide * sinG, M.max(14, M.min(20, c * 0.36)) * tuck.scale, (tuck.tucked ? tuck.edgeFeatherAlpha : tuck.baseAlpha) * (1 - p));
         return 1;
       }
       handState.mode = 'hidden';
