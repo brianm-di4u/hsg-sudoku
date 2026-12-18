@@ -20,3 +20,10 @@ test('the offline page carries live limits but no build budget or calibration ta
   }
   assert.equal(config.VERANDA_MIN_WIDTH, config.LIGHTING_PRESETS.daylight.verandaMinWidthPx);
 });
+
+test('the two printed themes share one hardware shadow and navy plate definition', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  for (const token of ['--psh:', '--dgas:', '--akpi:']) {
+    assert.equal(html.split(token).length - 1, 1, token);
+  }
+});
