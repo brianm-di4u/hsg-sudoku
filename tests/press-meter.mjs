@@ -8,10 +8,28 @@ import { BUDGETS } from '../src/core/config.js';
 export function installMeter() {
   const frame = requestAnimationFrame.bind(window);
   const now = () => performance.now();
+  const attention = () => ({at:now(), focus:document.hasFocus(), visibility:document.visibilityState});
+  const onset = {init:attention(), events:[], activity:[], tasks:[], ink:[]};
+  for (const type of ['focus','blur','visibilitychange','DOMContentLoaded','load']) {
+    addEventListener(type,()=>onset.activity.push({type,...attention()}));
+  }
+  frame(ts=>{ onset.firstFrame={ts,...attention()}; });
+  // EventTiming duration includes presentation, rounded by Chromium. Only
+  // reported slow events appear here. Keep the separate receipt for every key.
+  for (const type of ['event','longtask']) if (PerformanceObserver.supportedEntryTypes.includes(type)) {
+    new PerformanceObserver(list=>{
+      for (const e of list.getEntries()) {
+        const {name,startTime,duration,processingStart,processingEnd,interactionId}=e;
+        (type==='event'?onset.events:onset.tasks).push({name,startTime,duration,processingStart,processingEnd,interactionId});
+      }
+    }).observe({type,durationThreshold:16});
+  }
   let record, painting = false, stamp = false;
   const proto = CanvasRenderingContext2D.prototype, draw = proto.drawImage;
   proto.drawImage = function (...args) {
-    if (record && this.canvas.id === 'broadsheet-canvas') {
+    if (this.canvas.id === 'broadsheet-canvas') {
+      onset.ink.push({window:record?.name,at:now()});
+      if (!record) return draw.apply(this,args);
       painting = true;
       // The stamp is centered at the transformed origin. Other board
       // sprites are drawn in world coordinates.
@@ -52,12 +70,19 @@ export function installMeter() {
     return {...data, after:counters(), end:now()};
   };
   window.pressMeter = {
+    timeline() {
+      return {...onset, end:attention(), paints:performance.getEntriesByType('paint').map(e=>e.toJSON()),
+        navigation:performance.getEntriesByType('navigation')[0].toJSON()};
+    },
     start(name) {
       return new Promise(resolve => {
         const data = start(name);
+        data.attention=attention();
+        data.received=[];
         const sample = ts => {
           if (record !== data) return;
           data.frames.push(ts);
+          data.received.push(now());
           if (data.frames.length === 1) resolve();
           if (data.finishing && data.inputs.every(i=>i.toFrame!==undefined) && window.__game.isIdle()) {
             return data.finishing(end());
@@ -118,7 +143,7 @@ export function checkWindow(data, cap) {
   return s;
 }
 
-export async function measurePress(page, {touch,theme,motion,cap,extended=false,save=()=>{},shot=()=>{}}) {
+export async function measurePress(page, {touch,theme,motion,cap,extended=false,roundTrip=false,save=()=>{},shot=()=>{}}) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable',{timeDomain:'threadTicks'});
   const task = async () => (await cdp.send('Performance.getMetrics')).metrics.find(m=>m.name==='TaskDuration').value;
@@ -215,6 +240,27 @@ export async function measurePress(page, {touch,theme,motion,cap,extended=false,
     await mark(0,{value:9});
   });
   await rest('correction');
+  if (roundTrip) {
+    const {grid,mode}=await state();
+    const masks=grid.map((n,i)=>n?0:derivedValidMask(grid,i,mode));
+    const digits=mask=>[1,2,3,4,5,6,7,8,9].filter(d=>mask&(1<<(d-1)));
+    const cell=masks.findIndex(mask=>digits(mask).length>=5);
+    assert.ok(cell>=0,'Need five legal candidates for the round trip');
+    const [a,b,c,d,e]=digits(masks[cell]);
+    await windowOf('toggle-notes',async()=>{
+      await select(cell);
+      await control('pencil','n');
+      let notes=0;
+      for (const n of [a,b,c,d,e,c,a,d,e,b]) {
+        await digit(n);
+        notes ^= 1<<(n-1);
+        await mark(cell,{selected:cell,pencil:true,value:0,notes});
+      }
+      await control('pencil','n');
+      await mark(cell,{pencil:false,notes:0});
+    });
+    await rest('toggle-notes');
+  }
   if (!extended) { await cdp.detach(); return rows; }
   const snapshot = async name => {
     await idle();

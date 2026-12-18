@@ -121,6 +121,9 @@ function markNotes(on = true) {
 }
 
 const fsm = createMotionFsm({
+  // hBI, toggleNote and hint application all call rf in this same task.
+  // The resulting setBoardState paints the committed marks immediately.
+  syncNoteState: true,
   rigContext: rc, canvas: fsmCv, audio: au, uiMotion: uim, gameState: gs,
   initialPhase: DP.COVER_IDLE, inputStyle: initP.inputStyle, attachWindowHide: false,
   onAnnounce: (p, t) => ui.announce(p, t),

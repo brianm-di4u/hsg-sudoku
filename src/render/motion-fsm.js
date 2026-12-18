@@ -489,8 +489,9 @@ export function createMotionFsm(o = {}) {
     const cue = removing ? 'sfx_pencil_note_remove' : 'sfx_pencil_note_add';
 
     if (rig.reducedMotion) {
-      bake(cell, onComplete, removing ? C.IDLE_EMPTY : C.SETTLED_NOTES);
-      cv?.enqueueNote?.(cell, digit, removing, t, { noStartLoop: true });
+      bake(cell, onComplete, removing ? C.IDLE_EMPTY : C.SETTLED_NOTES, !o.syncNoteState);
+      if (o.syncNoteState) cv?.markCellDirty?.(cell);
+      else cv?.enqueueNote?.(cell, digit, removing, t, { noStartLoop: true });
       emit(cue, { cell, digit, col: CELL_COL[cell], shortAdsr: true });
       return ok({ cell, digit, removing, immediate: true, evictedCell: -1 });
     }
@@ -502,7 +503,7 @@ export function createMotionFsm(o = {}) {
     cst[cell] = removing ? C.TOGGLING_NOTE : C.DRAWING_NOTE; cUntil[cell] = t + durationMs;
     const activeNotes = activeCount(nPool);
     if (activeNotes > tel.peakActiveNotes) tel.peakActiveNotes = activeNotes;
-    cv?.enqueueNote?.(cell, digit, removing, t, ns());
+    cv?.enqueueNote?.(cell, digit, removing, t, { ...ns(), syncNoteState: o.syncNoteState });
     emit(cue, { cell, digit, col: CELL_COL[cell], durationMs });
     return ok({ cell, digit, removing, durationMs, evictedCell, activeNotes });
   }

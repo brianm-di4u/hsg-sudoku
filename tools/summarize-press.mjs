@@ -24,12 +24,25 @@ for (const entry of readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.loc
   const misses = active.reduce((n,w)=>n+w.missed,0);
   const slow = active.reduce((n,w)=>n+w.over50,0);
   const geometry = windows.find(w=>w.name==='geometry');
+  const gaps=a=>a.slice(1).map((v,i)=>v-a[i]);
+  const cadence=windows.filter(w=>w.frames?.length).map(w=>{
+    const inputs=w.inputs.filter(i=>i.type==='keydown'||i.type==='pointerup');
+    const intervals=gaps(w.frames), wall=gaps(w.received||[]);
+    return {name:w.name,attention:w.attention,intervals,wall,
+      gapsOver50:intervals.filter(g=>g>50),wallOver50:wall.filter(g=>g>50),
+      dispatch:inputs.map(i=>i.at-i.ts), firstOpportunity:inputs.map(i=>i.toFrame),
+      inputToBoard:inputs.map(i=>{
+        const at=report.onset?.ink.find(b=>b.window===w.name&&b.at>=i.at)?.at;
+        return at===undefined?null:at-i.ts;
+      })};
+  });
   all[entry.name] = {sha256:build.sha256, limits, misses, slow, geometry, summary,
+    cadence,launchMs:report.launchMs,firstFrame:report.onset?.firstFrame,
     under60:active.filter(w=>w.fps<60).map(w=>w.name),
     above16_67:active.filter(w=>w.p95>16.67).map(w=>w.name),
     above50:active.filter(w=>w.over50).map(w=>w.name)};
   if (build.id==='B') {
-    const a = all['A-'+cfg.name];
+    const a = all['A-'+cfg.name+(report.cohort||'')];
     assert.ok(a,'Baseline missing');
     all[entry.name].delta = summary.map((w,i)=>{
       const old = a.summary[i];

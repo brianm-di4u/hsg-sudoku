@@ -1402,7 +1402,10 @@ export function createBroadsheetCanvas(options = {}) {
       masked: false,
       removing: Boolean(removing), startMs, durationMs: removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95), seq: ++seqCounter,
     });
-    repaintCell(cellIdx);
+    // When state follows synchronously, fold this into the same dirty set.
+    // Standalone animation callers still paint against their current board.
+    if (opts.syncNoteState) dirtyCell(cellIdx);
+    else repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();
   }
 
