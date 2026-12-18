@@ -1069,6 +1069,15 @@ function buildExplain(s) {
   return `${lbl} in ${hs.length ? hs.map(hArt).join(' & ') : 'the grid'}: remove ${ed} from ${tt}.`;
 }
 
+export function classifyCruxSource(profile) {
+  const id = profile?.cruxTechniqueId || profile?.peakTechniqueId || null;
+  const meta = id ? TECHNIQUE_META[id] : null;
+  if (!meta) return { kind: 'none', label: 'None', cruxTechniqueId: id };
+  return meta.usesVein
+    ? { kind: 'vein_crux', label: 'Thermal Vein Crux', cruxTechniqueId: id }
+    : { kind: 'classic_crux', label: 'Classic Crux', cruxTechniqueId: id };
+}
+
 function buildProofNotes(s, manualNotes, pureNewsprint) {
   const eb = new Map();
   for (const e of s.eliminations) eb.set(e.cell, (eb.get(e.cell) || 0) | e.mask);
@@ -1088,17 +1097,11 @@ function buildProofNotes(s, manualNotes, pureNewsprint) {
   if (s.eliminations.length) addU(sIds, s.eliminations[0].cell, 4);
   for (const c of s.proofCells) addU(sIds, c, 4);
   for (const e of s.eliminations) addU(sIds, e.cell, 4);
-  let willSeedNotes = false;
-  if (!pureNewsprint) {
-    for (const c of sIds) {
-      const ex = manualNotes ? (manualNotes[c] & hDer[c]) : 0, aft = hCand[c] & ~(eb.get(c) || 0);
-      if (!ex || (ex & aft) !== aft) { willSeedNotes = true; break; }
-    }
-  }
-  const seedProofNotes = sIds.map((c) => {
+  const seedProofNotes = sIds.filter((c) => !(manualNotes && (manualNotes[c] & M))).map((c) => {
     const rem = hCand[c] & ~(eb.get(c) || 0);
     return { cell: c, mask: rem, digits: maskToDigits(rem) };
   });
+  const willSeedNotes = !pureNewsprint && seedProofNotes.some((x) => x.mask !== 0);
   return { overlayNotes, seedProofNotes, willSeedNotes };
 }
 
@@ -1188,8 +1191,9 @@ export function applyHintStep({ grid, givens = null, manualNotes = null, hintEli
     if (manualNotes && !pureNewsprint && hint.stage3?.willSeedNotes && hint.stage3.seedProofNotes) {
       for (const { cell, mask } of hint.stage3.seedProofNotes) {
         if (grid[cell] | 0) continue;
-        const cur = manualNotes[cell] & M, nxt = cur ? (cur | mask) : mask;
-        if (nxt !== cur) setN(cell, nxt);
+        const cur = manualNotes[cell] & M;
+        if (cur) continue;
+        if (mask) setN(cell, mask);
       }
     }
     if (manualNotes) {

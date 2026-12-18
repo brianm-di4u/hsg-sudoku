@@ -517,7 +517,7 @@ export function createBroadsheetUi(deps = {}) {
 
   let cm = null, oKey = '', aEdM = 'classic', apTab = 'settings', asB = 'all', selCl = null;
   let aBr = 'r1', dOpen = null, pOpen = null, wExP = false, ackedBannerText = '', lAk = '', pPt = null, pAcSlot = false;
-  let tTmr = null, hRaf = null, aCR = null, ow = null, we = false, r2P = false;
+  let tTmr = null, cTmr = null, hRaf = null, aCR = null, ow = null, we = false, r2P = false;
   let lScr = 'cover', rov = 0, lWa = '', zT = 'standard', fcPr = null;
   let lPk = null, lUk = -Infinity, dSx = null, dMu = null;
 
@@ -900,9 +900,11 @@ export function createBroadsheetUi(deps = {}) {
     closeSlip(id);
     return true;
   }
+  const rstCopy = () => { if (cTmr) { clearTimeout(cTmr); cTmr = null; } T('keepsake-share-copy', 'Copy Text'); };
   const closeSlip = (id) => {
     if (question?.id === id) question = null;
     if (!id) return;
+    if (id === 'keepsake-share-slip') rstCopy();
     if (id === 'preview-pure-slip') pPt = null;
     if (id === 'preview-autocheck-slip') pAcSlot = false;
     H(id, true);
@@ -1148,17 +1150,21 @@ export function createBroadsheetUi(deps = {}) {
     stamp.disabled = !sn.digitFirstLocked || sn.selectedCell < 0;
     T('stamp-lock', sn.digitFirstLocked || '•');
     root.dataset.pencilMode = `${pen}`; if (dc) dc.dataset.pencilMode = `${pen}`;
-    const aSt = !iS && (bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL || ((cm?.spareH ?? 0) >= 24 && bp !== BP.MOBILE_LANDSCAPE));
+    const iML = bp === BP.MOBILE_LANDSCAPE, mlCue = iML && !cm?.emergencyCompact && (cm?.rightPaneWidthPx ?? 0) >= 248 && (cm?.boardPx ?? 0) >= 320;
+    const aSt = !iS && (bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL || ((cm?.spareH ?? 0) >= 24 && !iML) || mlCue);
     const pin = sn.digitFirstLocked;
     const stale = text => text === NO_LOCK ? sn.inputStyle !== 'cell_first'
       : text === LOCK_PROMPT && (pin || st.grid[sn.selectedCell] || sn.inputStyle === 'cell_first' || !st.prefs.singleKeyShortcuts);
     if (stale(G('ui-toast')?.textContent)) clearToast();
     lAnn.retract(stale);
     const release = sn.inputStyle === 'smart' ? 'Pause briefly, then press' : 'Press';
+    const colVis = bp === BP.DESKTOP_WIDE && root.dataset.compactDesktop !== 'true' && root.dataset.midDesktop !== 'true';
+    const m0 = !st.firstMoveArmed && sn.inputStyle !== 'digit_first' && !colVis && (bp === BP.MOBILE_PORTRAIT || !ow);
+    const m0Txt = iML ? 'Tap a square, then a digit.' : (bp === BP.MOBILE_PORTRAIT || bp === BP.TABLET_PORTRAIT ? 'Tap an empty square, then tap a digit.' : 'Click a square, press 1–9 · N for notes.');
     const wsp = !aSt ? '' : (pin
-      ? `${pen ? 'Notes' : 'Ink'} · ${release} ${pin} to release`
-      : (pen ? 'Pencil Notes Active · Digits jot 3×3 candidates' : (ar.pureNewsprint ? 'Pure Newsprint · Manual highlights & counts'
-        : bp === BP.MOBILE_PORTRAIT && !st.firstMoveArmed && sn.inputStyle !== 'digit_first' ? 'Tap an empty square, then tap a digit.' : '')));
+      ? (iML ? '' : `${pen ? 'Notes' : 'Ink'} · ${release} ${pin} to release`)
+      : (pen ? (iML ? '' : 'Pencil Notes Active · Digits jot 3×3 candidates') : (ar.pureNewsprint ? (iML ? '' : 'Pure Newsprint · Manual highlights & counts')
+        : m0 ? m0Txt : '')));
     H('whisper-strip', !wsp); if (wsp) T('whisper-strip-text', wsp);
 
     const dkK = st.consultDock?.kind || 'IDLE', shG = !iS && !!G('consult-dock')?.hidden && bp === BP.DESKTOP_WIDE;
@@ -1745,9 +1751,13 @@ export function createBroadsheetUi(deps = {}) {
       keepsakeShare: () => { const s = G('keepsake-share-slip'), tx = G('keepsake-share-text'); if (tx) tx.value = buildOfflineShareCard(gs.getState()); if (s) { if (s.hidden) s.hidden = false; else closeSlip('keepsake-share-slip'); } },
       selectShare: () => { G('keepsake-share-text')?.focus(); G('keepsake-share-text')?.select(); },
       copyShare: () => {
-        const tx = G('keepsake-share-text')?.value || buildOfflineShareCard(gs.getState());
-        if (win?.navigator?.clipboard?.writeText) win.navigator.clipboard.writeText(tx).then(() => showToast('Proof card copied')).catch(() => { G('keepsake-share-text')?.select(); showToast('Press Ctrl+C to copy'); });
-        else { G('keepsake-share-text')?.select(); showToast('Select and copy proof card text'); }
+        const tx = G('keepsake-share-text')?.value || buildOfflineShareCard(gs.getState()), inSlip = !G('keepsake-share-slip')?.hidden;
+        const okC = () => {
+          if (inSlip) { T('keepsake-share-copy', 'Copied ✓'); announce('polite', 'Proof card copied'); if (cTmr) clearTimeout(cTmr); cTmr = setTimeout(rstCopy, 2200); cTmr?.unref?.(); }
+          else showToast('Proof card copied');
+        };
+        if (win?.navigator?.clipboard?.writeText) win.navigator.clipboard.writeText(tx).then(okC).catch(() => { G('keepsake-share-text')?.select(); inSlip ? announce('polite', 'Press Ctrl+C to copy') : showToast('Press Ctrl+C to copy'); });
+        else { G('keepsake-share-text')?.select(); inSlip ? announce('polite', 'Select and copy proof card text') : showToast('Select and copy proof card text'); }
       },
       setEdMode: () => { aEdM = ag === 'vein' ? 'vein' : 'classic'; render(); },
       cancelPending: () => act.cancelPendingEdition?.(), confirmPending: () => act.confirmPendingEdition?.(),
@@ -1979,6 +1989,6 @@ export function createBroadsheetUi(deps = {}) {
     setRung2Pulse(a) { r2P = !!a; render(); },
     getCellButtons: () => cells,
     getControlButtonsOrder: () => (dc ? Array.from(QA(dc, '[data-ctrl]')).map((b) => (b.dataset.ctrl === 'digit' ? `digit:${b.dataset.digit}` : b.dataset.ctrl)) : []),
-    dispose() { clearTimeout(midnight); clearTimeout(notesTimeout); stopHC(); lAnn.dispose(); fcPr?.remove?.(); fcPr = null; if (tTmr) clearTimeout(tTmr); for (const fn of clns) fn(); clns.length = 0; },
+    dispose() { clearTimeout(midnight); clearTimeout(notesTimeout); if (cTmr) clearTimeout(cTmr); stopHC(); lAnn.dispose(); fcPr?.remove?.(); fcPr = null; if (tTmr) clearTimeout(tTmr); for (const fn of clns) fn(); clns.length = 0; },
   };
 }
