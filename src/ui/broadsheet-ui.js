@@ -521,7 +521,7 @@ export function createBroadsheetUi(deps = {}) {
     const ids = [];
     if (aOk) {
       if (ic && vw >= 768 && vh >= 680) ids.push('cover-clasp-img');
-      if (!ic && (cm?.showLeftGhostCol || spT)) ids.push('desk-clasp-img');
+      if (!ic && (spT || (cm?.showLeftGhostCol && root.dataset.compactDesktop !== 'true' && root.dataset.midDesktop !== 'true'))) ids.push('desk-clasp-img');
       if (shPr) ids.push('prop-cedar-pencil-img', 'prop-bevel-eraser-img', 'prop-brass-loupe-img');
       if ((sc === 'solved' || st?.solved) && showKsCert(cm)) ids.push('keepsake-seal-img');
       const isP = sc === 'paused' || sn?.deskPhase === DP.PAUSED_CURTAIN;
@@ -1182,10 +1182,17 @@ export function createBroadsheetUi(deps = {}) {
       }
       const cl = st.newlyUnlockedClippingId, cR = cl !== null ? getClippingById(cl) : null, iPR = st?.practiceReplay, tE = G('keepsake-clip-thumb');
       if (tE) {
-        const src = ((iW || (cm?.spareH || 0) >= 220) && aOk && !!cR && !iPR) ? art?.getAssetSrc?.(BK[cR.beat] || 'clip-geology') : null;
-        if (!src) tE.hidden = true;
-        else if (tE.getAttribute('src') === src && tE.complete && tE.naturalWidth > 0) tE.hidden = false;
-        else { tE.hidden = true; const rv = () => { if (tE.getAttribute('src') === src) tE.hidden = false; }; tE.onload = rv; tE.onerror = () => { tE.hidden = true; }; tE.src = src; if (tE.complete && tE.naturalWidth > 0) rv(); }
+        const src = ((iW ? shC : cm?.spareH >= 220) && aOk && !!cR && !iPR) ? art?.getAssetSrc?.(BK[cR.beat] || 'clip-geology') : null;
+        if (!src) {
+          tE.hidden = true;
+          tE.onload = null;
+          tE.removeAttribute('src');
+        } else if (tE.getAttribute('src') !== src) {
+          tE.hidden = true;
+          tE.onload = () => { if (tE.getAttribute('src') === src && tE.naturalWidth) tE.hidden = false; };
+          tE.src = src;
+          if (tE.complete) tE.onload();
+        }
       }
       if (iPR) { T('keepsake-clip-kicker', 'PRACTICE REPLAY · RECORD PRESERVED'); T('keepsake-clip-title', 'Practice Replay · Official Record Preserved — View Edition Ledger'); }
       else if (cR) { T('keepsake-clip-kicker', `NEW PRESS CLIPPING #${String(cl).padStart(2, '0')} · ${cR.eraStamp}`); T('keepsake-clip-title', cR.headline); }
