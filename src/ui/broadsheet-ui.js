@@ -1747,7 +1747,7 @@ export function createBroadsheetUi(deps = {}) {
   on(go, 'pointerdown', (e) => {
     closePicker();
     if (e.button > 0) return;
-    if (we) { we = false; act.dismissConsult?.(); }
+    if (we) { we = false; if (ow?.kind !== 'visit1') act.dismissConsult?.(); }
     const sn = fsm.getSnapshot();
     if (sn.solvedCommitted) {
       e.preventDefault();

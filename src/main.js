@@ -262,6 +262,7 @@ function pickVisit1SingleCell(st) {
 
 function v1Cue(st = S()) {
   const bp = cm?.breakpoint, tn = isTouchOrNoSingleKey(st, cm, win);
+  if (cm?.hintDockMode === 'two_state') return 'tap Got It, then a digit';
   if (bp === 'mobile_landscape') return 'choose a digit in the key tray';
   if (cm?.hintDockMode === 'right_rail' || bp === 'desktop_wide' || bp === 'desktop_two_col') return tn ? 'choose a digit in the key tray' : 'choose a digit in the key tray or press 1–9';
   return 'tap a digit below';

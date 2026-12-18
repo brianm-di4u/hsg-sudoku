@@ -41,7 +41,7 @@ export const tests = [{
       check(tip.shortText.includes(short) && !/\d/.test(tip.shortText),'summary');
       check(tip.text.includes('No repeats in a row, column or box') && tip.text.includes(clue),'exclusion and deduction');
       check(!/\d/.test(tip.text.replace('1–9','')),'private answer');
-      check(tip.text.includes(touch ? 'tap a digit below' : 'press 1–9'),'entry method');
+      check(tip.text.includes(touch ? 'tap Got It, then a digit' : 'press 1–9'),'entry method');
       check((kind === 'single') === tip.text.includes('one legal number'),'truthful single');
       check(await p.isVisible('#desk-controls [data-digit="1"]'),'tray');
       if (touch) {
