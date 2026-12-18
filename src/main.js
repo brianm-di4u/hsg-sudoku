@@ -371,7 +371,8 @@ function hBI(res) {
   else if (res?.action === 'noop_occupied_cell' && res.message) ui.showToast?.(res.message);
   if (res?.action === 'toggle_note' && res?.stateResult?.ok) markNotes(true);
   if (res?.stateResult) {
-    emitMut(res.stateResult, isInt(res.cell) ? [res.cell] : (isInt(res.stateResult.cell) ? [res.stateResult.cell] : []));
+    const cell = res.cell ?? res.stateResult.cell;
+    emitMut(res.stateResult, isInt(cell) ? [cell] : []);
     if (res.stateResult.completion) { syncCv(); beginVic(res.stateResult.completion); return; }
     if (res.action === 'place_digit' && st.prefs.conflictFirst && isInt(res.cell) && st.conflicts[res.cell]) {
       const pr = st.conflictPairs?.find((p) => p.a === res.cell || p.b === res.cell);
@@ -385,6 +386,8 @@ function hBI(res) {
           text: noK ? 'Duplicate ringed in red — two matching digits share a house. Tap Erase or Undo to clear.' : `Duplicate ringed in red — two matching digits share a house. Click Erase or press Backspace/${uk} to clear.`,
         });
       }
+    } else if (res.action === 'place_digit' && st.activeRules.autoCheck && st.proofreadErrors[cell]) {
+      fsm.triggerDiagnostic({ kind: 'proofread', cells: [cell] });
     }
   }
   const aw = ui.getOnboardingWhisper();
