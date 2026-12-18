@@ -9,6 +9,7 @@ export const LUT_STEPS = 32;
 export const PLAYER_VARIANT_COUNT = 3;
 export const NOTE_VARIANT_COUNT = 2;
 export const PLAYER_FRAME0_BITE = 0.12;
+const strokePhase = t => PLAYER_FRAME0_BITE + (1 - PLAYER_FRAME0_BITE) * t;
 export const NOTE_FRAME0_BITE = 0.18;
 export const PEN_LIFT_MS = 28;
 export const CASCADE_FLOOR_MS = 160;
@@ -272,7 +273,7 @@ function buildDigitRig(digit, variant, rawStrokes) {
 
   const audioSpeedCurve = new Float32Array(LUT_STEPS);
   for (let i = 0; i < LUT_STEPS; i++) {
-    const u = i / (LUT_STEPS - 1);
+    const u = strokePhase(i / (LUT_STEPS - 1));
     if (liftWindowNorm && u > liftWindowNorm[0] && u < liftWindowNorm[1]) {
       audioSpeedCurve[i] = 0;
     } else {
@@ -343,17 +344,15 @@ export function getEffectiveDurationMs(digit, opts = {}) {
 export function getAudioStrokeLut(digit, variant = 0, opts = {}) {
   const rig = getPlayerGlyphRig(digit, variant);
   const durationMs = getEffectiveDurationMs(digit, opts);
-  const scale = durationMs / rig.durationMs;
+  const liftWindowNorm = rig.liftWindowNorm?.map(u => (u - PLAYER_FRAME0_BITE) / (1 - PLAYER_FRAME0_BITE)) ?? null;
   return {
     digit: rig.digit,
     variant: rig.variant,
     durationMs,
     strokeCount: rig.strokeCount,
     speedCurve: rig.audioSpeedCurve,
-    liftWindowNorm: rig.liftWindowNorm,
-    liftWindowMs: rig.liftWindowMs
-      ? [Math.round(rig.liftWindowMs[0] * scale), Math.round(rig.liftWindowMs[1] * scale)]
-      : null,
+    liftWindowNorm,
+    liftWindowMs: liftWindowNorm?.map(t => Math.round(t * durationMs)) ?? null,
   };
 }
 
@@ -375,7 +374,7 @@ export function evalStrokePose(digit, variant, elapsedMs, opts = {}) {
   const rig = getPlayerGlyphRig(digit, variant);
   const durationMs = getEffectiveDurationMs(digit, opts);
   const normT = durationMs > 0 ? Math.min(1, Math.max(0, Number(elapsedMs) || 0) / durationMs) : 1;
-  const uTime = normT >= 1 ? 1 : PLAYER_FRAME0_BITE + (1 - PLAYER_FRAME0_BITE) * normT;
+  const uTime = strokePhase(normT);
   const done = normT >= 1;
 
   if (rig.strokeCount === 1) {

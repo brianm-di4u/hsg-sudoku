@@ -426,12 +426,14 @@ test('W3-S1-03: 32-step LUT strict monotonicity, 2/3-power-law slowdown, audio L
   for (const d of [4, 5]) {
     const audioLut = getAudioStrokeLut(d, 0);
     assert.equal(audioLut.speedCurve.length, LUT_STEPS);
-    assert.ok(audioLut.liftWindowMs[1] - audioLut.liftWindowMs[0] === 28);
+    const raw = getPlayerGlyphRig(d, 0).liftWindowMs;
+    assert.equal(raw[1] - raw[0], 28);
+    assert.deepEqual(audioLut.liftWindowMs, raw.map(ms =>
+      Math.round((ms - PLAYER_FRAME0_BITE * audioLut.durationMs) / (1 - PLAYER_FRAME0_BITE))));
     assert.ok([...audioLut.speedCurve].some((val) => val === 0), `digit ${d} audio LUT must dip to 0 during pen lift`);
 
     const midLiftMs = (audioLut.liftWindowMs[0] + audioLut.liftWindowMs[1]) / 2;
-    const adjustedMs = ((midLiftMs / audioLut.durationMs) - PLAYER_FRAME0_BITE) / (1 - PLAYER_FRAME0_BITE) * audioLut.durationMs;
-    const liftPose = evalStrokePose(d, 0, adjustedMs);
+    const liftPose = evalStrokePose(d, 0, midLiftMs);
     assert.equal(liftPose.airborne, true, `digit ${d} must report airborne nib during pen lift`);
     assert.ok(liftPose.airborneLiftPx > 0);
   }
