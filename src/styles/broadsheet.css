@@ -420,7 +420,8 @@ html:not([data-wide="true"]) .keycap-action .icon{width:14px;height:14px}
 .keycap-action[aria-pressed="true"]:not([data-ctrl="pencil"]){background:var(--akpg) var(--akpb);color:var(--akpc);border:1.5px solid var(--bm);box-shadow:inset 0 1px rgb(232 204 130/.38),0 0 0 1.5px var(--bh),0 2px 5px rgb(8 4 2/.6)}
 .keycap-action[aria-pressed="true"]:not([data-ctrl="pencil"]) .kbd-hint{color:var(--akpk)}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-action:is([disabled],[aria-disabled="true"],.is-disabled),
-.keycap-action:is([disabled],[aria-disabled="true"],.is-disabled){background:var(--akdb);background-image:none;border-image:none;filter:none;opacity:1;border:1.5px solid var(--akdd);border-radius:5px;color:var(--akdc);box-shadow:var(--akds);cursor:not-allowed}
+.keycap-action:is([disabled],[aria-disabled="true"],.is-disabled){background:var(--akdb);background-image:none;border-image:none;filter:none;opacity:1;border:1.5px dashed var(--akdd);border-radius:5px;color:var(--akdc);box-shadow:var(--akds);cursor:not-allowed}
+[data-art="1"]:not([data-forced-colors="true"]) .keycap-action:is([disabled],[aria-disabled="true"],.is-disabled){border-style:solid}
 .keycap-action:is([disabled],[aria-disabled="true"],.is-disabled) .kbd-hint{color:var(--akdc);opacity:1}
 .act-label{font-size:.6875rem;font-weight:700;letter-spacing:.01em;line-height:1.05;white-space:nowrap}
 :is([data-bp="mobile_portrait"],[data-bp="mobile_landscape"],[data-zoom-tier="text_only"]) .act-label-full{display:none}
