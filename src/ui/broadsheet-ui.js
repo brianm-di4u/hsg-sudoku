@@ -1446,8 +1446,9 @@ export function createBroadsheetUi(deps = {}) {
     else if (name === 'colophon') apTab = 'colophon';
     else if (name === 'settings' || name === 'pressroom') apTab = 'settings';
     H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE);
-    uim?.trackMicroTransition?.(`drawer_open_${name}`, 160); render();
-    tryFocus(gFoc(G(iE ? 'drawer-editions' : 'drawer-pressroom'))[0]);
+    const drawer = G(iE ? 'drawer-editions' : 'drawer-pressroom');
+    uim?.startDrawer(drawer); render();
+    tryFocus(gFoc(drawer)[0]);
     if (!iE) G('press-scroll').scrollTop = 0;
     if (name === 'ledgers') jumpTo(G('scrapbook-ledgers-section'), G('btn-jump-ledgers'));
     else if (name === 'scrapbook') { const bd = Q(G('drawer-pressroom'), '.drawer-body'); if (bd) bd.scrollTop = 0; }
@@ -1455,6 +1456,7 @@ export function createBroadsheetUi(deps = {}) {
   }
 
   function closeDrawerUi() {
+    uim?.endFold();
     clearToast(); forgetQuestions(); cmtSl('sfx', 'qs-sfx-slider', 'sfxVolume'); cmtSl('music', 'qs-music-slider', 'musicVolume');
     for (const id of ['drawer-backdrop', 'drawer-editions', 'drawer-pressroom']) H(id, true);
     const sn = fsm.getSnapshot(); syncFocus(lScr, sn);

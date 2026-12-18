@@ -73,7 +73,7 @@ export function computeVictoryFlipTransform(sr, tr, progress, sDeg = -7, tDeg = 
   };
 }
 
-// Both folds travel on the exterior folio edge. Inset describes the edge only.
+// Only the exterior paper edge moves.
 function foldPose(elapsedMs, immediate, duration) {
   const active = !immediate && elapsedMs < duration;
   const progress = active ? evalCubicBezier(EA.paperFold, elapsedMs / duration) : 1;
@@ -130,14 +130,15 @@ export function createUiMotion(o = {}) {
   }
 
   function endFold() {
+    fold?.target?.style.removeProperty('--fold');
     fold = null;
-    el.folio?.style.removeProperty('--fold');
   }
 
-  function startFold(t0, pause, instant) {
-    if (rig.reducedMotion || instant) { endFold(); return { immediate: true }; }
-    const duration = pause ? TM.pauseFoldMs : TM.coverFoldMs;
-    fold = { t0, pause, duration };
+  function startFold(t0, kind, target = el.folio) {
+    endFold();
+    if (rig.reducedMotion || !kind) return { immediate: true };
+    const duration = TM[kind];
+    fold = { t0, target, duration, kind };
     scrubAt(t0);
     return { immediate: false, startMs: t0, endMs: t0 + duration };
   }
@@ -187,7 +188,7 @@ export function createUiMotion(o = {}) {
     if (fold) {
       const pose = foldPose(t - fold.t0, rig.reducedMotion, fold.duration);
       if (pose.done) endFold();
-      else el.folio?.style.setProperty('--fold', 1 - pose.progress);
+      else fold.target?.style.setProperty('--fold', 1 - pose.progress);
     }
     if (pc.a) {
       const tp = evalPullChainTugPose(t - pc.t0, rig.reducedMotion);
@@ -239,12 +240,13 @@ export function createUiMotion(o = {}) {
     return { active: vs.a, elapsedMs: elMs, ...p, sourceRect: vs.sr, targetRect: vs.tr, flip: fl };
   }
 
-  const getState = () => ({ idle: isIdle(), coverActive: fold?.pause === false, pauseActive: !!fold?.pause, pullChainActive: pc.a, victoryActive: vs.a, pendingMicroCount: pm.size, flushCount: fCnt, lastFlushReason: lFR, victoryPose: vs.lp, victoryFlip: vs.lf });
+  const getState = () => ({ idle: isIdle(), coverActive: fold?.kind === 'coverFoldMs', pauseActive: fold?.kind === 'pauseFoldMs', pullChainActive: pc.a, victoryActive: vs.a, pendingMicroCount: pm.size + Number(fold?.kind === 'drawerOpenMs'), flushCount: fCnt, lastFlushReason: lFR, victoryPose: vs.lp, victoryFlip: vs.lf });
 
   return {
     bindElements, applyRootMotionAttrs, trackMicroTransition, endFold,
-    startCoverFold: (t = rig.animClockMs) => startFold(t, false),
-    startPauseCurtain: (t = rig.animClockMs, options) => startFold(t, true, options?.instant),
+    startCoverFold: (t = rig.animClockMs) => startFold(t, 'coverFoldMs'),
+    startPauseCurtain: (t = rig.animClockMs, options) => startFold(t, !options?.instant && 'pauseFoldMs'),
+    startDrawer: target => startFold(rig.animClockMs, 'drawerOpenMs', target),
     triggerPullChainTug, startVictoryCeremony,
     setVictoryRects(sr, tr) { if (sr) vs.sr = sr; if (tr) vs.tr = tr; },
     scrubAt, flushUiMotion, isIdle, getVictoryFlipState, getState,
