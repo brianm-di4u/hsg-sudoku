@@ -26,7 +26,7 @@
   --akg:radial-gradient(ellipse at 36% 24%,#FFFDF7,#EFE5CE 62%,#DDD0B3);--akb:#DCD5C7;--akc:#1A1511;--akd:#A8813D;
   --aks:inset 0 1.5px rgb(255 253 246/.92),inset 0 -2px 3px rgb(72 49 18/.22),0 3px #5C441E,0 5px 8px rgb(8 4 2/.54);
   --akab:#D8D0C0;--aki:url(assets/action-key-ivory.webp);
-  --akdb:#C5B99E;--akdd:#7C6F5A;--akdc:#2E271E;--akds:inset 0 2px 4px rgb(20 14 8/.26);
+  --akdb:#C5B99E;--akdd:#7C6F5A;--akdc:#2E271E;--akds:inset 0 2px rgb(20 14 8/.26);
   --akpg:linear-gradient(#283D72,#1E2F5C 60%,#16244A);--akpb:#1E2F5C;--akpc:#FBF6EA;--akpk:#F5ECD8;
   --swb:linear-gradient(#FCF8EE,#EFE5CE);--sws:inset 0 1px rgb(255 252 244/.8),0 1.5px var(--bd);
   --swo:linear-gradient(#283D72,#1B2C56);--swoc:var(--ctf);--swod:1.5px solid #152142;--swob:var(--cta);
@@ -65,7 +65,7 @@
   --akg:radial-gradient(ellipse at 36% 22%,#453B32,#302822 64%,#221C17);--akb:#342D27;--akc:#F5EBD6;--akd:#A88649;
   --aks:inset 0 1px rgb(244 218 158/.28),inset 0 -2px 3px rgb(0 0 0/.44),0 3px #100C09,0 5px 9px rgb(0 0 0/.68);
   --akab:#26201B;--aki:url(assets/action-key-ebony.webp);
-  --akdb:#1B1713;--akdd:#594F42;--akdc:#A89E8E;--akds:inset 0 2px 5px rgb(4 3 2/.58);
+  --akdb:#1B1713;--akdd:#594F42;--akdc:#A89E8E;--akds:inset 0 2px rgb(4 3 2/.58);
   --akpg:linear-gradient(#243450,#1E2B42 52%,#162033);--akpb:#1E2B42;--akpc:#F5EAD4;--akpk:#F5E5B8;
   --swb:linear-gradient(#332B24,#231D18);--sws:inset 0 1px rgb(238 210 148/.16),0 1.5px #100C09;
   --swo:linear-gradient(#243450,#1E2B42 52%,#162033);--swoc:#F5EAD4;--swod:2px solid #D4A94A;--swob:#1E2B42;
@@ -163,7 +163,7 @@ html.android .app-shell{padding-left:max(var(--edge-shell),var(--safe-left));pad
 [data-art="1"]:not([data-forced-colors="true"])[data-wide="true"] .desk-controls{border:11px solid transparent;border-radius:0;border-image:var(--tfb) 112/11px/0 stretch;box-shadow:var(--tfs)}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-digit{border:0;background:var(--dga) center/116% 116% no-repeat var(--dgb);box-shadow:var(--dgas)}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-digit:is([data-locked="true"],[aria-pressed="true"]){border:0;background:url(assets/typewriter-key-active.webp) center/116% 116% no-repeat #2B456B;color:#FBF6EA;box-shadow:0 0 0 2px var(--bh),0 2px 6px rgb(0 0 0/.68)}
-[data-art="1"]:not([data-forced-colors="true"]) .keycap-action{--akw:10px;border:2px solid transparent;border-radius:6px;padding:2px 6px;background:var(--akab);border-image:var(--aki) 30 34 fill/var(--akw)/0 stretch;box-shadow:var(--dgas)}
+[data-art="1"]:not([data-forced-colors="true"]) .keycap-action{--disabled-edge:solid;--akw:10px;border:2px solid transparent;border-radius:6px;padding:2px 6px;background:var(--akab);border-image:var(--aki) 30 34 fill/var(--akw)/0 stretch;box-shadow:var(--dgas)}
 [data-art="1"]:not([data-forced-colors="true"]):not([data-wide="true"]):not([data-zoom-tier="text_only"]) .keycap-action{--akw:7px;padding:1px 4px}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-action[data-ctrl="pencil"][aria-pressed="true"]{--aki:url(assets/action-key-gold.webp);border:2px solid transparent;border-image:var(--aki) 30 34 fill/var(--akw)/0 stretch;background:#DFC06C;color:#1A140E;box-shadow:0 0 0 1.5px var(--bh),0 2px rgb(8 4 2/.62)}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-action[aria-pressed="true"]:not([data-ctrl="pencil"]){--aki:var(--akpi);background:var(--akpb)!important;background-image:none!important;color:var(--akpc);border:2px solid transparent;border-image:var(--aki) 30 34 fill/var(--akw)/0 stretch;box-shadow:0 0 0 1.5px var(--bh),0 2px 6px rgb(8 4 2/.64)}
@@ -408,9 +408,9 @@ html:not([data-wide="true"]):not([data-zoom-tier="text_only"]) .keycap-action{ga
 html:not([data-wide="true"]) .keycap-action .icon{width:14px;height:14px}
 /* Square contact beneath the round bezel. The light catches the upper left lip. */
 .key-seat{position:absolute;width:100%;height:100%;box-sizing:content-box;border:solid transparent;border-width:inherit;forced-color-adjust:none}
-.key-seat::before{margin:-1px;content:'';position:absolute;inset:0;border-radius:6px;box-shadow:inset 1px 1px 1px #fff1c97a,inset -1px -2px 1px #30170180}
+.key-seat::before{margin:-1px;content:'';position:absolute;inset:0;border-radius:6px;box-shadow:inset 1px 1px #fff1c97a,inset -1px -2px #30170180}
 .keycap-digit .key-seat::before{margin:0;border-radius:50%}
-.is-depressed .key-seat::before,:focus-visible:active .key-seat::before{box-shadow:inset 1px 3px 1px #190e05dc,inset -1px -2px #ffe297}
+.is-depressed .key-seat::before,:focus-visible:active .key-seat::before{box-shadow:inset 1px 3px #190e05dc,inset -1px -2px #ffe297}
 @media (forced-colors:active){
   .key-seat::before{box-shadow:none!important}
   .is-depressed .key-seat::before,:focus-visible:active .key-seat::before{border-inline:3px solid currentColor}
@@ -420,8 +420,7 @@ html:not([data-wide="true"]) .keycap-action .icon{width:14px;height:14px}
 .keycap-action[aria-pressed="true"]:not([data-ctrl="pencil"]){background:var(--akpg) var(--akpb);color:var(--akpc);border:1.5px solid var(--bm);box-shadow:inset 0 1px rgb(232 204 130/.38),0 0 0 1.5px var(--bh),0 2px 5px rgb(8 4 2/.6)}
 .keycap-action[aria-pressed="true"]:not([data-ctrl="pencil"]) .kbd-hint{color:var(--akpk)}
 [data-art="1"]:not([data-forced-colors="true"]) .keycap-action:is([disabled],[aria-disabled="true"],.is-disabled),
-.keycap-action:is([disabled],[aria-disabled="true"],.is-disabled){background:var(--akdb);background-image:none;border-image:none;filter:none;opacity:1;border:1.5px dashed var(--akdd);border-radius:5px;color:var(--akdc);box-shadow:var(--akds);cursor:not-allowed}
-[data-art="1"]:not([data-forced-colors="true"]) .keycap-action:is([disabled],[aria-disabled="true"],.is-disabled){border-style:solid}
+.keycap-action:is([disabled],[aria-disabled="true"],.is-disabled){background:var(--akdb);background-image:none;border-image:none;filter:none;opacity:1;border:1.5px var(--disabled-edge,dashed) var(--akdd);border-radius:5px;color:var(--akdc);box-shadow:var(--akds);cursor:not-allowed}
 .keycap-action:is([disabled],[aria-disabled="true"],.is-disabled) .kbd-hint{color:var(--akdc);opacity:1}
 .act-label{font-size:.6875rem;font-weight:700;letter-spacing:.01em;line-height:1.05;white-space:nowrap}
 :is([data-bp="mobile_portrait"],[data-bp="mobile_landscape"],[data-zoom-tier="text_only"]) .act-label-full{display:none}
