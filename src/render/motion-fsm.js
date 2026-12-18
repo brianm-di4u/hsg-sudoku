@@ -190,7 +190,15 @@ export function createMotionFsm(o = {}) {
   }
 
   function hideHand() { hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0; }
+  let rubCells;
+  function cancelRub(cell) {
+    if (!rubCells?.includes(cell)) return;
+    choke(cell, 'eraser');
+    rubCells = null;
+    if (hand.mode === H.ERASER_RUBBING) hideHand();
+  }
   function chokeCell(cell) {
+    cancelRub(cell);
     for (const s of sPool) if (s.active && s.cell === cell) { s.active = false; s.onComplete = null; choke(cell, 'stroke'); }
     for (const n of nPool) if (n.active && n.cell === cell) { n.active = false; n.onComplete = null; choke(cell, 'note'); }
   }
@@ -441,6 +449,7 @@ export function createMotionFsm(o = {}) {
     streak = interInputMs <= T.cascadeInterInputMs ? streak + 1 : 1;
     lastStrokeMs = it;
 
+    cancelRub(cell);
     const variant = selectGlyphVariant(puzzleInstanceId, cell, digit);
     const kOpts = { isFinal81st, cascadeStreak: streak, interInputMs };
     const durationMs = getEffectiveDurationMs(digit, kOpts);
@@ -476,6 +485,7 @@ export function createMotionFsm(o = {}) {
     clearRung4(); markFirstMoveArmed();
     const t = now();
     const durationMs = removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95);
+    cancelRub(cell);
     const cue = removing ? 'sfx_pencil_note_remove' : 'sfx_pencil_note_add';
 
     if (rig.reducedMotion) {
@@ -499,6 +509,7 @@ export function createMotionFsm(o = {}) {
 
   function commitBulkMutation(cells, { kind = 'bulk', playBroadRub = true } = {}) {
     const t = now(); tel.bulkFolds++;
+    cells.forEach(cancelRub);
     const set = new Set(cells);
     clearPool(sPool, (s) => set.has(s.cell)); clearPool(nPool, (n) => set.has(n.cell));
     hideHand();
@@ -506,7 +517,7 @@ export function createMotionFsm(o = {}) {
     ov.bulkSettleUntilMs = settleMs > 0 ? t + settleMs : 0;
     for (const c of cells) if (!badCell(c)) { cst[c] = settleMs > 0 ? C.BULK_MUTATION_FOLD : C.IDLE_EMPTY; cUntil[c] = ov.bulkSettleUntilMs; }
     cv?.repaintCells?.(cells);
-    if (playBroadRub) emit('sfx_eraser_bulk_rub', { kind, cellCount: cells.length, durationMs: rig.reducedMotion ? 70 : T.bulkRubAudioMs });
+    if (playBroadRub) emit('sfx_eraser_bulk_rub', { kind, cells: rubCells = cells.slice(), cellCount: cells.length, durationMs: rig.reducedMotion ? 70 : T.bulkRubAudioMs });
     return ok({ priority: CP.L1_BULK_STATE_MUTATION, folded: true, cellCount: cells.length, settleMs, broadRubMs: playBroadRub ? T.bulkRubAudioMs : 0 });
   }
 
@@ -539,7 +550,7 @@ export function createMotionFsm(o = {}) {
     if (opts.prevDigits !== undefined) eraseOpts.prevDigits = opts.prevDigits;
     if (opts.noteOnly !== undefined) eraseOpts.noteOnly = Boolean(opts.noteOnly);
     cv?.triggerErase?.(cells, t, eraseOpts);
-    emit('sfx_eraser_rub', { cells: cells.slice(), col: CELL_COL[cells[0]], durationMs: rig.reducedMotion ? 70 : T.eraserDurationMs, shortAdsr: rig.reducedMotion });
+    emit('sfx_eraser_rub', { cells: rubCells = cells.slice(), col: CELL_COL[cells[0]], durationMs: rig.reducedMotion ? 70 : T.eraserDurationMs, shortAdsr: rig.reducedMotion });
     return ok({ folded: false, cellCount: cells.length, handMode: hand.mode, durationMs: rig.reducedMotion ? 0 : T.eraserDurationMs });
   }
 

@@ -420,13 +420,18 @@ export function createWebAudioEngine(o0 = {}) {
     mTm = sT(tickM, 50); mTm?.unref?.();
   }
   const apStF = (s, ms = null) => { const p = S5[s]; g?.setStateFilter(p ? p.gain : 1, p ? p.lpfHz : 20000, ms ?? p?.rampMs ?? 150); };
+  const startCue = (lane, id, p, reducedMotion) => {
+    const musicOwnsHarmony = id === SX[22] && Boolean(mEn && mV > 0 && mSt === S4);
+    regV(lane, { cell: p.cell, cells: p.cells,
+      ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion, jitter: jit(), musicOwnsHarmony }) });
+  };
   const flushPendingCues = () => {
     if (!g || ctx?.state !== 'running' || !pendingCues.length) return;
     const tNow = monoNow(), batch = pendingCues.splice(0, pendingCues.length);
     for (let i = 0; i < batch.length; i++) {
       const it = batch[i];
       if (tNow - it.queuedAt > PENDING_CUE_TTL_MS || !sEn || sV <= 0) continue;
-      regV(it.lane, { cell: it.p.cell ?? -1, ...synthCue(g, it.id, ct(ctx), { ...it.p, theme: th, reducedMotion: it.r0, jitter: jit(), musicOwnsHarmony: it.id === SX[22] && Boolean(mEn && mV > 0 && mSt === S4) }) });
+      startCue(it.lane, it.id, it.p, it.r0);
       rec({ cueId: it.id, lane: it.lane, col: it.col, pan: it.pan, gain: sV, suppressed: false, scheduled: true, flushedFromQueue: true, reducedMotion: it.r0, auditionTap: !!it.p.auditionTap });
     }
   };
@@ -564,9 +569,9 @@ export function createWebAudioEngine(o0 = {}) {
     if (k === 'clipping_shear' && (('newlyUnlockedClipping' in p && p.newlyUnlockedClipping == null) || p.clippingId === null)) return sup('no_new_clipping');
     if (k === 'cell_select') { const tm = rateNow(p.timeMs); if (tm - lS < SELECT_MIN_INTERVAL_MS) return sup('select_rate_limit'); lS = tm; }
     if (k === 'ui_keycap') { const tm = rateNow(p.timeMs); if (tm - lK < KEYCAP_MIN_INTERVAL_MS) return sup('keycap_rate_limit'); lK = tm; }
-    const lane = LANE_OF[k] || 'protected', mOwns = k === 'stamp_victory' && Boolean(mEn && mV > 0 && mSt === S4); let sc = false, queued = false;
+    const lane = LANE_OF[k] || 'protected'; let sc = false, queued = false;
     if (g && ctx?.state === 'running') {
-      regV(lane, { cell: p.cell ?? -1, ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion: r0, jitter: jit(), musicOwnsHarmony: mOwns }) });
+      startCue(lane, id, p, r0);
       sc = true;
     } else if (resumePending && ctx?.state !== 'running' && ctx?.state !== 'closed') {
       const qNow = monoNow();
@@ -638,8 +643,18 @@ export function createWebAudioEngine(o0 = {}) {
       us = () => { cl.forEach((f) => f()); tryC(() => spare?.close().catch(() => {})); spare = null; us = null; }; return { attached: cl.length > 0 };
     },
     chokeVoice(cell, kind = 'stroke', ms = 11) {
-      const a = ln[kind === 'note' ? 'note' : kind === 'eraser' ? 'eraser' : 'graphite']; let n = 0;
-      for (let i = a.length - 1; i >= 0; i--) if (cell == null || a[i].cell === cell) { stopV(a[i], mx(.005, ms / 1000)); a.splice(i, 1); n++; }
+      const lane = kind === 'note' || kind === 'eraser' ? kind : 'graphite';
+      const matches = p => cell == null || p.cell === cell || p.cells?.includes(cell);
+      let n = 0;
+      for (const list of [ln[lane], pendingCues]) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          const v = list[i];
+          if (list === pendingCues ? v.lane !== lane || !matches(v.p) : !matches(v)) continue;
+          if (list !== pendingCues) stopV(v, mx(.005, ms / 1000));
+          list.splice(i, 1);
+          n++;
+        }
+      }
       rec({ cueId: 'audio_choke', cell, kind, chokeMs: ms, choked: n }); return n;
     },
     setMusicState: sms, enterPauseMuffle: () => sms(S5a), enterAudioAudition: () => sms(S5b), enterScrapbookReprise: () => sms(S5c), exitPauseOrDrawer: () => sms(pSt || S1),
