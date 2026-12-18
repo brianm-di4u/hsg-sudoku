@@ -101,6 +101,7 @@ export const tests = [false, true].map(keyboard => ({
     }));
     t.expect(controls, 'Back and tabs visible after reopening');
     const burst = await p.evaluate(()=>{
+      document.querySelector('.chip-filter[aria-selected=true]').focus();
       window.fixedKeyClock=performance.now()+100;
       const start=window.__game.audioTrace().at(-1).seq;
       for(let i=0;i<3;i++) document.querySelector('.chip-filter[aria-selected=true]')
@@ -109,6 +110,7 @@ export const tests = [false, true].map(keyboard => ({
       return window.__game.audioTrace().filter(e=>e.seq>start && e.cueId==='sfx_ui_keycap' && !e.flushedFromQueue).length;
     });
     t.equal(burst,1,'held changes share one keycap');
+    t.equal(await p.evaluate(()=>document.activeElement.id),'sb-tab-3','held arrow moved three sections');
     await t.game('act','setPrefs',{sfxEnabled:false,musicEnabled:false});
     const since=await p.evaluate(()=>{
       window.cueOffset+=300;
