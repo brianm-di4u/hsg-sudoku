@@ -312,6 +312,98 @@ test('W6-S5-01: Sample-rate-agnostic buildAudioGraph (44.1/48/22.05 kHz), 4-tap 
   assert.equal(computeColumnPan(8), 0.28);
 });
 
+function coldAudio(t, prefs = {}, chromium = true) {
+  const env = createFakeBrowserEnv();
+  const { FakeAudioContext, instances } = createFakeAudioContextClass();
+  const userActivation = { hasBeenActive: false };
+  let frame, task;
+  Object.assign(env.window, {
+    navigator: { userActivation, userAgentData: { brands: chromium ? [{ brand: 'Chromium' }] : [] } },
+    requestAnimationFrame(fn) { frame = fn; return 1; },
+    cancelAnimationFrame() { frame = null; },
+  });
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, nowMs: () => 100,
+    setTimeout(fn) { task = fn; return 1; }, clearTimeout() { task = null; }, ...prefs });
+  engine.attachLifecycleListeners(env);
+  t.after(() => engine.dispose());
+  return { engine, instances, env, userActivation, idle() {
+    const before = instances.length;
+    frame?.();
+    assert.equal(instances.length, before, 'device query stays outside the first paint');
+    task?.();
+  }, send(type, isTrusted = true) {
+    for (const l of env.winListeners) if (l.ev === type) l.fn({ type, isTrusted });
+  } };
+}
+
+test('W3-S5-01: Chromium can prepare one silent device without enabling the graph or advancing activation', t => {
+  const { engine, instances, idle, send, userActivation } = coldAudio(t);
+  assert.equal(instances.length, 0, 'registration must not block on audio');
+  idle();
+  assert.equal(instances.length, 1, 'device query outside input');
+  const ctx = instances[0];
+  assert.equal(ctx.suspendCalls, 1);
+  send('focus'); send('keydown', false); send('pointerdown', false);
+  assert.equal(ctx.nodes.length, 0);
+  assert.equal(ctx.resumeCalls, 0);
+  assert.equal(engine.getState().unlocked, false);
+  assert.equal(engine.getGraph(), null);
+  userActivation.hasBeenActive = true;
+  send('keydown');
+  assert.equal(instances.length, 1);
+  assert.equal(ctx.resumeCalls, 1);
+  assert.equal(ctx.state, 'running');
+  assert.ok(engine.getGraph());
+  ctx.setState('interrupted');
+  send('pointerdown');
+  assert.equal(ctx.resumeCalls, 2);
+  assert.equal(ctx.state, 'running');
+});
+
+test('W3-S5-01: touch release owns activation and the pending key sounds exactly once', t => {
+  for (const chromium of [true, false]) {
+    const { engine, instances, idle, send, userActivation } = coldAudio(t, {}, chromium);
+    idle();
+    send('pointerdown');
+    assert.equal(engine.getState().unlocked, false, 'down lacks activation');
+    assert.equal(instances.length, chromium ? 1 : 0);
+    assert.equal(engine.playCue('sfx_ui_keycap').queued, true);
+    userActivation.hasBeenActive = true;
+    send('pointerup');
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].state, 'running');
+    assert.equal(engine.audioTrace().filter(c => c.scheduled && c.cueId === 'sfx_ui_keycap').length, 1);
+    assert.equal(engine.getState().pendingCueCount, 0);
+  }
+});
+
+test('W3-S5-01: cancel, mute, hide and detachment cannot leave a pending strike or an unused context', t => {
+  for (const end of ['pointercancel', 'pagehide', 'mute']) {
+    const { engine, idle, send, userActivation } = coldAudio(t);
+    idle(); send('pointerdown');
+    assert.equal(engine.playCue('sfx_ui_keycap').queued, true);
+    if (end === 'mute') engine.setSfxEnabled(false); else send(end);
+    userActivation.hasBeenActive = true;
+    send('pointerup'); send('keydown');
+    assert.equal(engine.audioTrace().filter(c => c.scheduled).length, 0);
+    assert.equal(engine.getState().pendingCueCount, 0);
+  }
+  const muted = coldAudio(t, { sfxEnabled: false, musicEnabled: false });
+  muted.idle();
+  assert.equal(muted.instances.length, 0);
+  const hidden = coldAudio(t);
+  hidden.env.document.hidden = true; hidden.idle();
+  assert.equal(hidden.instances.length, 0);
+  const unused = coldAudio(t);
+  unused.idle(); unused.engine.detachLifecycleListeners();
+  assert.equal(unused.instances[0].closeCalls, 1);
+  const early = coldAudio(t);
+  early.userActivation.hasBeenActive = true;
+  early.send('pointerdown'); early.idle();
+  assert.equal(early.instances.length, 1);
+  assert.equal(early.instances[0].state, 'running');
+});
+
 test('W6-S5-01: Capture-phase first-gesture unlock, iOS interrupted statechange recovery & atomic suspendEpoch guard', () => {
   const { FakeAudioContext, instances } = createFakeAudioContextClass({ sampleRate: 48000, initialState: 'suspended' });
   const env = createFakeBrowserEnv();
@@ -1063,7 +1155,7 @@ test('W6-S5-05: Vein Mineral Bell is strictly gated on Vein mode in live S3 & S4
       // 2. Live S4_EDITION_RESOLVED victory tag (strictly at VICTORY_STAMP_IMPACT, not VICTORY_ANTICIPATE)
       const beforeS4 = ctx.nodes.length;
       ctx.currentTime += 3.0;
-      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
+      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode, progress: 1.0, emptyCells: 0, conflicts: 0 });
       const s4Nodes = ctx.nodes.slice(beforeS4);
 
       return {
@@ -1300,7 +1392,7 @@ test('W6-S5-01 (CD-WF6-36): 100% single-key diatonic pitch-class lock across all
       () => engine.updateGameContext({ phase: 'DESK_ACTIVE', mode: 'vein', progress: 0.85, emptyCells: 12, conflicts: 0 }), // S3
       () => engine.enterAudioAudition(), // S5b
       () => engine.enterScrapbookReprise(), // S5c
-      () => engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
+      () => engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode: 'vein', progress: 1.0, emptyCells: 0, conflicts: 0 }), // S4
     ];
     const startIdx = ctx.nodes.length;
     for (const drive of stateDrivers) {
@@ -1500,6 +1592,9 @@ test('W6-S5-02 (CD-WF6-42): Music-ON VICTORY_ANTICIPATE hushes 0..160 ms (dead-c
       assert.equal(ctx.nodes.length, nodesBeforeAnt, `${theme}/${order}: ZERO nodes scheduled during 0..220 ms breath`);
       assert.equal(engine.getState().victoryTagPlayed, false);
 
+      engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: false });
+      assert.equal(engine.getState().victoryAnticipating, true, 'descending stamp retains hush');
+      assert.equal(engine.getState().victoryTagPlayed, false, 'no tag before physical contact');
       // t = 275 ms: platen contact! Fire VICTORY_STAMP_IMPACT + sfx_stamp_victory in both possible call orders
       ctx.currentTime = 10.275;
       clockMs = 10275;
@@ -1507,9 +1602,9 @@ test('W6-S5-02 (CD-WF6-42): Music-ON VICTORY_ANTICIPATE hushes 0..160 ms (dead-c
       const duckOpsBeforeImpact = g.musicDuckGain.gain.ops.length;
       if (order === 'cue_first') {
         engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4, timeMs: clockMs });
-        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
       } else {
-        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
+        engine.updateGameContext({ phase: 'VICTORY_STAMP_IMPACT', stampContact: true, mode: 'classic', progress: 1.0, emptyCells: 0, conflicts: 0 });
         engine.playCue('sfx_stamp_victory', { offsetMs: 275, col: 4, timeMs: clockMs });
       }
 
@@ -1636,4 +1731,200 @@ test('W6-P-N01 (CD-WF6-46): Unified monotonic rate-limiter prevents Cover click 
   fsm.controlsPointerUp({ pointerId: 4 });
   const postEpoch = engine.audioTrace().filter((e) => e.cueId === 'sfx_ui_keycap').at(-1);
   assert.equal(postEpoch?.suppressed, false, `Monotonic keycap after epoch jump must not lock out (got ${JSON.stringify(postEpoch)})`);
+});
+
+test('Document adoption retires scheduled music, hydrates actual output gains and never auditions', () => {
+  const { FakeAudioContext, instances } = createFakeAudioContextClass({ initialState: 'running' });
+  const engine = createWebAudioEngine({ AudioContext: FakeAudioContext, musicEnabled: true, sfxEnabled: false });
+  engine.unlock();
+  engine.updateGameContext({ phase: 'DESK_ACTIVE' });
+  engine.enterAudioAudition();
+  const ctx = instances[0], graph = engine.getGraph();
+  const sourceCount = () => ctx.nodes.filter(n => n.startedAt != null).length;
+  const before = sourceCount();
+  assert.ok(before > 0);
+  for (const [screen, sx, music] of [['cover', .75, 0], ['paused', 0, .3], ['solved', .25, .6]]) {
+    const oldBus = graph.musicBus;
+    const prefs = { ...DEFAULT_PREFS, musicEnabled: !!music, musicVolume: music || .4, sfxEnabled: !!sx, sfxVolume: sx || .5 };
+    engine.adoptDocument({ screen, prefs, mode: 'classic', activeRules: { pureNewsprint: true }, paused: screen === 'paused', solved: screen === 'solved' });
+    assert.equal(oldBus.gain.value, 0);
+    assert.notEqual(graph.musicBus, oldBus);
+    assert.deepEqual([graph.sfxBus, graph.uiBus, graph.stampBus, graph.musicBus, graph.ambienceBus].map(bus => bus.gain.value), [sx, sx, sx, music, music]);
+    assert.equal(engine.getState().ambienceActive, false);
+    assert.equal(sourceCount(), before);
+  }
+  engine.updateGameContext({ phase: 'SOLVED_SUMMARY' });
+  assert.equal(sourceCount(), before, 'a loaded receipt never schedules a second victory tag');
+  assert.ok(!engine.audioTrace().some(e => e.auditionTap || e.cueId === 'music_victory_tag'));
+  engine.dispose();
+});
+
+test('Opening on all sheets and exact timed Flow boundary', async t => {
+  const bank = await import('../src/data/seeds-packed.js');
+  const { FakeAudioContext, instances } = createFakeAudioContextClass({initialState:'running'});
+  let tick;
+  const engine = createWebAudioEngine({AudioContext:FakeAudioContext,musicEnabled:true,setTimeout:fn=>tick=fn,clearTimeout:()=>{}});
+  t.after(()=>engine.dispose());
+  engine.unlock();
+  const sheets = [bank.decodeIntroAlphaSeed()];
+  for (const mode of bank.SEED_MODES) for (const tier of bank.SEED_TIERS)
+    for (let i=0;i<bank.getSeedCount(mode,tier);i++) sheets.push(bank.decodeBankSeed(mode,tier,i));
+  assert.equal(sheets.length,513);
+  const phase = opts => engine.updateGameContext({phase:'DESK_ACTIVE',...opts}).slice(0,2);
+  for (const sheet of sheets) {
+    const emptyCells = sheet.filter(v=>!v).length;
+    assert.equal(phase({progress:0,emptyCells}),'S1');
+  }
+  const ctx = instances[0];
+  ctx.currentTime = 1;
+  tick();
+  assert.ok(ctx.nodes.some(n=>n.kind==='oscillator' && n.startedAt>2));
+  for (const emptyCells of [19,18,1,0]) for (const pureNewsprint of [true,false])
+    for (const relaxedMode of [true,false]) for (const conflicts of [0,1]) {
+      const flow = !pureNewsprint && !relaxedMode && !conflicts && [18,1].includes(emptyCells);
+      assert.equal(phase({progress:.9,emptyCells,pureNewsprint,relaxedMode,conflicts}),flow?'S3':'S2');
+    }
+});
+
+test('A scheduled bar cannot cross a desk, room, cover or platen boundary', () => {
+  for (const theme of ['daylight','night_lamp']) for (const mode of ['classic','vein'])
+    for (const offset of [.08,1.6,3.1]) for (const reduced of [true,false]) {
+      const { FakeAudioContext, instances } = createFakeAudioContextClass({initialState:'running'});
+      let tick;
+      const engine = createWebAudioEngine({AudioContext:FakeAudioContext,theme,mode,musicEnabled:true,
+        setTimeout:fn=>tick=fn,clearTimeout:()=>{}});
+      engine.unlock();
+      const ctx=instances[0], graph=engine.getGraph();
+      const flow=()=>engine.updateGameContext({emptyCells:1,progress:.98});
+      const bar=()=>{
+        const start=ctx.nodes.length;
+        tick();
+        const notes=ctx.nodes.slice(start).filter(n=>n.kind==='oscillator');
+        assert.ok(notes.length>5 && notes.some(n=>n.startedAt<ctx.currentTime+.1),'fresh downbeat');
+        return graph.musicBus;
+      };
+      ctx.currentTime=1;
+      flow();
+      const opening=bar();
+      flow();
+      engine.applyTheme(theme);
+      assert.equal(graph.musicBus,opening,'compatible refresh');
+      const change = action => {
+        const old=graph.musicBus;
+        action();
+        assert.equal(old.gain.value,0,'outgoing group muted');
+        assert.notEqual(graph.musicBus,old);
+        assert.equal(graph.musicBus.gain.value,.4);
+      };
+      ctx.currentTime+=.5;
+      change(()=>engine.enterPauseMuffle());
+      bar();
+      change(()=>engine.applyTheme(theme==='daylight'?'night_lamp':'daylight'));
+      bar();
+      change(()=>engine.exitPauseOrDrawer());
+      const first=ctx.nodes.length;
+      const tension=bar();
+      ctx.currentTime+=offset;
+      const outgoing=ctx.nodes.slice(first).filter(n=>n.kind==='oscillator' && n.startedAt>=ctx.currentTime);
+      if(offset<1) assert.ok(outgoing.length>0);
+      if(!reduced) {
+        engine.updateGameContext({phase:'VICTORY_ANTICIPATE'});
+        ctx.currentTime+=.275;
+      }
+      change(()=>engine.playCue('sfx_stamp_victory',{immediate:reduced}));
+      assert.ok(tension.gain.ops.at(-1).t<=ctx.currentTime);
+      engine.enterScrapbookReprise();
+      engine.exitPauseOrDrawer();
+      assert.equal(engine.audioTrace().filter(e=>e.cueId==='music_victory_tag').length,1);
+      bar();
+      change(()=>engine.updateGameContext({phase:'COVER_IDLE'}));
+      assert.equal(engine.getState().ambienceActive,false);
+      engine.dispose();
+    }
+});
+
+test('Returning to proof consumes the old attack, never the next issue', () => {
+  for (const reason of ['blur','visibilitychange','pagehide']) for(const musicEnabled of [true,false])
+    for(const ms of [100,180,240,275,400,1100]) for(const fast of [true,false]) {
+      const { FakeAudioContext, instances }=createFakeAudioContextClass({initialState:'running'});
+      const timers=[];
+      const engine=createWebAudioEngine({AudioContext:FakeAudioContext,musicEnabled,
+        setTimeout:(fn,delay)=>{const job={fn,delay};timers.push(job);return job;},
+        clearTimeout:job=>job.cancelled=true});
+      engine.unlock();
+      const ctx=instances[0],g=engine.getGraph();
+      ctx.currentTime=1;
+      const tick=()=>{
+        const job=timers.findLast(j=>j.delay===50 && !j.cancelled);
+        if(job) { job.cancelled=true; job.fn(); }
+      };
+      const finish=()=>{
+        engine.updateGameContext({phase:'DESK_ACTIVE',emptyCells:1,progress:.98});
+        tick();
+        engine.updateGameContext({phase:'VICTORY_ANTICIPATE'});
+      };
+      finish();
+      const bus=g.musicBus;
+      ctx.currentTime=1.275;
+      if(ms>=275) engine.playCue('sfx_stamp_victory');
+      const tag=()=>engine.audioTrace().filter(e=>e.cueId==='music_victory_tag').length;
+      const atContact=tag(), cadence=g.musicBus;
+      ctx.currentTime=1+ms/1000;
+      engine.onSystemBarrier(reason,{settledVictory:true});
+      const suspend=timers.findLast(j=>j.delay===35);
+      if(!fast) suspend?.fn();
+      assert.equal(g.masterGate.gain.value,0);
+      if(musicEnabled) assert.deepEqual([bus.gain.value,cadence.gain.value],[0,0]);
+      if(!musicEnabled && ms>=275) assert.ok(ctx.nodes.filter(n=>n.kind==='oscillator').every(n=>n.stoppedAt<=ctx.currentTime+.03));
+      assert.ok(!timers.some(j=>j.delay===50 && !j.cancelled),'no hidden scheduler');
+      engine.handleTabReturn();
+      if(fast) suspend?.fn();
+      assert.deepEqual([ctx.state,g.masterGate.gain.value,g.musicStateGain.gain.value,g.musicStateFilter.frequency.value],
+        ['running',1,1,20000]);
+      assert.equal(engine.getState().victoryAnticipating,false);
+      engine.enterScrapbookReprise();
+      engine.setMusicEnabled(true);
+      engine.exitPauseOrDrawer();
+      tick();
+      assert.equal(tag(),atContact);
+      engine.onSystemBarrier('newGame');
+      finish();
+      ctx.currentTime+=.275;
+      engine.playCue('sfx_stamp_victory');
+      assert.equal(tag(),atContact+1);
+      engine.dispose();
+    }
+});
+
+test('The effects-only cadence and reloaded proof cannot trigger music later', () => {
+  for(const reload of [false,true]) {
+    const { FakeAudioContext }=createFakeAudioContextClass({initialState:'running'});
+    let tick;
+    const engine=createWebAudioEngine({AudioContext:FakeAudioContext,musicEnabled:reload,setTimeout:fn=>tick=fn,clearTimeout:()=>{}});
+    engine.unlock();
+    if(!reload) engine.playCue('sfx_stamp_victory',{immediate:true});
+    engine.updateGameContext({phase:'SOLVED_SUMMARY'});
+    engine.enterScrapbookReprise();
+    engine.setMusicEnabled(true);
+    engine.exitPauseOrDrawer();
+    tick();
+    assert.ok(!engine.audioTrace().some(e=>e.cueId==='music_victory_tag'));
+    engine.dispose();
+  }
+});
+
+test('A reversed rub cannot survive touch unlock in the pending cue list', t => {
+  for (const chromium of [true,false]) {
+    const {engine,idle,send,userActivation}=coldAudio(t,{},chromium);
+    idle();
+    send('pointerdown');
+    assert.ok(engine.playCue('sfx_eraser_rub',{cells:[0,2]}).queued);
+    assert.ok(engine.playCue('sfx_inscribe_digit',{cell:3,digit:9}).queued);
+    assert.equal(engine.chokeVoice(3,'eraser'),0);
+    assert.equal(engine.chokeVoice(2,'eraser'),1);
+    userActivation.hasBeenActive=true;
+    send('pointerup');
+    assert.deepEqual(engine.audioTrace().filter(e=>e.scheduled).map(e=>e.cueId),['sfx_inscribe_digit']);
+    assert.equal(engine.getState().pendingCueCount,0);
+  }
 });

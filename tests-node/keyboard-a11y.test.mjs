@@ -418,7 +418,7 @@ test('W6-S2-01 / W6-S2-02: Cover primary + bypass actions never duplicate, emit 
 
   // 7. Unfinished draft covers collapse unused slot to null cleanly with zero 'All Editions'
   const draftClassic = mkState({
-    slots: [{ mode: 'classic', tier: 'hard', dateKey: '2026-12-03', label: "Today's Classic Daily · Hard", placedCount: 3, notesCount: 0, filledCount: 33, solved: false }, null, null],
+    slots: [{ mode: 'classic', tier: 'hard', dateKey: '2026-12-03', label: "Today's Classic Daily · Hard", placedCount: 3, notesCount: 0, filledCount: 33, solved: false, hasDraft: true, rules: { relaxed: false, pureNewsprint: false } }, null, null],
     ledgers: {
       classic: { totalSolves: 2, dailyCompleted: {}, bestTimesMs: { medium: 90000 } },
       vein: { totalSolves: 1, veinSolves: 1, dailyCompleted: {}, bestTimesMs: { easy: 70000 } },
@@ -502,7 +502,7 @@ test('W6-S2-01 & W6-S5-04: Dynamic .kbd-hint maps, Rung-2 Notes key & Compositor
   assert.equal(cellFirst.includes('lock & stamp') || cellFirst.includes('press L'), false, 'Cell-First guide omits lock-and-stamp');
 
   const digitFirstWasd = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: 'digit_first' }, false);
-  assert.ok(digitFirstWasd.includes('Click a digit (or press X)') && digitFirstWasd.includes('Press Q'));
+  assert.ok(digitFirstWasd.includes('Click a digit to pin') && digitFirstWasd.includes('filled square and press X') && digitFirstWasd.includes('Press Q'));
 
   for (const style of ['smart', 'cell_first', 'digit_first']) {
     const touchCopy = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: style }, true);
@@ -510,6 +510,22 @@ test('W6-S2-01 & W6-S5-04: Dynamic .kbd-hint maps, Rung-2 Notes key & Compositor
     assert.equal(/\bClick\b|WASD|Numpad|press L|press X|Press N|Press Q/.test(touchCopy), false, `Touch ${style} guide leaks zero mouse/hotkey copy: ${touchCopy}`);
   }
 });
+
+for (const keyboardPreset of ['standard', 'wasd', 'arrows_numpad']) {
+  for (const inputStyle of ['smart', 'digit_first', 'cell_first']) {
+    test(`Guide distinguishes tray and keyboard • ${keyboardPreset} • ${inputStyle}`, () => {
+      for (const singleKeyShortcuts of [true, false]) for (const touch of [false, true]) {
+        const guide = formatDeskGuideCopy({ keyboardPreset, inputStyle, singleKeyShortcuts }, touch);
+        const offered = singleKeyShortcuts && !touch && keyboardPreset !== 'arrows_numpad' && inputStyle !== 'cell_first';
+        assert.equal(/press [LX]\b/i.test(guide), offered, guide);
+        if (offered) assert.ok(guide.includes('filled square and press ' + (keyboardPreset === 'wasd' ? 'X' : 'L')), guide);
+        assert.equal(guide.includes('Hold a tray digit'), inputStyle === 'smart', guide);
+        if (inputStyle === 'cell_first') assert.doesNotMatch(guide, /pin|lock/i);
+        if (inputStyle === 'digit_first') assert.match(guide, /a digit to pin.*release/i);
+      }
+    });
+  }
+}
 
 test('W6-S2-06: Persisted ledger.solvedTiers preserves Thu–Sun progression for Relaxed/Assisted Free Medium+ solves after Slot-3 rotation', () => {
   const mkThu = (solvedTiers) => ({
@@ -552,7 +568,10 @@ test('W6-P-N04, W6-S2-02/03/07/08 & W6-S1-06: Inline slip focus return, Consult 
   assert.match(uiSrc, /const closeSlip = \(id\) => \{[\s\S]*if \(id === 'preview-pure-slip'\) pPt = null;[\s\S]*const ret = SLIP_RETURN_FOCUS\[id\]; if \(ret\) tryFocus\(G\(ret\)\);/);
 
   // W6-S2-03: Consult Dock preserves focus across action rebuild & announces Stage-2 / Confirm Rewind
-  assert.match(uiSrc, /const hf = !!\(doc\.activeElement && aE\.contains\(doc\.activeElement\)\);[\s\S]*if \(hf\) tryFocus\(Q\(aE, 'button'\)\);/);
+  // W5-S5-01: first-button restoration could turn Explain into Apply.
+  assert.ok(uiSrc.includes('if (previous === dockStep)') && uiSrc.includes('if (interactive && action === safe) dockFocus = b;'));
+  assert.ok(uiSrc.includes('else tryFocus(dockFocus);') && uiSrc.includes('if (!tryFocus(cb.get(dockCaller))) fAC(sn.selectedCell);'));
+  assert.ok(!uiSrc.includes("tryFocus(Q(aE, 'button'))"));
   assert.match(mainSrc, /advanceHint: \(\) => \{[\s\S]*if \(r\.hint\?\.stage2\?\.explainText\) ui\.announce\('polite', r\.hint\.stage2\.explainText\);/);
   assert.match(mainSrc, /rewindToLastClean\(pl\) \{[\s\S]*if \(r\.confirmation\?\.message\) ui\.announce\('polite', r\.confirmation\.message\);/);
 

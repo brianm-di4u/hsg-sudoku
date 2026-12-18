@@ -414,16 +414,13 @@ test('W4-S2-01: L0 System Barriers, Victory-Pause anti-soft-lock, drawerAutoPaus
     onAnnounce: spies.onAnnounce,
   });
 
-  // 1. Cover fold 200 ms + <= 220 ms input buffer replays queued input on settle
-  assert.equal(fsm.openDesk().phase, DESK_PHASES.FOLD_OPENING);
-  let bufferedRan = false;
+  // A cosmetic fold cannot buffer input or rewrite a committed phase.
+  assert.equal(fsm.openDesk().phase, DESK_PHASES.DESK_READY_MOVE0);
   rig.animClockMs = 80;
-  const bufRes = fsm.bufferOrExecuteCoverInput(() => { bufferedRan = true; });
-  assert.equal(bufRes.buffered, true);
-  assert.equal(bufferedRan, false);
+  fsm.markFirstMoveArmed();
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_ACTIVE);
   fsm.animAt(200);
-  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_READY_MOVE0);
-  assert.equal(bufferedRan, true, 'Buffered input during Cover fold replays cleanly on settle');
+  assert.equal(fsm.getSnapshot().deskPhase, DESK_PHASES.DESK_ACTIVE);
 
   // 2. Live matchMedia('(prefers-reduced-motion: reduce)') listener + Pressroom override (System | Reduced | Full)
   fsm.attachMediaListeners(envModern);
@@ -872,7 +869,10 @@ test('W6-S5-02: Independent two-thumb pointer ownership, 12px glide/cancel slop,
   assert.equal(cUp.action, 'place_digit');
   assert.equal(cUp.cell, 15);
   assert.equal(cUp.digit, 7);
-  assert.equal(fsm.shouldIgnoreSyntheticClick(), true, 'Touch pointerup deduplicates synthetic trailing click');
+  assert.equal(fsm.shouldIgnoreSyntheticClick({pointerId: 2}, 'tray', 8), false);
+  assert.equal(fsm.shouldIgnoreSyntheticClick({pointerId: 1}, 'grid', 15), true);
+  assert.equal(fsm.shouldIgnoreSyntheticClick({}, 'tray', 7), false);
+  assert.equal(fsm.shouldIgnoreSyntheticClick({pointerId: 2}, 'tray', 7), true, 'Touch pointerup deduplicates synthetic trailing click');
 
   // Isolated pointercancel: cancelling boardPointerId=3 leaves controlsPointerId=4 completely intact (and vice versa!)
   fsm.boardPointerDown({ pointerId: 3, cell: 20, pointerType: 'touch' });

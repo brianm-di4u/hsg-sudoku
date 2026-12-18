@@ -352,3 +352,134 @@ export const tests = [
     },
   },
 ];
+
+// Letter boxes, not just ribbon boxes. The narrowest Android ledger must
+// retain the same date, progress and result after a rotation or reload.
+import { solveMvr } from '../src/core/transforms.js';
+import { IS_VEIN_CELL } from '../src/core/houses.js';
+import { expanded } from './press-faces.test.mjs';
+
+async function readHeader(t, id, solved, save) {
+  const { page } = t;
+  await page.evaluate(() => document.fonts.ready);
+  await t.waitIdle();
+  const result = await page.evaluate(solved => {
+    const header = document.querySelector(solved ? '#solved-ribbon' : '#active-header-bar');
+    const box = header.getBoundingClientRect();
+    const rect = el => el.getBoundingClientRect().toJSON();
+    const controls = Array.from(header.querySelectorAll('button'), el => {
+      const r = rect(el);
+      return { id:el.id, r, hit:el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)) };
+    });
+    const lines = [...header.querySelectorAll('span')].filter(el => !el.children.length && el.offsetWidth).map(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const r = range.getBoundingClientRect(), clips = [];
+      for (let parent = el; parent !== header; parent = parent.parentNode) {
+        const style = getComputedStyle(parent);
+        const region = rect(parent);
+        if (style.overflowX !== 'visible' && (r.left < region.left-.5 || r.right > region.right+.5)) clips.push(parent.id);
+      }
+      return { id:el.id, text:el.textContent, control:el.closest('button')?.id, r:r.toJSON(), clips,
+        font:parseFloat(getComputedStyle(el).fontSize) };
+    });
+    return { height:box.height, controls, lines, board:rect(document.querySelector('#board-well')),
+      top:box.top, bottom:box.bottom, width:innerWidth };
+  },solved);
+  const {lines,controls,height,top,bottom,width,board} = result;
+  t.log(JSON.stringify({id,...result}));
+  t.equal(height,48,id+' fixed 48px header');
+  const intersects = (a,b) => a.left < b.right-.5 && b.left < a.right-.5 && a.top < b.bottom-.5 && b.top < a.bottom-.5;
+  t.expect(controls.length === (solved?1:3) && controls.every(({r,hit})=>hit && r.width>=44 && r.height>=44 &&
+    r.left>=0 && r.right<=width),id+' controls have live centers and 44px contacts');
+  for (const {id:name,r,control,clips,font} of lines) {
+    t.expect(!clips.length && font>=11 && r.left>=0 && r.right<=width && r.top>=top-.5 && r.bottom<=bottom+.5 &&
+      controls.every(c=>control===c.id || !intersects(c.r,r)) &&
+      lines.every(l=>l.id===name || !intersects(l.r,r)),id+' visible, isolated text '+name);
+  }
+  if (save) await t.shot(id);
+  return {board, copy:Object.fromEntries(lines.map(l=>[l.id,l.text]))};
+}
+
+tests.push({
+  name:'Active Vein and settled honors fit every portrait header after real insets and restore',
+  viewports:['mobile'], reducedMotion:true,
+  initScript:()=>{ window.sheetTime = new Date(2026,11,12,9).getTime(); Date.now = () => window.sheetTime; },
+  async run(t) {
+    const {page} = t;
+    const act = (...args)=>t.game('act',...args);
+    const widths = expanded ? [320,340,355,356,360,375,390,412,414,430] : [320,390];
+    for (const [pureNewsprint,relaxedDefault,assisted,night] of [[true,true,false,true],[false,false,false,false],
+      ...(expanded?[[true,false,false,false],[false,false,true,true]]:[])]) {
+      await page.evaluate(()=>localStorage.clear());
+      await page.reload();
+      await page.waitForFunction(()=>!!window.__game);
+      await act('setPrefs',{pureNewsprint,relaxedDefault,theme:night?'night_lamp':'daylight',autoCheck:false});
+      const issue = {mode:'vein',tier:'easy',dateKey:'2026-12-12'};
+      const start = await t.game('newGame',issue);
+      const solution = solveMvr(start.givens, issue.mode);
+      const moves = start.grid.map((v,i)=>v?null:{cell:i,digit:solution[i]}).filter(Boolean);
+      const final = moves.pop();
+      const first = moves.find(m=>IS_VEIN_CELL[m.cell]) || moves[0];
+      await act('placeDigit',first);
+      await act('undo');
+      if (assisted) { await act('hint'); await act('dismissConsult'); }
+      await page.evaluate(moves=>{
+        const g = window.__game;
+        for (const move of moves) g.act('placeDigit',move);
+        window.sheetTime += 82200000;
+        g.act('pause',{instant:true});
+        g.act('resume');
+      },moves);
+      const ready = await t.state();
+      t.expect(ready.grid.filter(Boolean).length===80 && ready.veinProgress>0,'nonzero Vein with one blank');
+      const seal = assisted ? 'Assisted' : pureNewsprint ? 'Pure Newsprint' : 'Clean Ink';
+      const key = seal.replace(' ','-')+(relaxedDefault?'-relaxed':'-clock');
+      const boards = new Map();
+      const sweep = async solved => {
+        for (const android of [false,true]) for (const width of widths) {
+          const ref = [key,android?'android':'plain',width].join('-');
+          const height = width===390 || width===430 ? 844 : 568;
+          await page.setViewportSize({width,height});
+          await t.game('backGuard',{android});
+          const id = ref + (solved?'-settled':'-last');
+          const {board,copy} = await readHeader(t,id,solved,expanded || width===320 && android);
+          if (!solved) {
+            boards.set(ref,board);
+            t.equal(copy['hdr-solved-count'],'80/81',ref+' actual progress');
+            t.equal(copy['hdr-vein-count'],ready.veinProgress+'/9',ref+' Vein progress');
+            if (pureNewsprint) t.equal(copy['hdr-pure-badge'],'Pure',ref+' mode');
+          } else {
+            t.equal(board,boards.get(ref),ref+' no solved recoil');
+            t.expect(copy['solved-ribbon-seal']?.includes(seal),ref+' intact earned seal');
+          }
+          t.equal(copy[solved?'solved-ribbon-time':'hdr-timer'],relaxedDefault?(solved?'Untimed':'Relaxed'):'22:50:00',ref+' pace');
+        }
+      };
+      await sweep(false);
+      await page.setViewportSize({width:844,height:390});
+      await page.setViewportSize({width:320,height:568});
+      await t.game('backGuard',{android:true});
+      await t.waitIdle();
+      const prior = await page.locator('#board-well').boundingBox();
+      await act('placeDigit',final);
+      await t.waitIdle();
+      t.equal(await page.locator('#board-well').boundingBox(),prior,key+' actual last input keeps board fixed');
+      await sweep(true);
+      const checkProof = async () => {
+        await page.locator('#keepsake-share-btn').click({timeout:3000});
+        const text = await page.locator('#keepsake-share-text').inputValue();
+        t.log(text);
+        t.expect(text.includes(seal) && text.includes(relaxedDefault?'Relaxed':'22:50:00'),key+' agreement with private Press Proof');
+      };
+      await checkProof();
+      await page.reload();
+      await page.waitForFunction(()=>!!window.__game);
+      await t.game('scene','desk');
+      await t.game('backGuard',{android:true});
+      const reload = await readHeader(t,key+'-reload',true,expanded);
+      t.expect(reload.copy['solved-ribbon-seal']?.includes(seal),key+' earned seal survives reload');
+      await checkProof();
+    }
+  }
+});

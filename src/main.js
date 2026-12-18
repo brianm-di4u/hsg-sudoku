@@ -2,7 +2,7 @@
 
 import { PALETTES } from './core/config.js';
 import { rigContext, updateRigContext } from './core/rig-context.js';
-import { HOUSES, isVeinMode } from './core/houses.js';
+import { HOUSES, getCellHousesForMode, isVeinMode } from './core/houses.js';
 import { POPCOUNT, derivedValidMask, findNextStep } from './core/human-solver.js';
 import { createGameState } from './core/state.js';
 import { computeBoardLayoutMetrics } from './render/layout-metrics.js';
@@ -14,7 +14,7 @@ import { createUiMotion } from './ui/ui-motion.js';
 import {
   buildForcedColorsCanvasPalette, computeWoodcutInvert, createBroadsheetUi,
   findUnfinishedDraftSlot, formatTimerClock, getNotesKeyLabel, isTouchOrNoSingleKey,
-  pickDailyTierForPlayer, resolveCoverBypassActions, resolveCoverPrimaryAction, resolveKeepsakeNextAction,
+  pickDailyTierForPlayer,
 } from './ui/broadsheet-ui.js';
 
 const doc = typeof document !== 'undefined' ? document : null;
@@ -24,7 +24,14 @@ const PA_KEYS = ['pureNewsprint', 'musicEnabled', 'musicVolume', 'sfxEnabled', '
 const ALL_C = Array.from({ length: 81 }, (_, i) => i);
 
 let uiReady = false;
-const gs = createGameState({ onTabConflict: () => { if (uiReady) ui.render(scr); } }), S = () => gs.getState(), initP = S().prefs;
+// UI and harness share the same action handlers. Attribute only harness writes,
+// including a pending final move, without changing local awards or the timer.
+let harnessWrite = false, seededIssue = false;
+function testAction(action) {
+  harnessWrite = true;
+  try { return action(); } finally { harnessWrite = false; }
+}
+const gs = createGameState({ testInput: () => harnessWrite || seededIssue, onTabConflict: () => { if (uiReady) ui.render(scr); } }), S = () => gs.getState(), initP = S().prefs;
 const au = createWebAudioEngine({ rigContext: rc, ...initP, attachWindowHide: false });
 const uim = createUiMotion({ rigContext: rc, document: doc, window: win });
 const art = createArtLoader({ document: doc, window: win });
@@ -114,6 +121,9 @@ function markNotes(on = true) {
 }
 
 const fsm = createMotionFsm({
+  // hBI, toggleNote and hint application all call rf in this same task.
+  // The resulting setBoardState paints the committed marks immediately.
+  syncNoteState: true, syncEditState: true,
   rigContext: rc, canvas: fsmCv, audio: au, uiMotion: uim, gameState: gs,
   initialPhase: DP.COVER_IDLE, inputStyle: initP.inputStyle, attachWindowHide: false,
   onAnnounce: (p, t) => ui.announce(p, t),
@@ -159,18 +169,20 @@ const actRel = (st = S()) => Boolean(st.activeRules ? st.activeRules.relaxed : s
 
 function syncAu(st = S(), sn = SN()) {
   if (sn.activeDrawer || sn.deskPhase === DP.PAUSED_CURTAIN) return;
-  let emp = 0, cf = 0;
-  for (let i = 0; i < 81; i++) { if (!(st.grid[i] | 0)) emp++; if (st.conflicts[i]) cf++; }
+  const { placedCount = 0, filledCount = 0 } = st.slots[st.activeSlotIndex] || {};
   au.updateGameContext({
-    phase: sn.deskPhase, mode: st.mode, progress: (81 - emp) / 81, emptyCells: emp, conflicts: cf,
-    relaxedMode: actRel(st), pureNewsprint: actPN(st), hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
+    phase: sn.deskPhase, stampContact: sn.stampContact, mode: st.mode,
+    progress: placedCount / (81 - filledCount + placedCount), dominoFlowActive: st.dominoFlowActive,
+    pureNewsprint: actPN(st), hintActive: sn.hintStage >= 1, idleMs: st.firstMoveArmed ? iIn : 0,
   });
 }
 
 function safeInsets() {
   if (!doc?.documentElement || !win?.getComputedStyle) return { safeTop: 0, safeRight: 0, safeBottom: 0, safeLeft: 0 };
-  const cs = win.getComputedStyle(doc.documentElement), p = (k) => parseFloat(cs.getPropertyValue(k)) || 0, eg = p('--edge-shell');
-  return { safeTop: p('--safe-top'), safeRight: Math.max(p('--safe-right'), eg), safeBottom: p('--safe-bottom'), safeLeft: Math.max(p('--safe-left'), eg) };
+  const cs = win.getComputedStyle(doc.documentElement), p = (k) => parseFloat(cs.getPropertyValue(k)) || 0;
+  const physicalLeft = p('--safe-left'), physicalRight = p('--safe-right');
+  const eg = p('--edge-shell');
+  return { android: BG.android, physicalLeft, physicalRight, safeTop: p('--safe-top'), safeRight: Math.max(physicalRight, eg), safeBottom: p('--safe-bottom'), safeLeft: Math.max(physicalLeft, eg) };
 }
 
 function cAL(force = false) {
@@ -180,6 +192,7 @@ function cAL(force = false) {
   const nx = computeBoardLayoutMetrics({ width: vw, height: vh, dpr: win?.devicePixelRatio || 1, zoomTier: zt, ...safeInsets() });
   const ch = force || !cm || nx.viewportWidth !== cm.viewportWidth || nx.viewportHeight !== cm.viewportHeight
     || nx.effectiveDpr !== cm.effectiveDpr || nx.boardPx !== cm.boardPx || nx.breakpoint !== cm.breakpoint
+    || nx.physicalLeft !== cm.physicalLeft || nx.physicalRight !== cm.physicalRight
     || nx.usableW !== cm.usableW || nx.usableH !== cm.usableH || nx.hintDockMode !== cm.hintDockMode || zt !== lZt;
   cm = nx; lVw = vw; lVh = vh; lZt = zt;
   if (ch) {
@@ -252,18 +265,25 @@ function pickVisit1SingleCell(st) {
 
 function v1Cue(st = S()) {
   const bp = cm?.breakpoint, tn = isTouchOrNoSingleKey(st, cm, win);
+  if (cm?.hintDockMode === 'two_state') return 'tap Got It, then a digit';
   if (bp === 'mobile_landscape') return 'choose a digit in the key tray';
   if (cm?.hintDockMode === 'right_rail' || bp === 'desktop_wide' || bp === 'desktop_two_col') return tn ? 'choose a digit in the key tray' : 'choose a digit in the key tray or press 1–9';
   return 'tap a digit below';
 }
 
-const v1Fb = (st) => ({ text: `Find a square where its row, column, and box leave only one legal digit — ${v1Cue(st)}.`, shortText: 'Find a one-digit square', cta: 'Tip ▸' });
+const firstMoveTip = (st, clue) => `No repeats in a row, column or box. ${clue} — ${v1Cue(st)}.`;
+const v1Fb = (st) => ({ text: firstMoveTip(st, 'Find a square with one choice'), shortText: 'Find a one-digit square', cta: 'Tip ▸' });
 
 function descV1(st, c) {
   if (!isInt(c) || c < 0 || c >= 81 || (st.grid[c] | 0) !== 0) return null;
-  if (POPCOUNT[derivedValidMask(st.grid, c, st.mode)] === 1) return { text: `This highlighted square has only one legal number — ${v1Cue(st)}.`, shortText: 'Cell has only one legal number', cta: 'Tip ▸' };
-  const sp = findNextStep(st.grid, st.mode, null, 1);
-  if (sp?.kind === 'placement' && sp.placements?.some((p) => p.cell === c)) return { text: `Only this square in its house can hold a missing digit — check its peers and ${v1Cue(st)}.`, shortText: 'One square fits this digit', cta: 'Read ▸' };
+  const mask = derivedValidMask(st.grid, c, st.mode);
+  if (POPCOUNT[mask] === 1) return { text: firstMoveTip(st, 'This square has only one legal number'), shortText: 'Cell has only one legal number', cta: 'Tip ▸' };
+  for (const id of getCellHousesForMode(c, st.mode)) {
+    const { kind, cells } = HOUSES[id];
+    let unique = mask;
+    for (const peer of cells) if (peer !== c) unique &= ~derivedValidMask(st.grid, peer, st.mode);
+    if (unique) return { text: firstMoveTip(st, `A digit fits only here in this ${kind === 'col' ? 'column' : kind}`), shortText: 'One spot for a digit', cta: 'Read ▸' };
+  }
   return null;
 }
 
@@ -342,6 +362,7 @@ function emitMut(res, mut = null) {
 }
 
 function beginVic(comp, { overrideClipping } = {}) {
+  if (comp?.then) return comp.then(receipt => receipt && beginVic(receipt));
   stopTT(); disarmBG(); scr = 'solved'; ui.render('solved');
   const clip = overrideClipping !== undefined ? overrideClipping : (comp?.newlyUnlockedClipping ?? null), sn = SN();
   ui.syncVictoryCeremony({ startMs: sn.victoryStartMs >= 0 ? sn.victoryStartMs : rc.animClockMs, hasNewClipping: clip !== null });
@@ -360,7 +381,8 @@ function hBI(res) {
   else if (res?.action === 'noop_occupied_cell' && res.message) ui.showToast?.(res.message);
   if (res?.action === 'toggle_note' && res?.stateResult?.ok) markNotes(true);
   if (res?.stateResult) {
-    emitMut(res.stateResult, isInt(res.cell) ? [res.cell] : (isInt(res.stateResult.cell) ? [res.stateResult.cell] : []));
+    const cell = res.cell ?? res.stateResult.cell;
+    emitMut(res.stateResult, isInt(cell) ? [cell] : []);
     if (res.stateResult.completion) { syncCv(); beginVic(res.stateResult.completion); return; }
     if (res.action === 'place_digit' && st.prefs.conflictFirst && isInt(res.cell) && st.conflicts[res.cell]) {
       const pr = st.conflictPairs?.find((p) => p.a === res.cell || p.b === res.cell);
@@ -374,12 +396,13 @@ function hBI(res) {
           text: noK ? 'Duplicate ringed in red — two matching digits share a house. Tap Erase or Undo to clear.' : `Duplicate ringed in red — two matching digits share a house. Click Erase or press Backspace/${uk} to clear.`,
         });
       }
+    } else if (res.action === 'place_digit' && st.activeRules.autoCheck && st.proofreadErrors[cell]) {
+      fsm.triggerDiagnostic({ kind: 'proofread', cells: [cell] });
     }
   }
   const aw = ui.getOnboardingWhisper();
-  if (aw?.kind === 'rung1_conflict') { if (!st.conflictPairs?.length) ui.setOnboardingWhisper(null); }
-  else if (aw?.kind === 'rung2') { if (st.notesToggledEver || nTs || SN().pencilMode) { ui.setOnboardingWhisper(null); ui.setRung2Pulse(false); } }
-  else if (st.firstMoveArmed && aw) ui.setOnboardingWhisper(null);
+  if (aw?.kind === 'rung2') { if (st.notesToggledEver || nTs || SN().pencilMode) { ui.setOnboardingWhisper(null); ui.setRung2Pulse(false); } }
+  else if (st.firstMoveArmed && aw && aw.kind !== 'rung1_conflict') ui.setOnboardingWhisper(null);
   rf(isInt(res?.cell) ? [res.cell] : undefined);
 }
 
@@ -419,7 +442,7 @@ function enterDesk(o = {}) {
   fsm.syncBoardActors(st);
   if (st.selectedCell >= 0) fsm.setAutoFocus(st.selectedCell);
   cAL(false); eCL();
-  const r = fsm.openDesk();
+  const r = fsm.openDesk(st);
   if (!syncSolvedSlotState(st)) {
     scr = 'desk';
     if (o.instant !== false) fsm.flushToSettled('openDesk');
@@ -465,7 +488,6 @@ function mountEd() {
   au.exitPauseOrDrawer(); syncOb(); rf(); sTT();
 }
 
-const openIntEd = (r, { fromCover = false } = {}) => { if (r?.needsConfirmation) { ui.render(scr); return r; } if (fromCover) enterDesk({ instant: false }); else mountEd(); return r; };
 
 function pauseHide(reason = 'visibilitychange') {
   stopTT(); const st = S();
@@ -513,6 +535,22 @@ function finHintConf() {
   rf(); return r;
 }
 
+// Adopt a document without going through the player's preference, pause or
+// slider actions. Those can commit a write or audition a sound.
+function adoptDocument() {
+  const st = S();
+  stopTT(); mRs = null; s2f = v1W = false; iEl = iIn = 0;
+  ui.discardDocumentInput();
+  scr = st.screen;
+  if (scr === 'cover' || st.solved) disarmBG();
+  if (!st.puzzleInstanceId) { r1C = nTs = r2D = r4S = false; uBd = 0; }
+  fsm.adoptDocument(st, win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  au.adoptDocument(st);
+  applyTheme(st.prefs.theme, false);
+  if (scr === 'cover') ensEng();
+  sTT();
+}
+
 const ACTS = {
   animAt(pl) {
     if (pl === null) { scM = false; return { scrubMode: false, clockMs: rc.animClockMs }; }
@@ -530,7 +568,7 @@ const ACTS = {
     if (r?.ok) { const st = S(); fsm.syncBoardActors(st); sTAtr(st); au.setPureNewsprint?.(actPN(st)); rf(); sTT(); }
     return r || { ok: false, reason: 'unsupported' };
   },
-  setDate: (pl) => { gs.setDateKey(pl); ui.render(scr); return getSnap(); },
+  setDate: (pl) => { seededIssue = !!pl; gs.setDateKey(pl); ui.render(scr); return getSnap(); },
   selectCell: (pl) => { eAP(); iIn = 0; const r = fsm.selectCell(cOf(pl), typeof pl === 'object' && pl ? pl : undefined); if (r?.selectedCell >= 0) markS2(); rf(); return r; },
   placeDigit: (pl) => { eAP(); iIn = 0; const { cell, digit, viaShift } = pl || {}, r = fsm.executeDigitOnCell(cell, digit, { viaShift }); hBI(r); return r; },
   toggleNote: (pl) => {
@@ -557,7 +595,7 @@ const ACTS = {
       if (sn.deskPhase === DP.HINT_INSPECT_B) fsm.openHintInspect({ stage: 2, compactSheet: true });
       rf(); return { ok: true, stage: 2, cappedAtStage2: true, hint: dk.hint, hintMs: 0 };
     }
-    const t0 = nowP(), r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint({ confirmed: !!pl?.confirmed });
+    const t0 = nowP(), r = dk?.kind === 'HINT_A' && dk.stage === 1 ? gs.advanceHintToExplain() : gs.requestHint(pl ?? {});
     const hintMs = Number((nowP() - t0).toFixed(3));
     if (r?.ok) {
       s2f = false; const stg = r.stage ?? 1, h = r.hint;
@@ -576,8 +614,11 @@ const ACTS = {
       s2f = false; if (!deb) fsm.dismissHint();
       const ps = S(), gc = r.delta?.gridChanges || [], nc = r.delta?.noteChanges || [];
       if (r.completion) {
+        fsm.freezeSheet();
         const lg = gc[gc.length - 1];
-        fsm.triggerVictory({ cell: lg?.cell, digit: lg?.next, newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: ps.puzzleInstanceId || 'issue' });
+        const victory = receipt => receipt && fsm.triggerVictory({ cell: lg?.cell, digit: lg?.next, newlyUnlockedClipping: receipt.newlyUnlockedClipping, puzzleInstanceId: ps.puzzleInstanceId || 'issue' });
+        if (r.completion.then) r.completion.then(victory);
+        else victory(r.completion);
         syncCv(); beginVic(r.completion);
       } else {
         const dt = new Set();
@@ -590,7 +631,7 @@ const ACTS = {
     }
     return r;
   },
-  proofread: (pl) => { eAP(); iIn = 0; return finProof(gs.proofreadBoard({ confirmed: !!pl?.confirmed })); },
+  proofread: (pl) => { eAP(); iIn = 0; return finProof(gs.proofreadBoard(pl ?? {})); },
   clearMarkedErrors() {
     iIn = 0; const ps = S(), pd = {};
     for (let i = 0; i < 81; i++) if (ps.proofreadErrors?.[i] && (ps.grid?.[i] | 0) > 0) pd[i] = ps.grid[i] | 0;
@@ -635,7 +676,7 @@ const ACTS = {
   togglePencil: (v) => { iIn = 0; const r = fsm.togglePencilMode(v); if (r?.pencilMode) markNotes(true); ui.render(scr); return r; },
   lockDigit: (d) => { iIn = 0; const r = fsm.setDigitFirstLock(d); ui.render(scr); return r; },
   pause(pl) {
-    if (S().solved && SN().deskPhase === DP.SOLVED_SUMMARY) return { ok: false, reason: 'already_solved', phase: DP.SOLVED_SUMMARY };
+    if (S().solved) return fsm.pause();
     stopTT(); gs.pause(); const r = fsm.pause({ instant: !!pl?.instant });
     if (!r?.ok && r?.reason === 'already_solved') return r;
     scr = 'paused'; uim.startPauseCurtain(rc.animClockMs, { instant: !!pl?.instant }); au.enterPauseMuffle(); ui.render(scr); pumpUi(); return r;
@@ -647,11 +688,7 @@ const ACTS = {
     s2f = false; gs.enterDesk(); gs.resume?.(); fsm.runSystemBarrier('newGame', { nextPhase: DP.DESK_READY_MOVE0 });
     fsm.syncBoardActors(S()); scr = 'desk'; eCL(); au.exitPauseOrDrawer(); syncOb(); rf(); sTT(); return r;
   },
-  skipVictory(pl) {
-    const r = fsm.skipVictory({ programmatic: !!pl?.programmatic });
-    if (r?.ok) { stopTT(); cv.settleVictoryToRibbon(); scr = 'solved'; ui.render('solved'); uim.scrubAt(rc.animClockMs); }
-    return r;
-  },
+  skipVictory: pl => fsm.skipVictory({ programmatic: !!pl?.programmatic }),
   solveAll: (pl) => ACTS.triggerVictory(pl),
   triggerVictory(pl) {
     eAP(); scr = 'desk'; cAL(false); eCL();
@@ -663,10 +700,9 @@ const ACTS = {
   clearAllData() {
     const r = gs.clearAllData();
     if (r?.ok) {
-      stopTT(); disarmBG(); r1C = nTs = r2D = r4S = v1W = s2f = false; iEl = iIn = uBd = 0; mRs = null;
-      fsm.runSystemBarrier('newGame', { nextPhase: DP.COVER_IDLE }); cDF(); scr = 'cover';
-      applyTheme(S().prefs.theme, false); ensEng();
-    }
+      adoptDocument();
+      ui.announce('polite', r.sessionOnly ? 'Session reset. Device storage was unavailable.' : 'Device data cleared.');
+    } else ui.render(scr);
     return r;
   },
   advanceIdleMs(pl) {
@@ -681,13 +717,10 @@ const ACTS = {
 };
 
 const cPA = () => { gs.cancelPendingAction(); rf(); };
-const tryMnt = (r) => { if (!r?.needsConfirmation) mountEd(); else ui.render(scr); };
-const openActEd = (a) => (a.kind === 'intro' ? gs.openIntroAlpha() : (a.kind === 'free' ? gs.openFreeIssue({ mode: a.mode, tier: a.tier }) : gs.openDaily({ mode: a.mode, tier: a.tier })));
-
 const ui = createBroadsheetUi({
   document: doc, window: win, gameState: gs, motionFsm: fsm, uiMotion: uim, audio: au, canvas: cv, artLoader: art,
   actions: {
-    ...ACTS, openDrawer: oDF, goToCover: () => goScene('cover'), onPatchPrefs: aPP,
+    ...ACTS, proofread: () => ACTS.proofread({ preview: true }), openDrawer: oDF, goToCover: () => goScene('cover'), onPatchPrefs: aPP,
     enterPauseMuffle: () => au.enterPauseMuffle(),
     previewAudioVolume: (k, v) => (k === 'sfx' ? au.setSfxVolume(v) : (k === 'music' ? au.setMusicVolume(v) : undefined)),
     playUiKeycap(src = 'ui') { const t = nowP(); if (t - lUk < 45) return; lUk = t; au.playCue('sfx_ui_keycap', { source: src }); },
@@ -695,17 +728,16 @@ const ui = createBroadsheetUi({
     toggleTheme: (o) => applyTheme(S().prefs.theme === 'night_lamp' ? 'daylight' : 'night_lamp', true, o),
     togglePref: (k) => aPP((k === 'relaxedDefault' || k === 'pureNewsprint' || k === 'autoCheck') ? { [k]: !S().prefs[k], applyToActiveSlot: false } : { [k]: !S().prefs[k] }),
     toggleMute: () => togMute(),
-    startPrimaryFromCover() {
-      const st = S(), a = resolveCoverPrimaryAction(st);
-      if (a.kind === 'continue_slot') { if (a.slotIndex !== st.activeSlotIndex) gs.switchToSlot(a.slotIndex); enterDesk({ instant: false }); return; }
-      openIntEd(openActEd(a), { fromCover: true });
+    openChoice(a, drawer) {
+      if (a.kind === 'continue_slot') {
+        if (a.slotIndex !== S().activeSlotIndex) gs.switchToSlot(a.slotIndex);
+      } else {
+        const result = a.kind === 'intro' ? gs.openIntroAlpha() : a.kind === 'free' ? gs.openFreeIssue(a) : gs.openDaily(a);
+        if (result.needsConfirmation) return ui.render(scr);
+      }
+      if (!drawer && scr === 'cover') enterDesk({ instant: false });
+      else mountEd();
     },
-    startFeaturedFromCover: () => { const a = resolveCoverBypassActions(S()).slot1; if (a) openIntEd(openActEd(a), { fromCover: true }); },
-    startVeinFromCover: () => { const a = resolveCoverBypassActions(S()).slot2; if (a) openIntEd(openActEd(a), { fromCover: true }); },
-    startNextFromKeepsake: () => openIntEd(openActEd(resolveKeepsakeNextAction(S())), { fromCover: false }),
-    openDailyEdition: (m, t) => tryMnt(gs.openDaily({ mode: m, tier: t })),
-    openFreeEdition: (m, t) => tryMnt(gs.openFreeIssue({ mode: m, tier: t })),
-    openIntroAlpha: () => tryMnt(gs.openIntroAlpha()),
     switchSlot: (i) => { if (gs.switchToSlot(i)?.ok) mountEd(); },
     confirmPendingEdition: () => {
       if (S().pendingConfirmation?.kind === 'hint_pure_newsprint') return finHintConf();
@@ -721,8 +753,7 @@ const ui = createBroadsheetUi({
       else if (id === 'redo') undoRedo(true);
       else if (id === 'pencil') { const r = fsm.togglePencilMode(); if (r?.pencilMode) markNotes(true); ui.render(scr); }
       else if (id === 'erase') { const c = SN().selectedCell; if (c >= 0) ACTS.erase(c); }
-      else if (id === 'hint') ACTS.hint();
-      else if (id === 'proofread') ACTS.proofread();
+      else if (id === 'hint' || id === 'proofread') ACTS[id]({ preview: true });
     },
     advanceHint: () => {
       const r = gs.advanceHintToExplain();
@@ -744,10 +775,8 @@ const ui = createBroadsheetUi({
       else if (ui.getOnboardingWhisper()) ui.expandOnboardingWhisper?.(true);
     },
     resolveTabConflict: (ch) => {
-      gs.resolveTabConflict(ch);
-      const st = S(); fsm.syncBoardActors(st);
-      if (st.solved && scr !== 'cover') syncSolvedSlotState(st); else if (!st.solved && scr === 'solved') { scr = 'desk'; fsm.hydrateSolvedState?.(false); }
-      rf(); sTT();
+      if (gs.resolveTabConflict(ch).adopted) adoptDocument();
+      else { rf(); sTT(); }
     },
     onEscapeHandled: (esc) => {
       if (esc.dismissed === 'hint_b' || (esc.dismissed === 'hint_a' && cm?.hintDockMode !== 'two_state')) { gs.dismissConsultDock(); fsm.dismissHint(); s2f = false; }
@@ -781,7 +810,9 @@ function goScene(name = 'cover') {
   scr = nx; const ph = SN().deskPhase;
   if (nx === 'desk' || nx === 'paused') {
     if (ph === DP.COVER_IDLE) { gs.enterDesk(); fsm.openDesk(); fsm.flushToSettled('scene'); }
-    if (nx === 'paused') ACTS.pause({ instant: true }); else if (ph === DP.PAUSED_CURTAIN) ACTS.resume();
+    if (!syncSolvedSlotState()) {
+      if (nx === 'paused') ACTS.pause({ instant: true }); else if (ph === DP.PAUSED_CURTAIN) ACTS.resume();
+    }
   } else if (nx === 'settings' || nx === 'scrapbook' || nx === 'editions') {
     if (ph === DP.COVER_IDLE) { fsm.openDesk(); fsm.flushToSettled('scene'); }
     oDF(nx === 'scrapbook' ? 'scrapbook' : (nx === 'editions' ? 'editions' : 'pressroom'));
@@ -820,11 +851,11 @@ gs.saveManager.attachLifecycle(win, doc, {
   onStorageEvent: (ev) => {
     const r = gs.handleStorageEvent(ev);
     if (!r) return;
-    if (r.action === 'cleared_remotely' || r.kind === 'cleared_remotely') { goScene('cover'); return; }
+    if (r.adopted || r.kind === 'cleared_remotely') { adoptDocument(); return; }
     const st = S(); fsm.syncBoardActors(st); if (st.solved && scr !== 'cover') syncSolvedSlotState(st); rf(); sTT();
   },
 });
-win?.addEventListener?.('focus', () => { au.handleTabReturn?.(); sTT(); });
+for (const event of ['focus','pageshow']) win?.addEventListener?.(event, () => { if (!doc?.hidden) { au.handleTabReturn?.(); sTT(); } });
 doc?.addEventListener?.('visibilitychange', () => { if (!doc.hidden) cv.checkContext?.(); }); // a canvas can come back blank after a stay in the background
 
 // Android Back guard (see IS_ANDROID).
@@ -873,7 +904,7 @@ applyTheme(initP.theme, false);
 cAL(true);
 const bSt = S(), bDr = findUnfinishedDraftSlot(bSt);
 const openDir = !!(initP.openDirectToDesk && !bSt.saveStatus?.bannerMessage && (totSolves(bSt) > 0 || bDr));
-art.loadMastheadFont(doc, { onFontReady: () => { if (scr !== 'cover' && cvLay) cv.notifyFontLoaded?.(); } });
+art.loadMastheadFont(doc, { onFontReady: cv.notifyFontLoaded });
 if (openDir) {
   if (bDr) {
     if (bDr.index !== bSt.activeSlotIndex) gs.switchToSlot(bDr.index);
@@ -888,26 +919,26 @@ if (openDir) {
 
 if (win) {
   win.__game = {
-    seed: (n) => (seedV = Number(n) || 1),
+    seed(n) { seededIssue = true; return seedV = Number(n) || 1; },
     getState: getSnap,
     isIdle: () => !!(fsm.isIdle() && cv.isIdle() && uim.isIdle() && art.isInitialArtSettled()),
-    scene: goScene,
-    setState(sp) {
+    scene: name => testAction(() => goScene(name)),
+    setState: sp => testAction(() => {
       if (!sp || typeof sp !== 'object') return getSnap();
       if ('screen' in sp) fsm.runSystemBarrier('setState', sp.screen === 'desk' ? { nextPhase: DP.DESK_READY_MOVE0 } : undefined);
       else fsm.flushToSettled('setState');
-      if (sp.dateKey) gs.setDateKey(sp.dateKey);
+      if (sp.dateKey) { seededIssue = true; gs.setDateKey(sp.dateKey); }
       aPP(sp);
       if ('screen' in sp) goScene(sp.screen);
       if ('selectedCell' in sp) fsm.selectCell(sp.selectedCell, { source: sp.selectionSource || 'user', toggleDeselect: false });
       rf(); return getSnap();
-    },
-    newGame(o = {}) {
+    }),
+    newGame: (o = {}) => testAction(() => {
       scM = false; fsm.runSystemBarrier('newGame', { nextPhase: DP.DESK_READY_MOVE0 });
       openSpec(o); if (S().solved) gs.restartIssue(CONF); gs.enterDesk(); gs.resume?.(); scr = 'desk';
       cAL(false); eCL(); syncOb(); rf(); sTT(); return getSnap();
-    },
-    act: (t, pl) => (ACTS[t] ? ACTS[t](pl) : { ok: false, reason: 'unknown_action' }),
+    }),
+    act: (t, pl) => ACTS[t] ? testAction(() => ACTS[t](pl)) : { ok: false, reason: 'unknown_action' },
     // Android Back guard: {android: bool} turns the Android behaviour (guard and html.android edge margins) on or off; {arm: true} arms now if live.
     backGuard(o) {
       if (o && typeof o.android === 'boolean') { BG.android = o.android; doc.documentElement.classList.toggle('android', o.android); if (!o.android) disarmBG(); cAL(false); rf(); }

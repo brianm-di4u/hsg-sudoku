@@ -1,4 +1,156 @@
+async function faceReady(t) {
+  await t.page.waitForFunction(() => [...document.fonts].some(f =>
+    f.family.replace(/["']/g,'') === 'Old Standard TT' && f.weight === '700' && f.status === 'loaded'));
+  await t.page.evaluate(() => document.fonts.ready.then(() => true));
+  await t.waitIdle();
+}
+
+async function savedDesk(t) {
+  await faceReady(t);
+  const s = await t.game('newGame',{mode:'classic',tier:'easy',free:true,issueId:901});
+  const cell = s.grid.lastIndexOf(0);
+  await t.game('act','toggleNote',{cell,digit:legalCandidate(s,cell)});
+  await t.game('act','setPrefs',{openDirectToDesk:true,theme:'daylight'});
+  await t.waitIdle();
+  await t.page.waitForFunction(() => JSON.parse(localStorage.getItem('hsg-sudoku:save:v1'))?.prefs.openDirectToDesk);
+}
+
+async function printSample(t, stage) {
+  await t.waitIdle();
+  const sample = await t.page.evaluate(() => {
+    const g = window.__game, s = g.getState(), lm = s.layoutMetrics;
+    const c = document.getElementById('broadsheet-canvas'), ctx = c.getContext('2d');
+    const {x,y,width,height} = c.getBoundingClientRect();
+    const d = lm.effectiveDpr, unit = lm.cellCss*d;
+    const masks = {};
+    for (let i=0;i<81;i++) if (s.givens[i]) {
+      const left = (lm.boardOriginX + lm.colX[i%9])*d, top = (lm.boardOriginY + lm.rowY[Math.floor(i/9)])*d;
+      const size = Math.round(.76*unit);
+      const pixels = ctx.getImageData(Math.round(left+.12*unit),Math.round(top+.12*unit),size,size).data;
+      let mask = '';
+      for (let j=0;j<pixels.length;j+=4) mask += pixels[j+1]<125 ? '1' : '0';
+      masks[i] = mask;
+    }
+    const {rAFActive,settledCacheRebuilds,dirtyCellRepaints} = s.perfStats;
+    const face = [...document.fonts].find(f => f.family.includes('Old Standard TT') && f.weight==='700');
+    return {masks, draft:[s.puzzleInstanceId,s.grid,s.givens,s.manualNotes,s.undoDepth,s.redoDepth],
+      geom:[x,y,width,height,c.width,c.height,lm.cellCss,lm.boardOriginX,lm.boardOriginY],
+      face:face?.status || 'absent',screen:s.screen,idle:g.isIdle(),selected:s.selectedCell,
+      rAFActive,settledCacheRebuilds,dirtyCellRepaints};
+  });
+  const {masks,draft,...stats} = sample;
+  t.log(stage, JSON.stringify({...stats,issue:draft[0],clues:Object.keys(masks).length}));
+  t.equal([stats.screen,stats.idle,stats.rAFActive],['desk',true,false],stage+' resting on Desk');
+  t.expect(Object.keys(masks).length > 0 && Object.values(masks).every(m => m.split('1').length>10),stage+' visible print');
+  return sample;
+}
+
+function legalCandidate(s,cell) {
+  const box = i=>Math.floor(i/27)*3+Math.floor(i%9/3);
+  return [1,2,3,4,5,6,7,8,9].find(d=>!s.grid.some((n,i)=>n===d &&
+    (i%9===cell%9 || Math.floor(i/9)===Math.floor(cell/9) || box(i)===box(cell))));
+}
+
+async function exercisePrint(t, stage) {
+  const before = await printSample(t,stage);
+  t.equal(before.face,stage==='file'?'loaded':'absent',stage+' face');
+  const s = await t.state(), cell = s.grid.findIndex(n=>!n);
+  const digit = legalCandidate(s,cell);
+  await t.game('act','selectCell',cell);
+  await t.game('act','toggleNote',{cell,digit});
+  await t.waitIdle();
+  t.equal((await t.state()).manualNotes[cell],1<<(digit-1),'candidate');
+  await t.shot(stage+'-candidate');
+  await t.game('act','undo');
+  await t.waitIdle();
+  const {width,height} = t.page.viewportSize();
+  for (const size of [{width:height,height:width},{width,height}]) {
+    await t.page.setViewportSize(size);
+    await t.page.waitForFunction(w=>window.__game.layoutMetrics().viewportWidth===w,size.width,{timeout:3000});
+    const after = await printSample(t,stage+' rotated '+size.width);
+    t.equal(after.draft.slice(0,4),before.draft.slice(0,4),'undo and rotation preserve grid and notes');
+  }
+  await t.shot(stage+'-returned');
+}
+
 export const tests = [
+  {
+    name:'W3-P-N02: cold saved sheet converges to every warm clue before input',
+    async run(t) {
+      await savedDesk(t);
+      await t.game('act','selectCell',-1);
+      const warm = await printSample(t,'warm');
+      await t.shot('warm-print');
+      const cell = warm.draft[1].findIndex((n,i)=>!n && i!==warm.selected);
+      await t.game('act','selectCell',cell);
+      const warmPartial = await printSample(t,'warm partial');
+      await t.game('act','selectCell',cell);
+      const {page} = t;
+      let release;
+      const pending = new Promise(resolve=>{release=resolve;});
+      const intercepted = page.waitForRequest('**/vendor/masthead-font.css',{timeout:5000});
+      await page.route('**/vendor/masthead-font.css',async route=>{
+        await pending; await route.continue();
+      });
+      let cold;
+      try {
+        await page.reload({waitUntil:'domcontentloaded'});
+        await intercepted;
+        cold = await printSample(t,'cold');
+        t.equal(cold.face,'absent','no bundled face at first paint');
+        await t.shot('cold-print');
+      } finally { release(); }
+      await faceReady(t);
+      const settled = await printSample(t,'settled');
+      await t.shot('settled-print');
+      await t.game('act','selectCell',cell);
+      const partial = await printSample(t,'partial');
+      await t.shot('partial-print');
+      const differences = (a,b)=>Object.keys(a.masks).filter(k=>a.masks[k]!==b.masks[k]);
+      t.log('clues differing from warm (cold, settled, partial)',differences(warm,cold).length,
+        differences(warm,settled).length,differences(warmPartial,partial).length);
+      t.expect(differences(warm,cold).length>0,'fallback visibly different from warm print');
+      for (const shot of [cold,settled,partial]) {
+        t.equal(shot.geom,warm.geom,'no board shift');
+        t.equal(shot.draft,warm.draft,'same draft');
+      }
+      t.equal(differences(warm,settled),[],'all loaded clue masks match before interaction');
+      t.equal([warm.selected,cold.selected,settled.selected],[-1,-1,-1],'same unselected start');
+      t.equal(differences(warmPartial,partial),[],'all masks match after partial repaint');
+      t.equal(settled.settledCacheRebuilds,cold.settledCacheRebuilds+1,'one full refresh');
+      t.equal(partial.settledCacheRebuilds,settled.settledCacheRebuilds,'no duplicate rebuild');
+      t.expect(partial.dirtyCellRepaints>settled.dirtyCellRepaints && partial.selected===cell,'partial repaint exercised');
+    },
+  },
+  {
+    name:'W3-P-N02: failed local stylesheet still permits candidate, undo and rotation',
+    allowConsoleErrors:true, // Assert the exact expected failed request and reject any other errors.
+    viewports:['mobile'],
+    async run(t) {
+      const errors = [], failed = [];
+      t.page.on('console',m=>{if(m.type()==='error') errors.push([m.location().url,m.text()]);});
+      t.page.on('pageerror',e=>t.fail(e.message));
+      t.page.on('requestfailed',r=>failed.push(r.url()));
+      await savedDesk(t);
+      const css = new URL('vendor/masthead-font.css',t.page.url()).href;
+      await t.page.route(css,route=>route.abort('failed'));
+      await t.page.reload();
+      await exercisePrint(t,'missing');
+      t.equal(failed,[css],'only the supplied failure');
+      t.log('expected resource errors',JSON.stringify(errors));
+      t.expect(errors.every(([url,text])=>url===css && /Failed to load resource/.test(text)),'no unrelated console errors');
+    },
+  },
+  {
+    name:'W3-P-N02: local file print survives candidate, undo and rotation',
+    viewports:['mobile'],fileUrl:true,
+    async run(t) {
+      await savedDesk(t);
+      await t.page.reload();
+      await faceReady(t);
+      await exercisePrint(t,'file');
+    },
+  },
   {
     name: 'W3-S3-02: Cover woodcut, Daylight >=768 veranda vs mobile 0 B firewall, Night Lamp filter & lazy Scrapbook',
     viewports: ['desktop', 'mobile'],
@@ -110,16 +262,20 @@ export const tests = [
         window.__game.scene('scrapbook');
       });
       await t.page.click('[data-clip-id="1"]');
+      const heading = await t.page.locator('#scrapbook-reader .clip-reader-title').elementHandle();
+      t.expect(await heading.evaluate(el => document.activeElement === el), 'intentional article jump takes focus');
       await t.page.waitForFunction(() => {
         const img = document.querySelector('#scrapbook-reader .clip-woodcut-img');
         return Boolean(img && img.complete && img.naturalWidth === 768);
       }, { timeout: 3000 });
+      t.expect(await heading.evaluate(el => document.activeElement === el), 'lazy woodcut keeps the original article heading focused');
+      await t.page.keyboard.press('Shift+Tab');
       const clipCheck = await t.page.evaluate(() => ({
         focusedClipId: document.activeElement?.dataset?.clipId || null,
         clipFilter: getComputedStyle(document.querySelector('#scrapbook-reader .clip-woodcut-img')).filter,
         loadedIds: window.__game.getState().artStatus.loadedIds,
       }));
-      t.equal(clipCheck.focusedClipId, '1', 'lazy woodcut decode must not steal DOM focus from clipping card');
+      t.equal(clipCheck.focusedClipId, '1', 'after lazy woodcut decode, reverse Tab returns focus to the original clipping card');
       t.expect(clipCheck.loadedIds.includes('clip-geology'), 'clip-geology recorded in loadedIds');
       await t.shot(`w3s302-scrapbook-clip1-${t.viewport}`);
     },
@@ -156,6 +312,8 @@ export const tests = [
         window.__game.scene('scrapbook');
       });
       await t.page.click('[data-clip-id="1"]');
+      const heading = await t.page.locator('#scrapbook-reader .clip-reader-title').elementHandle();
+      t.expect(await heading.evaluate(el => document.activeElement === el), 'intentional article jump takes focus');
       const scrap = await t.page.evaluate(() => ({
         hasFallbackSvg: Boolean(document.querySelector('#scrapbook-reader .clip-fallback-svg')),
         webps: performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.includes('.webp')),

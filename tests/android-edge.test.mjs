@@ -293,3 +293,315 @@ export const tests = [
     },
   },
 ];
+
+// Inspect the actual scrollport, never the nominal document height. Record the
+// full Tab route and the center each tap would hit, including in a scrolled drawer.
+async function pressTarget(t, selector = ':focus') {
+  const result = await t.page.evaluate(sel => {
+    const drawer = document.querySelector('#drawer-pressroom');
+    const el = drawer.querySelector(sel);
+    if (!el) return { missing: sel, active: document.activeElement.id };
+    const r = el.getBoundingClientRect(), close = drawer.querySelector('.drawer-header button');
+    const box = close.getBoundingClientRect(), head = close.parentElement.getBoundingClientRect();
+    const center = q => document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2);
+    const port = drawer.querySelector('#press-scroll') || drawer.querySelector('.drawer-body');
+    const view = port.getBoundingClientRect(), top = Math.max(view.top, head.bottom);
+    const bottom = Math.min(innerHeight, view.bottom);
+    const contained = el === close || r.top >= top - .5 && r.bottom <= bottom + .5;
+    const hit = el.contains(center(r)) && close.contains(center(box));
+    const copy = [el, ...el.querySelectorAll('span')].filter(n => n.getClientRects().length);
+    const fit = copy.every(n => parseFloat(getComputedStyle(n).fontSize) >= 11 &&
+      n.getBoundingClientRect().right <= r.right + .5 && n.getBoundingClientRect().left >= r.left - .5);
+    const s = window.__game.getState();
+    return {
+      name: el.id || el.dataset.val || el.innerText, focus: document.activeElement.id,
+      rect: [r.x, r.y, r.width, r.height].map(Math.round), view: [top, bottom].map(Math.round),
+      scroll: [port.scrollTop, port.scrollHeight - port.clientHeight], hit, fit, contained,
+      ok: hit && fit && contained && r.width >= 44 && r.height >= 44 && box.width >= 44 && box.height >= 44 &&
+        r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1,
+      clock: s.elapsedMs, mark: s.manualNotes[0], outline: getComputedStyle(el).outlineStyle,
+    };
+  }, selector);
+  t.log(JSON.stringify(result));
+  t.expect(result.ok && (selector !== ':focus' || result.outline !== 'none'), JSON.stringify(result));
+  return result.name;
+}
+
+function pressInit() {
+  Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 16) Mobile' });
+  window.notices = [];
+  window.addEventListener('storage', e => {
+    if (e.isTrusted && e.key === 'hsg-sudoku:save:v1') {
+      e.stopImmediatePropagation();
+      window.notices.push({ key: e.key, oldValue: e.oldValue, newValue: e.newValue });
+    }
+  }, true);
+}
+
+async function pressSetup(t, width, height, hand) {
+  await t.page.setViewportSize({ width, height });
+  await t.game('act', 'setPrefs', { largePrint: true, deskHandedness: hand });
+  await t.page.evaluate(w => {
+    const s = document.documentElement.style;
+    for (const [side, px] of Object.entries({ top: 4, bottom: 8, right: w > 500 ? 24 : 4, left: w > 500 ? 12 : 2 }))
+      s.setProperty('--safe-' + side, px + 'px');
+  }, width);
+  await t.waitIdle();
+  t.log(JSON.stringify({ width, height, hand }));
+}
+
+async function pressRoute(t, label) {
+  const p = t.page;
+  const names = [];
+  for (let step = 0; step < 48; step++) {
+    await p.keyboard.press('Tab');
+    const name = await pressTarget(t);
+    if (!name) break;
+    names.push(name);
+    if (name === 'set-btn-clear-all') break;
+  }
+  for (const item of ['qs-sfx-slider', 'qs-music-slider', 'set-relaxed', 'set-pure', 'digit_first', 'reduced', 'set-btn-clear-all'])
+    t.expect(names.includes(item), label + ' Tab reaches ' + item);
+  if (!names.includes('set-btn-clear-all')) throw new Error('Unreachable end of drawer');
+  await p.keyboard.press('Enter');
+  await pressTarget(t);
+  await t.shot(label + '-question');
+  await p.keyboard.press('Escape');
+  t.equal(await pressTarget(t), 'set-btn-clear-all', 'cancel returns to visible opener');
+  await p.keyboard.press('Tab');
+  t.equal(await pressTarget(t), 'btn-close-pressroom', 'focus stays in dialog');
+  await p.keyboard.press('Shift+Tab');
+  t.equal(await pressTarget(t), 'set-btn-clear-all', 'reverse wrap');
+  await p.keyboard.press('Tab');
+  for (const id of ['tab-scrapbook','tab-colophon','tab-settings']) {
+    await p.tap('#' + id, { timeout: 2500 });
+    await pressTarget(t, '#' + id);
+    if (id === 'tab-colophon') {
+      await p.locator('#qs-lamp-toggle').scrollIntoViewIfNeeded();
+      await pressTarget(t, '#qs-lamp-toggle');
+      await t.shot(label + '-tabs');
+    }
+  }
+}
+
+async function touchRoute(t, label) {
+  const p = t.page;
+  // A real drag from the paper margin. The two endpoints must move the same scrollport.
+  const port = p.locator('#press-scroll, #drawer-pressroom:not(:has(#press-scroll)) .drawer-body');
+  const rect = await port.boundingBox();
+  if (!rect || rect.height < 90) throw new Error('No usable vertical scrollport: ' + JSON.stringify(rect));
+  const session = await p.context().newCDPSession(p);
+  // Observe real displacement before lifting. Cancel the contact to prevent
+  // inertial scrolling from swallowing the first independent tap.
+  const send = (type, dy) => session.send('Input.dispatchTouchEvent', { type,
+    touchPoints: dy ? [{ x: rect.x + 18, y: rect.y + dy }] : [] });
+  try {
+    await send('touchStart', rect.height - 12);
+    await send('touchMove', rect.height / 2);
+    await send('touchMove', 18);
+    await p.waitForFunction(() => document.querySelector('#press-scroll, #drawer-pressroom .drawer-body').scrollTop > 0,
+      null, { timeout: 2500 });
+    await send('touchCancel');
+    t.log('Touch drag ended at ' + await port.evaluate(el => el.scrollTop));
+  } finally {
+    await session.detach();
+  }
+  const tap = async selector => {
+    await p.locator(selector).scrollIntoViewIfNeeded({ timeout: 2500 });
+    await pressTarget(t, selector);
+    await p.tap(selector, { timeout: 2500 });
+  };
+  await tap('#set-autocheck');
+  await pressTarget(t, '#preview-autocheck-slip button:first-child');
+  await t.shot(label + '-preview');
+  await tap('#preview-autocheck-slip button:first-child');
+  await tap('[data-val="digit_first"]');
+  t.equal((await t.state()).prefs.inputStyle, 'digit_first', 'digit selector applied');
+  await tap('[data-val="reduced"]');
+  await tap('#set-btn-clear-all');
+  await tap('#set-clear-step1 button:first-child');
+  await tap('#qs-music-toggle');
+  t.expect((await t.state()).prefs.musicEnabled, 'live quick music enabled');
+  for (const ch of ['music','sfx']) {
+    await tap('#qs-' + ch + '-slider');
+    t.equal(await p.inputValue('#qs-' + ch + '-slider'), '50', ch + ' slider set by touch');
+  }
+  await tap('#qs-music-toggle');
+  await tap('#btn-close-pressroom');
+}
+
+const pressIssue = { mode: 'classic', tier: 'easy', dateKey: '2026-12-12' };
+const pressSizes = [[863,256], [640,360], [844,335], [320,568]];
+tests.push({
+  name: 'Pressroom short settings stay inside the player from the desk and Pause',
+  viewports: ['mobile'], reducedMotion: true,
+  initScript: () => {
+    Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 16) Mobile' });
+    window.solveClock = new Date(2026, 11, 12, 9).getTime();
+    Date.now = () => window.solveClock;
+  },
+  async run(t) {
+    const p = t.page;
+    await t.game('newGame', pressIssue);
+    await t.game('act', 'toggleNote', { cell: 0, digit: 9 });
+    let activeMs = 0;
+    for (const [width,height] of pressSizes) for (const hand of ['left','right']) {
+      const label = 'press-' + width + '-' + hand;
+      await pressSetup(t, width, height, hand);
+      const menu = width > height ? 'btn-land-menu' : 'btn-menu';
+      // Separate real solving from the drawer interval and the resumed board.
+      await p.evaluate(() => { window.solveClock += 1300; });
+      // Establish the starting balance. W1-S3-03 separately probes unsampled entry.
+      const live = await t.state();
+      t.expect(live.timerRunning, 'active clock before opening');
+      await p.tap('#' + menu, {timeout:2500});
+      const before = await t.state();
+      activeMs += 1300;
+      t.equal(before.elapsedMs, activeMs, 'active time charged up to entry');
+      await p.evaluate(() => { window.solveClock += 9000; });
+      await t.shot(label + '-start');
+      await pressRoute(t, label);
+      await p.tap('#btn-close-pressroom');
+      t.equal(await p.evaluate(() => document.activeElement.id), menu, 'actual desk opener restored');
+      t.equal((await t.state()).elapsedMs, before.elapsedMs, 'drawer charged no solve time');
+      await p.tap(width > height ? '#btn-land-pause' : '#btn-pause');
+      await p.tap('#pause-btn-pressroom');
+      const pause = await t.state();
+      await p.evaluate(() => { window.solveClock += 6000; });
+      await touchRoute(t, label);
+      const after = await t.state();
+      t.equal([after.screen, after.elapsedMs, after.manualNotes, await p.evaluate(() => document.activeElement.id)],
+        ['paused', pause.elapsedMs, before.manualNotes, 'pause-btn-pressroom'], 'pause, clock, pencil and opener survive');
+      await p.tap('#btn-resume');
+      t.equal((await t.state()).screen, 'desk', 'continued');
+    }
+  },
+});
+
+for (const choice of ['Load Latest','Keep Local','blocked']) tests.push({
+  name: 'Pressroom short recovery ' + choice,
+  viewports: ['mobile'], reducedMotion: true,
+  initScript: choice === 'blocked' ? () => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
+  } : pressInit,
+  async run(t) {
+    const p = t.page, conflict = choice !== 'blocked';
+    await t.game('newGame', pressIssue);
+    await pressSetup(t, 863, 256, 'right');
+    await t.game('act', 'pause');
+    if (conflict) {
+      const a = await p.context().newPage();
+      await a.goto(p.url());
+      await a.waitForFunction(() => !!window.__game);
+      await a.evaluate(() => {
+        const game = window.__game;
+        game.act('openDesk');
+        game.act('toggleNote', { cell: 0, digit: 9 });
+        game.act('pause');
+      });
+      await a.close();
+      await p.waitForFunction(() => window.notices.some(n => JSON.parse(n.newValue)?.slots[0]?.manualNotes[0] === 256), null, {timeout: 3000});
+    }
+    await t.game('act', 'resume');
+    await t.game('act', 'toggleNote', { cell: 1, digit: 5 });
+    await t.game('act', 'pause');
+    await p.tap('#pause-btn-pressroom');
+    if (conflict) await p.evaluate(() => window.notices.splice(0).reverse().forEach(n => window.dispatchEvent(new StorageEvent('storage', n))));
+    await t.waitIdle();
+    const before = await t.state();
+    t.expect(await p.isVisible('#pressroom-wire-text') && !await p.isVisible('#ui-toast'), 'warning on the page without a duplicate toast');
+    await t.shot('notice-' + choice);
+    if (conflict) {
+      for (const [w,h] of [[863,256],[640,360],[320,568]]) {
+        await pressSetup(t, w, h, 'right');
+        await pressRoute(t, 'conflict-' + choice + w);
+        await p.tap('#set-autocheck', {timeout:2500});
+        await pressTarget(t, '#preview-autocheck-slip button:first-child');
+        await p.keyboard.press('Escape');
+        await p.tap('#btn-close-pressroom');
+        t.equal((await t.state()).screen, 'paused', 'explicit pause with conflict');
+        await p.tap('#pause-btn-pressroom');
+      }
+      await pressSetup(t,863,256,'right');
+      const buttons = p.locator('#pressroom-wire-actions button');
+      t.equal(await buttons.allTextContents(), ['Load Latest','Keep Local'], 'both complete choices');
+      for (const side of ['first','last']) await pressTarget(t, '#pressroom-wire-actions button:' + side + '-child');
+      await buttons.filter({hasText:choice}).tap();
+      await t.waitIdle();
+      const chosen = await t.state();
+      t.equal(chosen.manualNotes.slice(0,2), choice === 'Load Latest' ? [256,0] : [0,16], 'honors decision');
+      if (!chosen.drawerOpen) await p.locator('[data-act=openDrawer][data-arg=pressroom]:visible').first().tap();
+      await p.locator('#tab-settings').scrollIntoViewIfNeeded();
+      await pressTarget(t, '#tab-settings');
+      await p.tap('#btn-close-pressroom');
+    } else {
+      await pressRoute(t, 'blocked');
+      await touchRoute(t, 'blocked');
+      t.equal((await t.state()).elapsedMs, before.elapsedMs, 'offline warning does not charge time');
+    }
+  },
+});
+
+tests.push({
+  name: 'Portrait press, pause confirmation, guidance and result respect physical and gesture insets',
+  viewports: ['mobile'], reducedMotion: true,
+  async run(t) {
+    const p = t.page;
+    for (const android of [true,false]) for (const hand of ['right','left']) {
+      await t.game('backGuard',{android});
+      await t.game('act','setPrefs',{deskHandedness:hand});
+      for (const width of [320,340,356,360,390,412,430]) {
+        const tag = [width,hand,android?'android':'touch'].join('-');
+        await p.setViewportSize({width,height:width===320?568:width<356?640:width<=360?680:width<=390?844:915});
+        await p.evaluate(()=>{
+          for(const [side,n] of Object.entries({left:8,right:0,top:12,bottom:16}))
+            document.documentElement.style.setProperty('--safe-'+side,n+'px');
+          dispatchEvent(new Event('resize'));
+        });
+        await p.waitForFunction(w=>window.__game.layoutMetrics().viewportWidth===w,width);
+        await t.game('newGame', {mode:'classic',tier:'easy',dateKey:'2026-12-12'});
+        await t.game('act','dismissConsult');
+        async function verify(phase) {
+          const data = await p.evaluate(android=>{
+            const errors=[], edges=[], sizes=[];
+            for(const b of document.querySelectorAll('button:not(.grid-cell),a[href],input,select,textarea')) {
+              if(b.closest('[hidden],[inert],.skip-link')||!b.getClientRects().length||getComputedStyle(b).visibility==='hidden')continue;
+              const box = b.getBoundingClientRect();
+              const need=android?(box.width>innerWidth*.6?12:32):0;
+              const size=Math.min(box.width,box.height);
+              const curtain=b.closest('.pause-curtain');
+              if(curtain && curtain.scrollHeight>curtain.clientHeight)b.scrollIntoView({block:'nearest'});
+              const q=b.getBoundingClientRect();
+              const hit=b.contains(document.elementFromPoint(q.x+q.width/2,q.y+q.height/2));
+              edges.push(q.left,innerWidth-q.right); sizes.push(size);
+              if(size<44||q.left<Math.max(need,8)||innerWidth-q.right<need||q.top<12||q.bottom>innerHeight-16||!hit)
+                errors.push([b.id||b.dataset.ctrl,q.x,q.y,q.width,q.height,hit]);
+            }
+            return {errors,count:sizes.length,min:Math.min(...sizes),edge:Math.min(...edges)};
+          },android);
+          t.log(tag,phase,JSON.stringify(data));
+          t.expect(data.count>0 && !data.errors.length,tag+' '+phase+' '+JSON.stringify(data.errors));
+          if(width===320&&android&&hand==='left')await t.shot(tag+'-'+phase);
+        }
+        await p.tap('#btn-pause');
+        await t.waitIdle();
+        await verify('pause');
+        await p.tap('#pause-btn-restart');
+        await verify('confirm');
+        await p.tap('#pause-restart-cancel');
+        await p.tap('#btn-resume');
+        const b=await p.locator('[data-digit="1"]').first().boundingBox();
+        await p.mouse.move(b.x+b.width/2,b.y+b.height/2);
+        await p.mouse.down();
+        await verify('held');
+        await p.mouse.up();
+        await p.tap('[data-ctrl=pencil]');
+        await p.tap('[data-ctrl=hint]');
+        await verify('consult');
+        await t.game('scene','solved');
+        await t.waitIdle();
+        await verify('result');
+      }
+    }
+  }
+});

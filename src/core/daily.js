@@ -139,26 +139,27 @@ export function resolveDailyEdition(dk, mode, tier = null, bankSize = DEFAULT_BA
   };
 }
 
-export function computeDailyStreak(completedKeys, refDk = null) {
-  const ds = new Set(), list = Array.isArray(completedKeys) ? completedKeys : Object.keys(completedKeys || {});
-  for (const dk of list) if (isValidDateKey(dk)) ds.add(dateKeyToUtcDay(dk));
-  if (!ds.size) return { currentStreak: 0, bestStreak: 0, lastCompletedDateKey: null };
-  const days = Array.from(ds).sort((a, b) => a - b);
-  let best = 1, run = 1;
-  for (let i = 1; i < days.length; i++) { run = days[i] - days[i - 1] === 1 ? run + 1 : 1; if (run > best) best = run; }
-  const latest = days[days.length - 1];
-  let currentStreak = run;
-  if (refDk && isValidDateKey(refDk)) {
-    const ref = dateKeyToUtcDay(refDk);
-    if (ref - latest > 1) currentStreak = 0;
-    else if (ref < latest) {
-      let i = days.length - 1;
-      while (i >= 0 && days[i] > ref) i--;
-      if (i < 0 || ref - days[i] > 1) currentStreak = 0;
-      else { let r = 1; while (i > 0 && days[i] - days[i - 1] === 1) { r++; i--; } currentStreak = r; }
-    }
+// A compact ledger contributes one closed interval. Merge dates and intervals
+// in order so even two differently pruned copies count each day exactly once.
+export function computeDailyStreak(completedKeys, refDk = null, prefixes = [], cutoff = -Infinity) {
+  const ranges = prefixes.filter(Boolean).map(pair => pair.map(dateKeyToUtcDay));
+  const ref = isValidDateKey(refDk) ? dateKeyToUtcDay(refDk) : Infinity;
+  for (const key of Array.isArray(completedKeys) ? completedKeys : Object.keys(completedKeys || {})) {
+    if (!isValidDateKey(key)) continue;
+    const day = dateKeyToUtcDay(key);
+    ranges.push([day, day]);
   }
-  return { currentStreak, bestStreak: best, lastCompletedDateKey: utcDayToDateKey(latest) };
+  const result = { currentStreak: 0, bestStreak: 0, lastCompletedDateKey: null };
+  let start, end = -Infinity;
+  for (const [first, last] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (first > end + 1) start = first;
+    end = Math.max(end, last);
+    result.bestStreak = Math.max(result.bestStreak, end - start + 1);
+    if (start <= ref && (ref === Infinity || end >= ref - 1)) result.currentStreak = Math.min(ref, end) - start + 1;
+    if (first < cutoff) result.streakPrefix = [utcDayToDateKey(start), utcDayToDateKey(Math.min(end, cutoff - 1))];
+  }
+  if (ranges.length) result.lastCompletedDateKey = utcDayToDateKey(end);
+  return result;
 }
 
 export function drawFromFreeShuffleBag(bags, mode, tier, bankSize = DEFAULT_BANK_SIZE, rngSeed = 1) {

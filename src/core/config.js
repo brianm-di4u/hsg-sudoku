@@ -47,6 +47,7 @@ export const DAG_LAYERS = deepFreeze({
   'render/motion-fsm.js': 5,
   'render/broadsheet-canvas.js': 5,
   'ui/ui-motion.js': 5,
+  'ui/portal-scores.js': 6,
   'ui/broadsheet-ui.js': 6,
   'main.js': 7,
 });
@@ -225,7 +226,7 @@ export const PALETTES = deepFreeze({
 });
 
 // Dry-matte paper grain, binary smudge, and Night Lamp woodcut <feColorMatrix> parameters (WF-3 Section 2B/2C).
-export const MATERIAL_CONFIG = deepFreeze({
+export const BOARD_MATERIAL = deepFreeze({
   boardGrainAlphaDay: 0.0065,
   hintDimGrainAlphaDay: 0.0,
   boardGrainAlphaNight: 0.008,
@@ -234,14 +235,18 @@ export const MATERIAL_CONFIG = deepFreeze({
   highContrastBoardGrainAlpha: 0.0,
   grainTileSizePx: 256,
   smudgeRadiusRatio: 0.55,
-  smudgeMaxDeltaDay: 0.0702,
-  smudgeMaxLStarNight: 6.43,
   smudgeDecalVariants: 3,
   smudgeDecalSizePx: 64,
   dryToothMinCellPx: 42,
-  dryToothOuterRatio: 0.15,
   rmRefusalDurationMs: 180,
   rmRefusalBarHeightPx: 1.5,
+});
+// Include the audit thresholds and SVG reference matrix only for tooling.
+export const MATERIAL_CONFIG = deepFreeze({
+  ...BOARD_MATERIAL,
+  smudgeMaxDeltaDay: 0.0702,
+  smudgeMaxLStarNight: 6.43,
+  dryToothOuterRatio: 0.15,
   nightWoodcutColorMatrix: [
     0.3917, -1.0370, -0.1047, 0, 0.94,
     -0.3083, -0.3370, -0.1047, 0, 0.91,
@@ -251,6 +256,7 @@ export const MATERIAL_CONFIG = deepFreeze({
 });
 
 // Stage-5 Layer 0-1 atmospheric lighting presets (strictly 0.0% Layer-2 interior board vignette/fold).
+export const VERANDA_MIN_WIDTH = 768;
 export const LIGHTING_PRESETS = deepFreeze({
   daylight: {
     kelvin: 5200,
@@ -259,7 +265,7 @@ export const LIGHTING_PRESETS = deepFreeze({
     layer2FoldAlpha: 0.0,
     sheetNw: '#F5ECD6',
     sheetSe: '#EFE4CD',
-    verandaMinWidthPx: 768,
+    verandaMinWidthPx: VERANDA_MIN_WIDTH,
     maxFoldDelta: 0.025,
   },
   night_lamp: {
@@ -322,7 +328,17 @@ export const DPR_LOD_RULES = deepFreeze({
 });
 
 // Byte, VRAM, latency, and WebAudio limiter ceilings (WF-3 Section 4B, WF-6 Section 4.2 & 5.3, OD-W5-01).
+// Only the live limits are needed during play. Tooling imports the complete budget.
+export const GAME_LIMITS = deepFreeze({
+  maxFullBoardBuffers: 2,
+  audioLimiterCeiling: 0.851,
+  audioLimiterLinearKnee: 0.70,
+  houseSweepCooldownMs: 1500,
+  undoStackLimit: 200,
+  initialArtIdleCapMs: 1500,
+});
 export const BUDGETS = deepFreeze({
+  ...GAME_LIMITS,
   indexHtmlSoftBytes: 650 * 1024,
   indexHtmlHardBytes: 750 * 1024,
   indexHtmlGzipHardBytes: 210 * 1024,
@@ -330,7 +346,6 @@ export const BUDGETS = deepFreeze({
   fontWoff2HardBytes: 35 * 1024,
   fontCssHardBytes: 200 * 1024,
   seedsPackedHardBytes: 32 * 1024,
-  maxFullBoardBuffers: 2,
   maxActiveDrawCalls: 45,
   targetPeakDrawCalls: 35,
   vramMobile360Bytes: Math.round(10.5 * 1024 * 1024),
@@ -340,16 +355,11 @@ export const BUDGETS = deepFreeze({
   frameBudgetMs: 16.67,
   hintLatencyP95Ms: 8.0,
   hintLatencyMaxMs: 16.0,
-  audioLimiterCeiling: 0.851,
-  audioLimiterLinearKnee: 0.70,
   audioPeakGate: 0.95,
   defaultSfxVolume: 0.75,
   defaultMusicVolume: 0.40,
   defaultMusicEnabled: false,
   defaultSfxEnabled: true,
-  houseSweepCooldownMs: 1500,
-  undoStackLimit: 200,
-  initialArtIdleCapMs: 1500,
 });
 
 // Canonical default preferences (WF-6 Section 2.7 + ratified OWNER-DECISIONS.json).

@@ -1,5 +1,5 @@
 // Layer 2: Core Sudoku & Thermal Vein state.
-import { BUDGETS } from './config.js';
+import { GAME_LIMITS } from './config.js';
 import {
   CELL_BOX, CELL_COL, CELL_COUNT, CELL_ROW, CLASSIC_HOUSE_COUNT, HOUSES,
   IS_VEIN_CELL, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC,
@@ -15,11 +15,11 @@ import {
   INTRO_ALPHA_SEED_ID, decodeBankSeed, decodeIntroAlphaSeed, getSeedCount,
 } from '../data/seeds-packed.js';
 import {
-  computeDailyStreak, drawFromFreeShuffleBag, formatDateShort, getFeaturedTierForDate,
+  drawFromFreeShuffleBag, formatDateShort, getFeaturedTierForDate,
   getFreeTransformSeed, getLocalDateKey, isStaleDateKey, makeFreeInstanceId,
   normalizeMode, normalizeTier, resolveDailyEdition,
 } from './daily.js';
-import { createSaveManager, decodeCleanSnapshot, encodeCleanSnapshot } from './save.js';
+import { claimFree, createSaveManager, decodeCleanSnapshot, encodeCleanSnapshot, syncStreak } from './save.js';
 
 const N = CELL_COUNT, CH = CLASSIC_HOUSE_COUNT, TH = TOTAL_HOUSE_COUNT, VH = VEIN_HOUSE_INDEX;
 const M = ALL_DIGITS_MASK, B = DIGIT_BIT, MA = M_ALPHA_CELLS_SORTED, RC = CELL_ROW, CC = CELL_COL, BC = CELL_BOX;
@@ -149,9 +149,10 @@ export function computeDominoFlowActive(emptyCells, visibleConflictCount, pureNe
   return Boolean(!pureNewsprint && !relaxedTouched && visibleConflictCount === 0 && emptyCells > 0 && emptyCells <= 18);
 }
 
-const snapOf = (s) => encodeCleanSnapshot({
-  grid: s.grid, manualNotes: s.manualNotes, hintEliminatedMask: s.hintEliminatedMask, smudges: s.smudges, moveCount: s.moveCount,
-});
+function restoreSnapshot(slot, snapshot) {
+  for (const field of ['grid', 'manualNotes', 'hintEliminatedMask', 'smudges']) slot[field] = Array.from(snapshot[field]);
+  slot.moveCount = snapshot.moveCount;
+}
 
 const applyList = (arr, list, isRedo, clearErr = null) => {
   for (let i = 0; i < list.length; i++) {
@@ -168,7 +169,7 @@ export function createGameState(options = {}) {
   const todayKey = () => overrideDateKey || getLocalDateKey(nowFn());
 
   const saveManager = createSaveManager({
-    storage: options.storage, tabId: options.tabId, nowFn,
+    storage: options.storage, tabId: options.tabId, nowFn, materialize: materializePuzzle,
     onForwardSchema: options.onForwardSchema, onTabConflict: options.onTabConflict,
   });
 
@@ -180,7 +181,7 @@ export function createGameState(options = {}) {
     screen: 'cover', selectedCell: -1, selectionSource: 'auto', pencilMode: false, digitFirstLocked: 0,
     paused: false, drawerOpen: null, drawerAutoPaused: false, pendingConfirmation: null, pendingActionPayload: null,
     consultDock: { ...IDLE_DOCK }, activeHint: null, proofreadErrors: new Uint8Array(N),
-    lastCompletion: null, lastEvents: [], timerRunning: false, timerAnchorMs: 0,
+    lastEvents: [], timerRunning: false, timerAnchorMs: 0,
   };
 
   const getActiveSlotIndex = () => save.activeSlotIndex;
@@ -205,12 +206,18 @@ export function createGameState(options = {}) {
     for (const id of Object.keys(save.attemptFlags)) if (id.startsWith('free:') && !act.has(id)) delete save.attemptFlags[id];
   }
 
+  // Imported history and clean snapshots may predate the fixed-clue guard.
+  function restorePrint(s, givens) {
+    for (let i = 0; i < N; i++) if (givens[i]) s.grid[i] = givens[i];
+  }
+
   function ensureRt(si) {
     const s = save.slots[si];
     if (!s) { rtCache[si] = null; return null; }
     const c = rtCache[si];
     if (c && c.puzzleInstanceId === s.puzzleInstanceId) return c;
     const mat = materializePuzzle(s);
+    restorePrint(s, mat.givens);
     rtCache[si] = { puzzleInstanceId: s.puzzleInstanceId, givens: mat.givens, solution: mat.solution };
     return rtCache[si];
   }
@@ -230,7 +237,7 @@ export function createGameState(options = {}) {
       const v = s.grid[i] | 0;
       if (v ? v !== sol[i] : (s.hintEliminatedMask[i] & B[sol[i]])) return;
     }
-    s.lastCleanBoardSnapshot = snapOf(s);
+    s.lastCleanBoardSnapshot = encodeCleanSnapshot(s);
   }
 
   function getFlag(id) {
@@ -247,7 +254,13 @@ export function createGameState(options = {}) {
     f.updatedAt = nowFn();
   }
 
-  function syncAutoCheckErrors(s = getActiveSlot(), si = save.activeSlotIndex, { markIfActive = false, clearWhenOff = false } = {}) {
+  // A comparison belongs on the proof even when it needs no correction.
+  function compareEntry(s, i, sol) {
+    s.boxEvents[BC[i]] = 2;
+    return (ui.proofreadErrors[i] = Number(s.grid[i] !== sol[i]));
+  }
+
+  function syncAutoCheckErrors(s = getActiveSlot(), si = save.activeSlotIndex, { clearWhenOff = false } = {}) {
     const rules = getActiveRules(s);
     if (!rules.autoCheck || rules.pureNewsprint) {
       if (clearWhenOff) {
@@ -264,8 +277,9 @@ export function createGameState(options = {}) {
     for (let i = 0; i < N; i++) if (!rt.givens[i] && (s.grid[i] | 0)) { hasDigit = true; break; }
     if (!hasDigit) return false;
     const sol = readSol(si, 'auto_check');
-    if (markIfActive) { markAssisted(s); s.autoCheckUsed = true; }
-    for (let i = 0; i < N; i++) if (!rt.givens[i] && (s.grid[i] | 0) && s.grid[i] !== sol[i]) { ui.proofreadErrors[i] = 1; s.boxEvents[BC[i]] = 2; s.autoCheckUsed = true; }
+    markAssisted(s);
+    s.autoCheckUsed = true;
+    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i]) compareEntry(s, i, sol);
     return true;
   }
 
@@ -288,7 +302,7 @@ export function createGameState(options = {}) {
     for (let i = 0; i < N; i++) if (!s.grid[i]) emp++;
     if (allowSweeps && !isPure) {
       for (let h = 0; h < hCnt; h++) {
-        if (!pre.preC[h] && isHouseVisiblyComplete(s.grid, h, cf.cells) && now - sweepLast[h] >= BUDGETS.houseSweepCooldownMs) {
+        if (!pre.preC[h] && isHouseVisiblyComplete(s.grid, h, cf.cells) && now - sweepLast[h] >= GAME_LIMITS.houseSweepCooldownMs) {
           sweepLast[h] = now;
           events.push({ type: h === VH ? 'vein_sweep' : 'house_sweep', houseIndex: h, houseId: HOUSES[h].id, label: HOUSES[h].label, timestampMs: now });
         }
@@ -342,12 +356,11 @@ export function createGameState(options = {}) {
     return { ok: false, needsConfirmation: true, confirmation };
   }
 
-  function resetUi(clearComp = false, clearErr = true) {
+  function resetUi(clearErr = true) {
     ui.paused = false; ui.drawerAutoPaused = false;
     ui.pendingConfirmation = null; ui.pendingActionPayload = null;
     ui.consultDock = { ...IDLE_DOCK }; ui.activeHint = null;
     if (clearErr) ui.proofreadErrors.fill(0);
-    if (clearComp) ui.lastCompletion = null;
     ui.lastEvents = [];
     sweepLast.fill(-Infinity);
   }
@@ -358,6 +371,10 @@ export function createGameState(options = {}) {
     const givens = ensureRt(save.activeSlotIndex)?.givens || null;
     const cf = visConflicts(s.grid, s.mode);
     const pick = (cell, kind) => { ui.selectedCell = cell; ui.selectionSource = 'user'; return { ok: true, cell, kind }; };
+    const group = ui.activeHint?.hint;
+    if (group?.stage0Kind === 'contradiction_duplicate') {
+      for (const i of group.cells) if (cf.cells[i] && !givens?.[i] && s.grid[i] === group.digit) return pick(i, 'duplicate');
+    }
     let fb = -1;
     for (let i = 0; i < N; i++) if (cf.cells[i]) {
       if (!givens || !(givens[i] | 0)) return pick(i, 'duplicate');
@@ -372,19 +389,7 @@ export function createGameState(options = {}) {
   }
 
   function syncLiveStreaks() {
-    const ref = todayKey();
-    for (const k of ['classic', 'vein']) {
-      const l = save.ledgers[k];
-      if (!l) continue;
-      const dates = new Set(Object.keys(l.dailyCompleted || {}));
-      for (const lk of Object.keys(l.dailyFirstFinishLock || {})) {
-        const dk = lk.split('|')[0];
-        if (dk) dates.add(dk);
-      }
-      const st = computeDailyStreak(Array.from(dates), ref);
-      l.currentStreak = st.currentStreak;
-      if (st.lastCompletedDateKey && !l.lastCompletedDateKey) l.lastCompletedDateKey = st.lastCompletedDateKey;
-    }
+    for (const ledger of Object.values(save.ledgers)) syncStreak(ledger, todayKey());
   }
 
   function syncRig() {
@@ -413,66 +418,92 @@ export function createGameState(options = {}) {
   const stopTimer = () => { flushWallClockTimer(); ui.timerRunning = false; };
   const armOrFlush = (s) => { if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); } else flushWallClockTimer(); };
 
+  // Only the actual winning tab holds this object. Neither a saved seal nor
+  // a mounted solved scene can reconstruct it. Draft provenance survives reload.
+  const earned = new WeakMap();
+  function getEarnedTime() {
+    const slot = getActiveSlot(), result = earned.get(slot);
+    if (!result || ui.screen !== 'solved' || !slot.solved || slot.restarted || slot.practiceReplay) return;
+    if (result.dateKey) {
+      const lock = save.ledgers[result.mode].dailyFirstFinishLock[result.dateKey + '|' + result.tier];
+      if (lock?.completedAt !== result.completedAt || lock.elapsedMs !== result.elapsedMs) return;
+    }
+    return result;
+  }
+
+  function recordInput(slot) {
+    if (slot && options.testInput?.()) getFlag(slot.puzzleInstanceId).testInput = true;
+  }
+
+  let pendingFinish;
   function persistNow() {
+    if (pendingFinish) return { saved: false, reason: 'finishing' };
+    if (!getActiveSlot()?.solved) recordInput(getActiveSlot());
     flushWallClockTimer();
     const res = saveManager.saveNow(save, { referenceDateKey: todayKey() });
-    if (res?.doc) save = res.doc;
+    // A failed conflict resolution must not replace the live document.
+    if (res?.saved) save = res.doc;
     return res;
   }
 
-  function hasDraft(si) {
+  function hasDraft(si, progress) {
     const s = save.slots[si];
     if (!s || s.solved) return false;
-    const p = countProg(s, ensureRt(si)?.givens);
-    return p.placedCount > 0 || p.notesCount > 0;
+    const p = progress || countProg(s, ensureRt(si)?.givens);
+    return Boolean(s.firstMoveArmed || s.elapsedMs || s.moveCount || s.undoStack.length || s.redoStack.length ||
+      p.placedCount || p.notesCount || s.hintsUsed || s.nudgesUsed || s.proofreadCount || s.autoCheckUsed);
   }
 
   function markAbandoned(si) {
+    if (!hasDraft(si)) return;
     const s = save.slots[si];
-    if (!s) return;
-    const p = countProg(s, ensureRt(si)?.givens);
-    if (!(s.firstMoveArmed || p.placedCount || p.notesCount || s.hintsUsed || s.nudgesUsed || s.proofreadCount)) return;
     const f = getFlag(s.puzzleInstanceId);
-    if (!s.solved) f.everRestarted = true;
+    f.everRestarted = true;
     if (!s.cleanInkEligible || s.hintsUsed || s.nudgesUsed || s.proofreadCount) f.everAssisted = true;
     f.updatedAt = nowFn();
   }
 
   function makeFreshSlot({ puzzleInstanceId, seedIdx, transformSeed: xSeed, mode, tier, dateKey, isIntroSeed }) {
     const mat = materializePuzzle({ mode, tier, seedIdx, transformSeed: xSeed, isIntroSeed });
-    const f = save.attemptFlags[puzzleInstanceId];
-    const everR = Boolean(f?.everRestarted), everA = Boolean(f?.everAssisted), clean = !everR && !everA, rules = defaultRules();
-    const grid = Array.from(mat.givens);
     const slot = {
       puzzleInstanceId, seedIdx, transformSeed: xSeed >>> 0, mode: normalizeMode(mode), tier: normalizeTier(tier),
-      dateKey: dateKey || null, isIntroSeed: Boolean(isIntroSeed),
-      grid, manualNotes: z81(), hintEliminatedMask: z81(), smudges: z81(),
+      dateKey: dateKey || null, isIntroSeed: Boolean(isIntroSeed), playerIssue: !options.testInput?.(),
+    };
+    initializeAttempt(slot, mat.givens);
+    return { slot, runtime: { puzzleInstanceId, givens: mat.givens, solution: mat.solution } };
+  }
+
+  function initializeAttempt(slot, givens) {
+    const f = save.attemptFlags[slot.puzzleInstanceId], rules = defaultRules();
+    const everR = Boolean(f?.everRestarted), clean = !everR && !f?.everAssisted;
+    Object.assign(slot, {
+      grid: Array.from(givens), manualNotes: z81(), hintEliminatedMask: z81(), smudges: z81(),
       undoStack: [], redoStack: [], lastCleanBoardSnapshot: null,
       elapsedMs: 0, firstMoveArmed: false, cleanInkEligible: clean,
       pureNewsprintEligible: rules.pureNewsprint && clean,
       relaxedTouched: rules.relaxed, restarted: everR, rules, autoCheckUsed: false,
       hintsUsed: 0, nudgesUsed: 0, proofreadCount: 0, boxEvents: new Array(9).fill(0),
       solved: false, practiceReplay: false, newlyUnlockedClippingId: null, moveCount: 0, updatedAt: nowFn(),
-    };
-    slot.lastCleanBoardSnapshot = snapOf(slot);
-    return { slot, runtime: { puzzleInstanceId, givens: mat.givens, solution: mat.solution } };
+    });
+    slot.lastCleanBoardSnapshot = encodeCleanSnapshot(slot);
   }
 
   function buildOverwriteConf(si, req) {
     const ex = save.slots[si], prog = countProg(ex, ensureRt(si)?.givens), today = todayKey();
     const stale = Boolean(ex.dateKey && isStaleDateKey(ex.dateKey, today));
     const exT = TIER_DISP[ex.tier] || ex.tier, reqT = TIER_DISP[req.tier] || req.tier;
+    const modeName = s => s.mode === 'vein' ? 'Thermal Vein' : 'Classic';
     let message, keepLabel, confirmLabel;
     if (stale) {
       const oS = formatDateShort(ex.dateKey), nS = formatDateShort(req.dateKey || today);
-      message = `Start Today's ${nS} Edition and replace your unfinished ${oS} draft (${prog.filledCount}/81)?`;
+      message = `Start ${nS} ${modeName(req)} ${reqT} and replace your unfinished ${oS} ${exT} draft (${prog.filledCount}/81)?`;
       keepLabel = `Keep ${oS}`; confirmLabel = `Start ${nS}`;
     } else if (si === SLOT_CLASSIC_DAILY || si === SLOT_VEIN_DAILY) {
-      message = `Replace unfinished Today's ${exT} draft (${prog.filledCount}/81) with Today's ${reqT}?`;
+      message = `Replace today's unfinished ${modeName(ex)} ${exT} draft (${prog.filledCount}/81) with Today's ${reqT}?`;
       keepLabel = `Keep ${exT}`; confirmLabel = `Start ${reqT}`;
     } else {
-      const exN = ex.isIntroSeed ? 'Alpha Fault Primer' : `Free ${exT}`;
-      const tgN = req.kind === 'intro' ? 'Alpha Fault Primer' : `Free ${reqT}`;
+      const exN = ex.isIntroSeed ? 'Alpha Fault Primer' : `Free ${modeName(ex)} ${exT}`;
+      const tgN = req.kind === 'intro' ? 'Alpha Fault Primer' : `Free ${modeName(req)} ${reqT}`;
       message = `Replace unfinished ${exN} draft (${prog.filledCount}/81) with ${tgN}?`;
       keepLabel = `Keep ${exN}`; confirmLabel = `Start ${tgN}`;
     }
@@ -483,7 +514,7 @@ export function createGameState(options = {}) {
         isIntroSeed: ex.isIntroSeed, filledCount: prog.filledCount, placedCount: prog.placedCount,
         notesCount: prog.notesCount, isStaleDate: stale,
       },
-      requested: { ...req }, message, keepLabel, confirmLabel,
+      requested: { ...req }, message: message + ' Replacing clears its time and history. Returning counts as a restart.', keepLabel, confirmLabel,
     };
   }
 
@@ -495,7 +526,7 @@ export function createGameState(options = {}) {
     save.activeSlotIndex = si;
     if (opts.pruneFreeFlags) pruneSupersededFreeFlags();
     ui.screen = opts.screen || 'desk';
-    resetUi(true, true);
+    resetUi();
     if (fresh.slot.isIntroSeed) { ui.selectedCell = M_ALPHA_CENTER_CELL; ui.selectionSource = 'auto'; }
     syncRig();
     startTimer();
@@ -536,7 +567,7 @@ export function createGameState(options = {}) {
     }
     return mountSlot(si, makeFreshSlot({
       puzzleInstanceId: INTRO_ALPHA_SEED_ID, seedIdx: 512, transformSeed: 0, mode: 'vein', tier: 'easy', dateKey: null, isIntroSeed: true,
-    }), { pruneFreeFlags: true });
+    })); // Retain the last Free attempt's flags until the next Free issue.
   }
 
   function switchToSlot(si) {
@@ -545,9 +576,9 @@ export function createGameState(options = {}) {
     save.activeSlotIndex = si;
     ensureRt(si);
     ui.screen = save.slots[si].solved ? 'solved' : 'desk';
-    resetUi(false, false);
+    resetUi(false);
     syncRig();
-    syncAutoCheckErrors(save.slots[si], si, { markIfActive: true, clearWhenOff: true });
+    syncAutoCheckErrors(save.slots[si], si, { clearWhenOff: true });
     startTimer();
     persistNow();
     return { ok: true, slotIndex: si, slot: save.slots[si] };
@@ -569,19 +600,11 @@ export function createGameState(options = {}) {
     if (!s.cleanInkEligible || s.hintsUsed || s.nudgesUsed || s.proofreadCount) f.everAssisted = true;
     f.updatedAt = nowFn();
 
-    const rules = defaultRules();
-    s.grid = Array.from(rt.givens);
-    s.manualNotes = z81(); s.hintEliminatedMask = z81(); s.smudges = z81();
-    s.undoStack = []; s.redoStack = [];
-    s.elapsedMs = 0; s.firstMoveArmed = false; s.cleanInkEligible = false; s.pureNewsprintEligible = false;
-    s.rules = rules; s.autoCheckUsed = false; s.relaxedTouched = rules.relaxed;
-    s.restarted = true; s.hintsUsed = 0; s.nudgesUsed = 0; s.proofreadCount = 0;
-    s.boxEvents = new Array(9).fill(0); s.solved = false; s.practiceReplay = false;
-    s.newlyUnlockedClippingId = null; s.moveCount = 0; s.updatedAt = nowFn();
-    s.lastCleanBoardSnapshot = snapOf(s);
+    earned.delete(s);
+    initializeAttempt(s, rt.givens);
 
     ui.screen = 'desk';
-    resetUi(true, true);
+    resetUi();
     syncRig();
     startTimer();
     persistNow();
@@ -617,17 +640,52 @@ export function createGameState(options = {}) {
 
   function pushUndo(s, frame) {
     s.undoStack.push(frame);
-    if (s.undoStack.length > BUDGETS.undoStackLimit) s.undoStack.splice(0, s.undoStack.length - BUDGETS.undoStackLimit);
+    if (s.undoStack.length > GAME_LIMITS.undoStackLimit) s.undoStack.splice(0, s.undoStack.length - GAME_LIMITS.undoStackLimit);
     s.redoStack = [];
   }
 
-  function finalizeCompletion(s) {
+  function finalizeCompletion(s, direct = false) {
     stopTimer();
     const now = nowFn();
+    recordInput(s);
     s.solved = true; s.updatedAt = now;
     ui.screen = 'solved'; ui.consultDock = { ...IDLE_DOCK }; ui.activeHint = null; ui.proofreadErrors.fill(0);
     cancelPendingAction();
 
+    function commit() {
+      if (getActiveSlot() !== s || !s.solved) return null;
+      let receipt;
+      const result = saveManager.saveNow(save, { referenceDateKey: todayKey(), finish(doc) {
+        save = doc;
+        return receipt = award(s, now, !direct);
+      } });
+      if (!result.saved) earned.delete(s);
+      return receipt || award(s, now); // unavailable or read-only storage
+    }
+    // Stop time and lock edits synchronously. Publish only after the last
+    // shared claim has committed. A remote clear invalidates the queued slot.
+    if (!direct && !saveManager.getStatus().saveReadOnly) {
+      try {
+        const locks = options.locks || globalThis.window?.navigator?.locks;
+        if (locks) {
+          pendingFinish = s;
+          let started = false;
+          const finish = () => {
+            started = true;
+            pendingFinish = null;
+            return commit();
+          };
+          return locks.request('hsg-sudoku:finish', finish).catch(error => {
+            if (started) throw error;
+            return finish();
+          });
+        }
+      } catch { pendingFinish = null; } // locked-down origin
+    }
+    return commit();
+  }
+
+  function award(s, now, verified = false) {
     const rules = getActiveRules(s);
     const f = getFlag(s.puzzleInstanceId);
     const everR = Boolean(f.everRestarted || s.restarted);
@@ -640,7 +698,12 @@ export function createGameState(options = {}) {
     const totBefore = save.ledgers.classic.totalSolves + save.ledgers.vein.totalSolves;
     const veinBefore = save.ledgers.vein.veinSolves;
     const lockKey = isDaily ? `${s.dateKey}|${s.tier}` : null;
-    const practiceReplay = Boolean((lockKey && ledger.dailyFirstFinishLock[lockKey]) || f.everSolved);
+    const repeatFree = !isDaily && !s.isIntroSeed && !claimFree(save, s.puzzleInstanceId);
+    const practiceReplay = Boolean((lockKey && (ledger.dailyFirstFinishLock[lockKey] || ledger.dailyCompleted[s.dateKey]?.[s.tier])) ||
+      repeatFree || f.everSolved || save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId));
+    s.cleanInkEligible = cleanInk;
+    s.pureNewsprintEligible = pureNewsprint;
+    s.restarted = everR; s.relaxedTouched = relaxed;
 
     if (!practiceReplay) {
       ledger.totalSolves += 1;
@@ -649,6 +712,11 @@ export function createGameState(options = {}) {
       if (cleanInk) ledger.cleanInkSolves += 1;
       if (pureNewsprint) ledger.pureNewsprintSolves += 1;
       if (cleanInk && !relaxed && !everR && !s.isIntroSeed && s.elapsedMs > 0) {
+        if (verified && s.playerIssue && !f.testInput && Number.isInteger(s.elapsedMs)
+            && s.elapsedMs >= 1000 && s.elapsedMs <= 86400000) {
+          earned.set(s, Object.freeze({ mode:s.mode, tier:s.tier, dateKey:s.dateKey,
+            elapsedMs:s.elapsedMs, pureNewsprint, completedAt:now }));
+        }
         const pb = ledger.bestTimesMs[s.tier];
         if (pb === null || s.elapsedMs < pb) ledger.bestTimesMs[s.tier] = s.elapsedMs;
       }
@@ -660,17 +728,13 @@ export function createGameState(options = {}) {
         };
         ledger.dailyFirstFinishLock[lockKey] = rec;
         (ledger.dailyCompleted[s.dateKey] ||= {})[s.tier] = rec;
-        const st = computeDailyStreak(Object.keys(ledger.dailyCompleted), todayKey());
-        ledger.currentStreak = st.currentStreak;
-        ledger.bestStreak = Math.max(ledger.bestStreak, st.bestStreak);
-        ledger.lastCompletedDateKey = st.lastCompletedDateKey;
       }
     }
     f.everSolved = true; f.updatedAt = now;
     syncLiveStreaks();
 
     let clip = null;
-    if (!f.clippingClaimed && !save.clippings.claimedInstanceIds.includes(s.puzzleInstanceId)) {
+    if (!practiceReplay && !f.clippingClaimed) {
       clip = pickNextClippingId(save.clippings.unlocked, { mode: s.mode, totalSolvesBefore: totBefore, veinSolvesBefore: veinBefore });
       f.clippingClaimed = true; f.updatedAt = now;
       if (clip !== null) {
@@ -682,6 +746,14 @@ export function createGameState(options = {}) {
     }
     s.practiceReplay = practiceReplay; s.newlyUnlockedClippingId = clip;
 
+    return receiptFor(s);
+  }
+
+  // The offline receipt is reproducible from a settled slot. The public
+  // score capability remains private to the original winning attempt.
+  function receiptFor(s) {
+    const { practiceReplay, restarted: everR, cleanInkEligible: cleanInk,
+      pureNewsprintEligible: pureNewsprint, relaxedTouched: relaxed, newlyUnlockedClippingId: clip } = s;
     const badges = [];
     if (practiceReplay) badges.push('Practice Replay');
     if (everR) badges.push('Restarted Edition');
@@ -689,11 +761,11 @@ export function createGameState(options = {}) {
     if (cleanInk) badges.push('Clean Ink');
     if (pureNewsprint) badges.push('Pure Newsprint');
 
-    return (ui.lastCompletion = {
+    return Object.freeze({
       puzzleInstanceId: s.puzzleInstanceId, mode: s.mode, tier: s.tier, dateKey: s.dateKey,
       elapsedMs: relaxed ? null : s.elapsedMs, cleanInk, pureNewsprint, relaxed, restarted: everR, practiceReplay,
-      hintsUsed: s.hintsUsed, nudgesUsed: s.nudgesUsed, proofreadCount: s.proofreadCount, autoCheckUsed: Boolean(s.autoCheckUsed), badges,
-      newlyUnlockedClipping: clip, newlyUnlockedClippingId: clip, boxEvents: s.boxEvents.slice(),
+      hintsUsed: s.hintsUsed, nudgesUsed: s.nudgesUsed, proofreadCount: s.proofreadCount, autoCheckUsed: Boolean(s.autoCheckUsed), badges: Object.freeze(badges),
+      newlyUnlockedClipping: clip, newlyUnlockedClippingId: clip, boxEvents: Object.freeze(s.boxEvents.slice()),
     });
   }
 
@@ -721,11 +793,11 @@ export function createGameState(options = {}) {
       const sol = readSol(save.activeSlotIndex, 'auto_check');
       markAssisted(s);
       s.autoCheckUsed = true;
-      if (digit !== sol[cell]) { ui.proofreadErrors[cell] = 1; s.boxEvents[BC[cell]] = 2; }
+      compareEntry(s, cell, sol);
     }
     refreshClean(s);
     const post = evalPost(s, pre, true);
-    persistNow();
+    if (!post.completion) persistNow();
     return { ok: true, cell, prev, next: digit, completion: post.completion, conflicts: post.conflicts.count, events: post.events, consultDock: ui.consultDock };
   }
 
@@ -799,7 +871,26 @@ export function createGameState(options = {}) {
     return { ok: true, noop: true };
   }
 
-  function requestHint({ confirmed = false } = {}) {
+  // The player asks first. Keep the original pending keys for focus, Escape
+  // and cancellation on a board change, regardless of which seals are at stake.
+  function offerHelp(s, check, stale = false) {
+    const pure = s.pureNewsprintEligible && getActiveRules(s).pureNewsprint;
+    const cost = isSlotRelaxed(s) ? '' : ' No timed best or ranking.';
+    const message = check
+      ? (pure ? 'Editorial Proofread compares against the solution key and forfeits Clean Ink & Pure Newsprint seals.'
+        : 'Check against the key? Even a correct sheet loses Clean Ink.')
+      : (pure ? (stale ? 'Inspect stale notes? This waives Pure Newsprint & Clean Ink.'
+        : 'Use a Smart Hint? This waives your Pure Newsprint & Clean Ink honor seals for this edition.')
+        : 'Use a Smart Hint? A nudge costs Clean Ink. Visible clashes are free.');
+    return setPending({
+      kind: check ? 'proofread_pure_newsprint' : 'hint_pure_newsprint',
+      message: message + cost, keepLabel: pure && !check ? 'Keep Pure' : 'Keep Solving',
+      confirmLabel: check ? 'Check Board Now' : stale ? 'Inspect Squares' : 'Show Hint',
+      cancelLabel: 'Keep Solving',
+    }, check ? 'proofreadBoard' : 'requestHint', {});
+  }
+
+  function requestHint({ confirmed = false, preview = false } = {}) {
     const s = getActiveSlot();
     if (!s || s.solved) return { ok: false, reason: 'inactive' };
     flushWallClockTimer();
@@ -811,21 +902,12 @@ export function createGameState(options = {}) {
     const isPureStale = hint.kind === 'stage0' && hint.stage0Kind === 'stale_notes' && isPure;
     if (hint.kind === 'stage0' && !isPureStale) {
       cancelPendingAction(DESK_PENDING_KINDS);
-      ui.activeHint = { stage: 0, hint, countedExplain: false };
+      ui.activeHint = { slot: s, revision: hintRevision(s), stage: 0, hint, countedExplain: false };
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint, suggestProofread: hint.stage0Kind === 'no_logical_step' };
       return { ok: true, stage: 0, cleanInkSafe: true, hint };
     }
-    if (isPure && s.pureNewsprintEligible && s.nudgesUsed === 0 && s.hintsUsed === 0 && !confirmed) {
-      ui.activeHint = null;
-      if (ui.consultDock?.kind === 'HINT_A') ui.consultDock = { ...IDLE_DOCK };
-      return setPending({
-        kind: 'hint_pure_newsprint',
-        message: isPureStale
-          ? 'Out-of-date pencil notes affect the next deduction — review your notes manually, or confirm to inspect the squares (waives Pure Newsprint & Clean Ink seals).'
-          : 'Use a Smart Hint? This waives your Pure Newsprint & Clean Ink honor seals for this edition.',
-        keepLabel: 'Keep Pure',
-        confirmLabel: isPureStale ? 'Inspect Squares' : 'Show Hint',
-      }, 'requestHint', { confirmed: true });
+    if (!confirmed && s.cleanInkEligible && (preview || (isPure && s.pureNewsprintEligible))) {
+      return offerHelp(s, false, isPureStale);
     }
     cancelPendingAction(DESK_PENDING_KINDS);
     if (!s.firstMoveArmed) { s.firstMoveArmed = true; startTimer(); }
@@ -834,21 +916,31 @@ export function createGameState(options = {}) {
     if (isPureStale) {
       for (const c of (hint.cells || [])) if (c >= 0 && c < N) s.boxEvents[BC[c]] = 2;
       const out = { ...hint, cleanInkSafe: false };
-      ui.activeHint = { stage: 0, hint: out, countedExplain: false };
+      ui.activeHint = { slot: s, revision: hintRevision(s), stage: 0, hint: out, countedExplain: false };
       ui.consultDock = { kind: 'HINT_A', stage: 0, hint: out, suggestProofread: false };
       persistNow();
       return { ok: true, stage: 0, cleanInkSafe: false, hint: out };
     }
     markNudgeBox(s, hint);
-    ui.activeHint = { stage: 1, hint, countedExplain: false };
+    ui.activeHint = { slot: s, revision: hintRevision(s), stage: 1, hint, countedExplain: false };
     ui.consultDock = { kind: 'HINT_A', stage: 1, hint };
     persistNow();
     return { ok: true, stage: 1, cleanInkSafe: false, hint };
   }
 
+  const hintRevision = s => JSON.stringify([s.puzzleInstanceId, s.moveCount, s.grid, s.manualNotes,
+    s.hintEliminatedMask, getActiveRules(s).pureNewsprint]);
+
+  function currentHint(s) {
+    const step = ui.activeHint;
+    if (step && step.slot === s && step.revision === hintRevision(s)) return true;
+    if (step) clearConsult();
+    return false;
+  }
+
   function advanceHintToExplain() {
     const s = getActiveSlot();
-    if (!s || s.solved || !ui.activeHint || ui.activeHint.stage < 1) return { ok: false, reason: 'no_nudge_active' };
+    if (!s || s.solved || !currentHint(s) || ui.activeHint.stage < 1) return { ok: false, reason: 'no_nudge_active' };
     flushWallClockTimer();
     const { hint } = ui.activeHint;
     ui.activeHint.stage = 2;
@@ -863,13 +955,14 @@ export function createGameState(options = {}) {
 
   function applyActiveHint() {
     const s = getActiveSlot();
-    if (!s || s.solved || !ui.activeHint) return { ok: false, reason: 'no_active_hint' };
+    if (!s || s.solved || !currentHint(s)) return { ok: false, reason: 'no_active_hint' };
     const { hint } = ui.activeHint;
     if (hint.kind === 'stage0' && hint.stage0Kind !== 'stale_notes') return { ok: false, reason: 'not_applicable' };
     flushWallClockTimer();
     const isPure = getActiveRules(s).pureNewsprint;
     const pre = capturePre(s), prevBox = s.boxEvents.slice();
     const delta = applyHintStep({
+      givens: ensureRt(save.activeSlotIndex).givens,
       grid: s.grid, manualNotes: s.manualNotes, hintEliminatedMask: s.hintEliminatedMask, hint, pureNewsprint: isPure,
     });
     if (!delta.applied) return { ok: false, reason: 'noop' };
@@ -899,7 +992,7 @@ export function createGameState(options = {}) {
     refreshClean(s);
     syncAutoCheckErrors(s, save.activeSlotIndex);
     const post = evalPost(s, pre, delta.gridChanges.length > 0);
-    persistNow();
+    if (!post.completion) persistNow();
     return { ok: true, delta, assisted, targetNotesWereEmpty: Boolean(delta.targetNotesWereEmpty), completion: post.completion, events: post.events };
   }
 
@@ -914,15 +1007,11 @@ export function createGameState(options = {}) {
     return s.moveCount > dec.moveCount ? Math.max(1, diff) : diff;
   }
 
-  function proofreadBoard({ confirmed = false } = {}) {
+  function proofreadBoard({ confirmed = false, preview = false } = {}) {
     const s = getActiveSlot();
     if (!s || s.solved) return { ok: false, reason: 'inactive' };
-    if (getActiveRules(s).pureNewsprint && s.pureNewsprintEligible && s.proofreadCount === 0 && !confirmed) {
-      return setPending({
-        kind: 'proofread_pure_newsprint',
-        message: 'Editorial Proofread compares against the solution key and forfeits Clean Ink & Pure Newsprint seals.',
-        confirmLabel: 'Check Board Now', cancelLabel: 'Keep Solving',
-      }, 'proofreadBoard', {});
+    if (!confirmed && s.cleanInkEligible && (preview || (getActiveRules(s).pureNewsprint && s.pureNewsprintEligible))) {
+      return offerHelp(s, true);
     }
     cancelPendingAction(DESK_PENDING_KINDS);
     armOrFlush(s);
@@ -931,9 +1020,7 @@ export function createGameState(options = {}) {
     s.proofreadCount += 1; s.updatedAt = nowFn();
     ui.proofreadErrors.fill(0);
     const wrongCells = [];
-    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i] && s.grid[i] !== sol[i]) {
-      ui.proofreadErrors[i] = 1; wrongCells.push(i); s.boxEvents[BC[i]] = 2;
-    }
+    for (let i = 0; i < N; i++) if (!rt.givens[i] && s.grid[i] && compareEntry(s, i, sol)) wrongCells.push(i);
     const dec = decodeCleanSnapshot(s.lastCleanBoardSnapshot);
     const rewindDeltaMoves = countCleanDiff(s, dec);
     ui.activeHint = null;
@@ -982,10 +1069,10 @@ export function createGameState(options = {}) {
       }, 'rewindToLastClean', {});
     }
     flushWallClockTimer();
-    const pSnap = snapOf(s), nSnap = s.lastCleanBoardSnapshot;
-    s.grid = Array.from(dec.grid); s.manualNotes = Array.from(dec.manualNotes);
-    s.hintEliminatedMask = Array.from(dec.hintEliminatedMask); s.smudges = Array.from(dec.smudges);
-    s.moveCount = dec.moveCount; s.updatedAt = nowFn();
+    const pSnap = encodeCleanSnapshot(s), nSnap = s.lastCleanBoardSnapshot;
+    restoreSnapshot(s, dec);
+    restorePrint(s, ensureRt(save.activeSlotIndex).givens);
+    s.updatedAt = nowFn();
     ui.proofreadErrors.fill(0); ui.activeHint = null; cancelPendingAction(DESK_PENDING_KINDS); ui.consultDock = { ...IDLE_DOCK };
     markAssisted(s);
     pushUndo(s, { k: 'w', p: pSnap, n: nSnap });
@@ -1008,7 +1095,7 @@ export function createGameState(options = {}) {
       applyList(s.grid, fr.g, isRedo, ui.proofreadErrors);
       applyList(s.manualNotes, fr.n, isRedo);
       applyList(s.hintEliminatedMask, fr.e, isRedo);
-      if (fr.pb && fr.nb) s.boxEvents = (isRedo ? fr.nb : fr.pb).slice();
+      if (fr.nb && isRedo) s.boxEvents = s.boxEvents.map((v, i) => Math.max(v, fr.nb[i] || 0));
     } else if (k === 'c') {
       applyList(s.grid, fr.g, isRedo);
       applyList(s.smudges, fr.s, isRedo);
@@ -1016,11 +1103,7 @@ export function createGameState(options = {}) {
       ui.proofreadErrors.fill(0);
     } else if (k === 'w') {
       const snap = decodeCleanSnapshot(isRedo ? fr.n : fr.p);
-      if (snap) {
-        s.grid = Array.from(snap.grid); s.manualNotes = Array.from(snap.manualNotes);
-        s.hintEliminatedMask = Array.from(snap.hintEliminatedMask); s.smudges = Array.from(snap.smudges);
-        s.moveCount = snap.moveCount;
-      }
+      if (snap) restoreSnapshot(s, snap);
       ui.proofreadErrors.fill(0);
     }
   }
@@ -1033,6 +1116,7 @@ export function createGameState(options = {}) {
     const pre = capturePre(s), pG = s.grid.slice(), pN = s.manualNotes.slice(), pS = s.smudges.slice();
     const frame = from.pop();
     applyUndoFrame(s, frame, isRedo);
+    restorePrint(s, ensureRt(save.activeSlotIndex).givens);
     const cells = [];
     for (let i = 0; i < N; i++) if (pG[i] !== s.grid[i] || pN[i] !== s.manualNotes[i] || pS[i] !== s.smudges[i]) cells.push(i);
     if (!cells.length && frame) {
@@ -1049,7 +1133,7 @@ export function createGameState(options = {}) {
     s.updatedAt = nowFn();
     refreshClean(s);
     const post = evalPost(s, pre, false);
-    persistNow();
+    if (!post.completion) persistNow();
     return { ok: true, frame, cells, events: post.events };
   }
 
@@ -1089,13 +1173,15 @@ export function createGameState(options = {}) {
           if (bake.length) { bakedNoteCells = bake.length; pushUndo(s, { k: 'b', ch: bake }); refreshClean(s); }
           if (!s.firstMoveArmed && s.moveCount === 0 && s.cleanInkEligible && !s.restarted && !s.autoCheckUsed && !save.attemptFlags[s.puzzleInstanceId]?.everAssisted) s.pureNewsprintEligible = true;
         }
-      } else { s.pureNewsprintEligible = false; cancelPendingAction(PURE_PENDING_KINDS); }
+      } else s.pureNewsprintEligible = false;
+      if (nextPN !== prevPN) cancelPendingAction(PURE_PENDING_KINDS);
     } else if (ruleKey === 'autoCheck') {
       const nextAC = Boolean(value);
       s.rules.autoCheck = nextAC;
       if (nextAC) { s.rules.pureNewsprint = false; s.pureNewsprintEligible = false; cancelPendingAction(PURE_PENDING_KINDS); }
-      syncAutoCheckErrors(s, save.activeSlotIndex, { markIfActive: nextAC, clearWhenOff: true });
+      syncAutoCheckErrors(s, save.activeSlotIndex, { clearWhenOff: true });
     } else if (ruleKey === 'relaxed') {
+      if (Boolean(value) !== isSlotRelaxed(s)) cancelPendingAction(PURE_PENDING_KINDS);
       if (value) { stopTimer(); s.rules.relaxed = true; s.relaxedTouched = true; }
       else if (!s.firstMoveArmed && s.moveCount === 0) { s.rules.relaxed = false; s.relaxedTouched = false; startTimer(); }
       else locked = true;
@@ -1162,8 +1248,9 @@ export function createGameState(options = {}) {
   }
 
   function setDrawerAutoPaused(active) {
+    if (active) stopTimer();
     ui.drawerAutoPaused = Boolean(active);
-    if (ui.drawerAutoPaused) stopTimer(); else startTimer();
+    if (!active) startTimer();
     return { ok: true, drawerAutoPaused: ui.drawerAutoPaused, timerRunning: ui.timerRunning };
   }
 
@@ -1182,7 +1269,7 @@ export function createGameState(options = {}) {
     save = doc; rtCache[0] = rtCache[1] = rtCache[2] = null;
     ui.screen = 'cover'; ui.selectedCell = -1; ui.selectionSource = 'user';
     ui.digitFirstLocked = 0; ui.pencilMode = false; ui.drawerOpen = null;
-    resetUi(true, true);
+    resetUi();
     syncLiveStreaks(); syncRig();
   }
 
@@ -1194,18 +1281,29 @@ export function createGameState(options = {}) {
     }
     if (res?.doc) {
       save = res.doc; syncLiveStreaks(); syncRig();
-      syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
+      syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { clearWhenOff: true });
     }
     return res;
   }
 
   function resolveTabConflict(choice) {
     const nextDoc = saveManager.resolveTabConflict(choice, save, todayKey());
-    if (nextDoc) {
-      save = nextDoc; rtCache[0] = rtCache[1] = rtCache[2] = null; syncLiveStreaks(); syncRig();
-      syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { markIfActive: true, clearWhenOff: true });
+    if (!nextDoc || nextDoc === save) return { ok: false, choice };
+    if (choice === 'load_latest') {
+      const { paused, drawerAutoPaused, screen } = ui;
+      resetClearedDoc(nextDoc);
+      const slot = getActiveSlot();
+      ui.drawerAutoPaused = drawerAutoPaused;
+      if (slot && screen !== 'cover') {
+        ui.paused = paused && !slot.solved;
+        ui.screen = slot.solved ? 'solved' : ui.paused ? 'paused' : 'desk';
+        startTimer();
+      }
+    } else {
+      save = nextDoc; syncLiveStreaks(); syncRig();
     }
-    return { ok: true, choice };
+    syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex, { clearWhenOff: true });
+    return { ok: true, choice, adopted: choice === 'load_latest' };
   }
 
   function markClippingRead(clipId) {
@@ -1220,11 +1318,10 @@ export function createGameState(options = {}) {
   }
 
   function clearAllData() {
-    stopTimer();
     const res = saveManager.clearAllData();
     if (!res?.cleared) return { ok: false, ...res };
     resetClearedDoc(res.doc);
-    return { ok: true, cleared: true };
+    return { ok: true, cleared: true, sessionOnly: res.sessionOnly };
   }
 
   function solveActiveDirectlyForTest() {
@@ -1233,9 +1330,7 @@ export function createGameState(options = {}) {
     const sol = readSol(save.activeSlotIndex, 'test_solve');
     if (!s.firstMoveArmed) { s.firstMoveArmed = true; s.elapsedMs = Math.max(s.elapsedMs, 1000); }
     for (let i = 0; i < N; i++) s.grid[i] = sol[i];
-    const comp = finalizeCompletion(s);
-    persistNow();
-    return comp;
+    return finalizeCompletion(s, true);
   }
 
   function getVisibleNotes(cell) {
@@ -1253,7 +1348,7 @@ export function createGameState(options = {}) {
       const prog = countProg(s, ensureRt(i)?.givens), stale = Boolean(s.dateKey && isStaleDateKey(s.dateKey, today));
       const mName = s.mode === 'vein' ? 'Thermal Vein' : 'Classic';
       return {
-        slotIndex: i, puzzleInstanceId: s.puzzleInstanceId, mode: s.mode, tier: s.tier, dateKey: s.dateKey,
+        hasDraft: hasDraft(i, prog), slotIndex: i, puzzleInstanceId: s.puzzleInstanceId, mode: s.mode, tier: s.tier, dateKey: s.dateKey,
         isIntroSeed: s.isIntroSeed, isStaleDate: stale, rules: getActiveRules(s),
         label: s.isIntroSeed ? 'Alpha Fault Primer'
           : (s.dateKey ? `${stale ? formatDateShort(s.dateKey) : "Today's"} ${mName} Daily · ${TIER_DISP[s.tier]}` : `Free ${mName} · ${TIER_DISP[s.tier]}`),
@@ -1273,7 +1368,6 @@ export function createGameState(options = {}) {
     const veinProgressDetail = computeVeinProgress(s ? s.grid : zU, cf.cells);
     let emp = 0;
     if (s) for (let i = 0; i < N; i++) if (!s.grid[i]) emp++;
-    const lc = ui.lastCompletion && s && ui.lastCompletion.puzzleInstanceId === s.puzzleInstanceId ? ui.lastCompletion : null;
     return {
       screen: ui.screen, activeSlotIndex: save.activeSlotIndex,
       mode: s ? s.mode : 'classic', tier: s ? s.tier : getFeaturedTierForDate(todayKey()),
@@ -1290,8 +1384,8 @@ export function createGameState(options = {}) {
       digitFirstLocked: ui.digitFirstLocked, pencilMode: ui.pencilMode, drawerOpen: ui.drawerOpen,
       drawerAutoPaused: ui.drawerAutoPaused, paused: ui.paused,
       solved: s ? s.solved : false, moveCount: s ? s.moveCount : 0,
-      practiceReplay: Boolean(s?.practiceReplay || lc?.practiceReplay),
-      newlyUnlockedClippingId: s?.newlyUnlockedClippingId ?? lc?.newlyUnlockedClippingId ?? lc?.newlyUnlockedClipping ?? null,
+      practiceReplay: Boolean(s?.practiceReplay),
+      newlyUnlockedClippingId: s?.newlyUnlockedClippingId ?? null,
       notesToggledEver: Boolean(p.notesToggledEver), elapsedMs: s ? s.elapsedMs : 0,
       timerRunning: ui.timerRunning, firstMoveArmed: s ? s.firstMoveArmed : false,
       cleanInkEligible: s ? s.cleanInkEligible : true, pureNewsprintEligible: Boolean(s && s.pureNewsprintEligible && isPure),
@@ -1300,7 +1394,7 @@ export function createGameState(options = {}) {
       hintsUsed: s ? s.hintsUsed : 0, nudgesUsed: s ? s.nudgesUsed : 0, proofreadCount: s ? s.proofreadCount : 0,
       boxEvents: s ? s.boxEvents.slice() : new Array(9).fill(0),
       dailyFirstFinishLocked: Boolean(s?.dateKey && save.ledgers[s.mode].dailyFirstFinishLock[`${s.dateKey}|${s.tier}`]),
-      pendingConfirmation: ui.pendingConfirmation, consultDock: ui.consultDock, lastCompletion: ui.lastCompletion,
+      pendingConfirmation: ui.pendingConfirmation, consultDock: ui.consultDock, lastCompletion: s?.solved && s !== pendingFinish ? receiptFor(s) : null,
       slots: getSlotSummaries(), attemptFlags: { ...save.attemptFlags }, ledgers: save.ledgers, prefs: { ...p },
       theme: p.theme, highContrast: p.highContrast, largePrint: p.largePrint, motionPref: p.motionPref,
       sfxEnabled: p.sfxEnabled, musicEnabled: p.musicEnabled, saveReadOnly: saveStatus.saveReadOnly, saveStatus,
@@ -1314,7 +1408,12 @@ export function createGameState(options = {}) {
   syncAutoCheckErrors(getActiveSlot(), save.activeSlotIndex);
 
   return {
-    getState, getActiveSlotIndex, getVisibleNotes, openDaily, openFreeIssue, openIntroAlpha,
+    getEarnedTime,
+    guardAttempt() {
+      const document = save, slot = getActiveSlot(), grid = slot?.grid, moves = slot?.moveCount;
+      return () => document === save && slot === getActiveSlot() && grid === slot?.grid && moves === slot?.moveCount;
+    },
+    getState, todayKey, getActiveSlotIndex, getVisibleNotes, openDaily, openFreeIssue, openIntroAlpha,
     switchToSlot, restartIssue, confirmPendingAction, cancelPendingAction, placeDigit, toggleNote,
     eraseCell, requestHint, advanceHintToExplain, applyActiveHint, dismissConsultDock, proofreadBoard,
     clearMarkedErrors, rewindToLastClean, jumpToFirstClash, findNextClash: jumpToFirstClash,

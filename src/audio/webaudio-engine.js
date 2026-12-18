@@ -1,6 +1,6 @@
 // Layer 4: Procedural WebAudio DSP Engine.
 
-import { BUDGETS, DEFAULT_PREFS } from '../core/config.js';
+import { GAME_LIMITS, DEFAULT_PREFS } from '../core/config.js';
 import { mulberry32 as m32 } from '../core/prng.js';
 import { rigContext as defRig } from '../core/rig-context.js';
 import { DIGIT_DURATIONS_MS as DD, NOTE_DURATIONS_MS as ND, getAudioStrokeLut as gLut } from '../render/glyph-rigs.js';
@@ -11,8 +11,8 @@ const ct = (c) => c?.currentTime || 0, sv = (p, v, t) => p?.setValueAtTime?.(v, 
 const FT = { l: 'lowpass', h: 'highpass', b: 'bandpass', p: 'peaking' }, tryC = (f) => { try { f(); } catch {} };
 const { sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV } = DEFAULT_PREFS;
 
-export const LIMITER_KNEE = BUDGETS.audioLimiterLinearKnee;
-export const LIMITER_CEILING = BUDGETS.audioLimiterCeiling;
+export const LIMITER_KNEE = GAME_LIMITS.audioLimiterLinearKnee;
+export const LIMITER_CEILING = GAME_LIMITS.audioLimiterCeiling;
 export const LIMITER_HEADROOM = +(LIMITER_CEILING - LIMITER_KNEE).toFixed(6);
 export const LIMITER_K = 4;
 export const LIMITER_PRESCALE = .25;
@@ -20,19 +20,19 @@ export const LIMITER_CURVE_POINTS = 4096;
 export const LIMITER_OVERSAMPLE = '2x';
 export const LIMITER_WORST_GIBBS_FACTOR = 1.0895;
 const BT = F({ sfx: .62, ui: .45, music: .3, ambience: .3, roomReturn: .2 });
-export const BUS_TRIMS = BT;
+export { BT as BUS_TRIMS };
 export const AUDIO_DEFAULTS = F({ sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV });
 const mkRm = (t, lpfHz, wet) => F({ tapsMs: F(t), hpfHz: 240, lpfHz, wet });
 export const ROOM_PROFILES = F({ [DL]: mkRm([6.8, 14, 23, 34], 3600, .14), [NL]: mkRm([5.2, 11, 19, 29], 2400, .2) });
 const MAJ = F([0, 2, 4, 5, 7, 9, 11]), AEOL = F([0, 2, 3, 5, 7, 8, 10]);
 const mkKey = (id, name, rootMidi, bassRootMidi, bpmBase, musicLpHz) => F({ id, name, rootMidi, bassRootMidi, major: MAJ, aeolian: AEOL, bpmBase, musicLpHz });
 const AK = F({ [DL]: mkKey(DL, 'D Major / B Aeolian', 62, 38, 68, 4200), [NL]: mkKey(NL, 'G Major / E Aeolian', 67, 43, 66, 2600) });
-export const ACTIVE_KEY_REGISTRY = AK;
+export { AK as ACTIVE_KEY_REGISTRY };
 const [S0, S1, S2, S3, S4, S5a, S5b, S5c] = 'S0_COVER_STILLNESS S1_OPENING_BREEZE S2_DEEP_FOCUS S3_DOMINO_FLOW S4_EDITION_RESOLVED S5a_PAUSED_MUFFLE S5b_AUDIO_AUDITION S5c_SCRAPBOOK_REPRISE'.split(' ');
 export const AUDIO_MUSIC_STATES = F(O.fromEntries([S0, S1, S2, S3, S4, S5a, S5b, S5c].map((k) => [k, k])));
 const mkS5 = (db, lpfHz, rampMs) => F({ db, gain: +dbG(db).toFixed(6), lpfHz, rampMs });
 const S5 = F({ [S5a]: mkS5(-10, 900, 250), [S5b]: mkS5(0, 20000, 150), [S5c]: mkS5(-6, 3200, 220) });
-export const S5_PROFILES = S5;
+export { S5 as S5_PROFILES };
 export const VOICE_CEILINGS = F({ music: 4, sfxTotal: 6, graphite: 2, note: 2, eraser: 1, ui: 2, protected: 2, engineTotal: 10 });
 export const SLIDER_AUDITION_THROTTLE_MS = 180;
 export const VEIN_HUM_COOLDOWN_MS = 180;
@@ -45,12 +45,12 @@ export const SUSPEND_RAMP_MS = 30;
 export const RESUME_RAMP_MS = 40;
 export const THEME_CROSSFADE_MS = 250;
 const MT = F(['veranda_day', 'study_night', 'crux_focus', 'victory_suite']), AM = F(['veranda_breeze', 'lamp_hum', 'sfx_foley_reel']);
-export const MUSIC_TRACK_IDS = MT;
-export const AMBIENCE_IDS = AM;
+export { MT as MUSIC_TRACK_IDS };
+export { AM as AMBIENCE_IDS };
 const SX = F('inscribe_digit pencil_note_add pencil_note_remove eraser_rub eraser_bulk_rub given_refusal conflict_duplicate conflict_vein_arc proofread_clean proofread_error undo_redo cell_select vein_focus_hum digit_retire house_complete vein_complete hint_nudge hint_explain paper_fold ui_keycap pencil_toggle lamp_pullchain stamp_victory clipping_shear'.split(' ').map((s) => `sfx_${s}`));
-export const CANONICAL_SFX_IDS = SX;
+export { SX as CANONICAL_SFX_IDS };
 const MX = F(['mix:victory_cascade', 'mix:rapid_notes_music']);
-export const STRESS_MIX_IDS = MX;
+export { MX as STRESS_MIX_IDS };
 const LANE_OF = {
   inscribe_digit: 'graphite', pencil_note_add: 'note', pencil_note_remove: 'note',
   eraser_rub: 'eraser', eraser_bulk_rub: 'eraser',
@@ -77,7 +77,7 @@ const rp = (p, v, dur, t0) => {
   p.cancelScheduledValues?.(t); sv(p, Number.isFinite(p.value) ? p.value : v, t);
   d <= 0 || !p.linearRampToValueAtTime ? (p.setValueAtTime ? sv(p, v, t) : (p.value = v)) : lr(p, v, t + d);
 };
-export const rampParam = rp;
+export { rp as rampParam };
 
 const mkG = (c, v, d) => { const g = c.createGain(); g.gain.value = v; d && g.connect(d); return g; };
 const mkF = (c, ty, f, q, gd, d) => { const n = c.createBiquadFilter(); n.type = FT[ty] || ty; n.frequency.value = f; q != null && n.Q && (n.Q.value = q); gd != null && n.gain && (n.gain.value = gd); d && n.connect(d); return n; };
@@ -110,10 +110,13 @@ export function buildAudioGraph(ctx, lv = {}, opts = {}) {
   const sb = g0(sL, chF(ctx, sxT, [['l',9500,.7,0],['p',3100,2.2,-2.5],['h',160,.7,0]])), st = g0(sL, sxT), uiT = g0(BT.ui, mS), ub = g0(sL, uiT);
   const mT = g0(BT.music, mS); mT.connect(rS);
   const md = g0(1, mT), ms = g0(1, md), mf = mkF(ctx, 'l', 20000, .7, 0, ms), mp = mkF(ctx, 'l', AK[th].musicLpHz, .7, 0, mf);
-  const mb = g0(mL, chF(ctx, mp, [['p',2400,1.4,-3],['p',1150,1.1,-2],['p',260,1,-3]])), aT = g0(BT.ambience, mS), ab0 = g0(aL, aT);
+  const musicEq = chF(ctx, mp, [['p',2400,1.4,-3],['p',1150,1.1,-2],['p',260,1,-3]]), aT = g0(BT.ambience, mS), ab0 = g0(aL, aT);
+  let mb = g0(mL, musicEq);
   return {
     ctx, sampleRate: ctx.sampleRate, hasConvolver: false, ragBuffer: createRagGrainBuffer(ctx, opts.seed ?? 0x5A3D1924),
-    sfxBus: sb, stampBus: st, uiBus: ub, musicBus: mb, ambienceBus: ab0, sfxTrim: sxT, uiTrim: uiT, musicTrim: mT, ambienceTrim: aT,
+    sfxBus: sb, stampBus: st, uiBus: ub, get musicBus() { return mb; }, ambienceBus: ab0, sfxTrim: sxT, uiTrim: uiT, musicTrim: mT, ambienceTrim: aT,
+    // Scheduled notes stay on the old, fading bus even if music is immediately enabled again.
+    retirePhrase(level, fade) { rp(mb.gain, 0, fade, ct(ctx)); mb = g0(level, musicEq); },
     roomReturnTrim: rT, roomDay: rD, roomNight: rN, musicPolarityLpf: mp, musicStateFilter: mf, musicStateGain: ms, musicDuckGain: md,
     compressor: cp, preScaleGain: ps, limiter: lm, masterGate: mg, getTheme: () => th,
     setLevels(nx = {}, rs = .02) {
@@ -257,11 +260,19 @@ function schedVictoryTag(g, cf, th, t, add, sg) {
   const br = AK[th].bassRootMidi; vBass(g, t, br, 3.4, cf[6]);
   add?.(br); sg?.add('TAG'); return 3.6;
 }
-export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1, tStart = .05) {
-  const cf = TCFG[mx(0, MT.indexOf(name))], th = cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
+const scoreTrack = (state, theme) => state === S4 ? 3 : state === S3 ? 2 : theme === NL ? 1 : 0;
+export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1, tStart = .05, theme) {
+  const cf = TCFG[mx(0, MT.indexOf(name))], th = theme ?? cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
   let t = tStart, b = 0, p1 = -1, p2 = -1, ns = 0; const add = (m) => { pt.add(m); ns++; };
   if (cf[8]) { t += schedVictoryTag(g, cf, th, t, add, sg); b++; }
-  while (t < sec - .1) { const ci = pickCell(cf, p1, p2, r); p2 = p1; p1 = ci; const q = schedBar(g, cf, th, ci, t, sec - .08, b++, r, pt, sg, sn[ci]++); ns += q.notes; t += q.barDur; }
+  // Stress renders need the entire live bar. Skipping a late chord changes
+  // seeded timing for earlier melody notes scheduled after that chord.
+  while (t < (theme ? sec : sec - .1)) {
+    const ci = pickCell(cf, p1, p2, r);
+    p2 = p1; p1 = ci;
+    const q = schedBar(g, cf, th, ci, t, theme ? t + 10 : sec - .08, b++, r, pt, sg, sn[ci]++, theme && cf[8] ? 4 : 8);
+    ns += q.notes; t += q.barDur;
+  }
   return { formBars: b, distinctBars: sg.size, pitches: pt.size, notes: ns, track: name, theme: th };
 }
 const schedAmb = (g, nm, sec, opts = {}) => {
@@ -287,7 +298,9 @@ const schedReel = (g, sec, rm) => {
   return { reel: true, cuesScheduled: k, spacingSec: +sp.toFixed(3) };
 };
 const schedMix = (g, nm, sec, sd) => {
-  const v = nm === MX[0], m = scheduleMusicPiece(g, MT[v ? 3 : 0], sec, sd, v ? .305 : .05);
+  // Keep the full Vein tag for peak stress and the unmuffled room audition under rapid notes.
+  const v = nm === MX[0], theme = g.getTheme();
+  const m = scheduleMusicPiece(g, MT[scoreTrack(v ? S4 : S5b, theme)], sec, sd, v ? .305 : .05, theme);
   if (v) { const mOwns = (g.musicBus?.gain?.value || 0) > 0; [[0,.05,8,3],[0,.14,4,6],[14,.16,4,4],[15,.2,4,4],[22,.275,4,4],[23,mn(sec-.25,1.25),4,5]].forEach(([ix,t,d,c])=>synthCue(g,SX[ix],t,{digit:d,col:c,musicOwnsHarmony:ix===22&&mOwns})); return { mix: nm, music: m, sfxCount: 6 }; }
   let k = 0; for (let t = .06; t < sec - .25; t += .28, k++) { synthCue(g, SX[k % 3 ? 1 : 0], t, { digit: [4,5,8,2,7][k % 5], col: k % 9 }); k % 4 === 2 && synthCue(g, SX[7], t + .04, { col: (k + 2) % 9 }); k % 5 === 3 && synthCue(g, SX[19], t + .02, { col: k % 9 }); }
   return { mix: nm, music: m, sfxCount: k };
@@ -341,16 +354,24 @@ export function createWebAudioEngine(o0 = {}) {
     if (Number.isFinite(ex) && ex < 1e11) { if (ex >= lExp) de = ex - lExp; lExp = ex; }
     return (rClk += mx(dm, de));
   };
-  let vTagPlayed = false, prevHintActive = false, vAnt = false;
+  let hidden = false, vTagPlayed = false, prevHintActive = false, vAnt = false;
   const liveSn = new Uint8Array(16), pendingCues = [];
   const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], ui: [], protected: [] };
   const rng = m32((o0.seed ?? 0xC4121924) >>> 0), jSl = [[.92,.89,.05],[1.07,1.08,.31],[.96,.95,.59],[1.09,1.04,.81]];
-  const LIVE_S1_DAY = [DL, 68, hex('01234567'), 'major', .48, .50, .44, 0, 0];
-  const LIVE_S1_NIGHT = [NL, 64, hex('456789'), 'aeolian', .52, .42, .42, 0, 0];
-  const LIVE_S2_DAY = [DL, 66, hex('3456789a'), 'major', .58, .28, .64, 0, 0];
-  const LIVE_S2_NIGHT = [NL, 62, hex('56789aef'), 'aeolian', .64, .22, .62, 0, 0];
-  const LIVE_S5C_DAY = [DL, 60, hex('ef012457'), 'major', .58, 0, 0, 0, 0];
-  const LIVE_S5C_NIGHT = [NL, 58, hex('456789ef'), 'aeolian', .60, 0, 0, 0, 0];
+  const arrangements = {
+    [S1]: {
+      [DL]: [DL, 68, hex('01234567'), 'major', .48, .50, .44, 0, 0],
+      [NL]: [NL, 64, hex('456789'), 'aeolian', .52, .42, .42, 0, 0],
+    },
+    [S2]: {
+      [DL]: [DL, 66, hex('3456789a'), 'major', .58, .28, .64, 0, 0],
+      [NL]: [NL, 62, hex('56789aef'), 'aeolian', .64, .22, .62, 0, 0],
+    },
+    [S5c]: {
+      [DL]: [DL, 60, hex('ef012457'), 'major', .58, 0, 0, 0, 0],
+      [NL]: [NL, 58, hex('456789ef'), 'aeolian', .60, 0, 0, 0, 0],
+    },
+  };
 
   const jit = () => { let i = (rng() * 4) | 0; if (i === lJ) i = (i + 1) & 3; lJ = i; const [bp, gain, o] = jSl[i]; return { bp, gain, offset: (o + ((rng() * 16) | 0) * .058) % .94 }; };
   const rec = (e) => { const r = { seq: ++rS, timeMs: e.timeMs ?? now(), theme: th, musicState: mSt, reducedMotion: rm, limiterCeiling: LIMITER_CEILING, ...e }; ring[rH] = r; rH = (rH + 1) & 63; rC < 64 && rC++; return r; };
@@ -363,8 +384,9 @@ export function createWebAudioEngine(o0 = {}) {
     if (cur.gainNode?.gain) rp(cur.gainNode.gain, 1e-4, f, t);
     (cur.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + f + .01)));
   };
+  const canScore = () => !hidden && !vAnt && mEn && mV > 0 && ctx?.state === 'running' && mSt !== S0;
   const syncAmb = () => {
-    const shouldRun = Boolean(!vAnt && mEn && mV > 0 && g && ctx?.state === 'running' && mSt !== S0 && mSt !== S4 && mSt !== S5a);
+    const shouldRun = canScore() && mSt !== S4 && mSt !== S5a;
     if (!shouldRun) { stopAmb(.06); return; }
     const wantBed = th === NL ? AM[1] : AM[0];
     if (amb && amb.bed === wantBed) return;
@@ -374,50 +396,38 @@ export function createWebAudioEngine(o0 = {}) {
   };
   const startMT = () => {
     syncAmb();
-    if (!mTm && !vAnt && mEn && mV > 0 && ctx?.state === 'running' && mSt !== S0) { mTm = sT(tickM, 50); mTm?.unref?.(); }
+    if (!mTm && canScore()) { mTm = sT(tickM, 50); mTm?.unref?.(); }
   };
   const lvObj = () => ({ sfxEnabled: sEn, sfx: sEn ? sV : 0, musicEnabled: mEn, music: mEn ? mV : 0, ambienceEnabled: mEn, ambience: mEn ? mV : 0, theme: th });
-  const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && mV > 0 && ctx?.state === 'running' ? startMT() : (stopMT(), stopAmb(.04)); };
+  const retire = (fade = .03, adopted = false) => {
+    if (adopted || nT > 0) g?.retirePhrase(mEn ? mV : 0, fade);
+    nT = -1;
+  };
+  const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && mV > 0 && ctx?.state === 'running' ? startMT() : (stopMT(), stopAmb(.04), retire(r)); };
   const resolveLiveConfig = () => {
     if (mSt === S0) return null;
-    const isV = gMode === 'vein', vBell = isV ? .28 : 0;
-    let base;
-    if (mSt === S5c) base = th === NL ? LIVE_S5C_NIGHT : LIVE_S5C_DAY;
-    else if (mSt === S4) base = TCFG[3];
-    else if (mSt === S3) base = TCFG[2];
-    else if (mSt === S1) base = th === NL ? LIVE_S1_NIGHT : LIVE_S1_DAY;
-    else if (mSt === S2) base = th === NL ? LIVE_S2_NIGHT : LIVE_S2_DAY;
-    else base = th === NL ? TCFG[1] : TCFG[0];
-    const idleThin = mSt === S2 && gIdleMs >= 45000, thin = idleThin ? .708 : 1;
-    const gv = idleThin ? 0 : base[5];
-    const bl = (mSt === S5c || !isV) ? 0 : mx(base[7], vBell);
-    return [base[0], base[1], base[2], base[3], base[4] * thin, gv, base[6] * thin, bl, base[8], idleThin ? 1 : 0];
+    const score = (arrangements[mSt]?.[th] ?? TCFG[scoreTrack(mSt, th)]).slice();
+    score[7] = mSt !== S5c && gMode === 'vein' ? mx(score[7], .28) : 0;
+    if (mSt === S2 && gIdleMs >= 45000) {
+      score[4] *= .708;
+      score[5] = 0;
+      score[6] *= .708;
+      score[9] = 1;
+    }
+    return score;
   };
-  const resetMusicPhraseState = ({ keepTag = false, resetIdle = false } = {}) => {
+  const resetMusicPhraseState = ({ keepTag = false, resetIdle = false, adopted } = {}) => {
+    retire(mSt === S4 ? 0 : .03, adopted);
     liveSn.fill(0); mP1 = -1; mP2 = -1; mB = 0; vAnt = false;
     if (!keepTag) vTagPlayed = false;
     if (resetIdle) gIdleMs = 0;
   };
-  const playVictoryTagIfNeeded = () => {
-    if (mSt !== S4 || vTagPlayed || !mEn || mV <= 0 || !g || ctx?.state !== 'running') return false;
-    const cf = resolveLiveConfig();
-    if (!cf || !cf[8]) return false;
-    vTagPlayed = true;
-    const tn = ct(ctx);
-    const tagT = nT < tn + .12 ? (nT < tn - .05 ? tn + .03 : nT) : tn + .05;
-    nT = mx(nT, tagT + schedVictoryTag(g, cf, th, tagT));
-    mB++;
-    rec({ cueId: 'music_victory_tag', theme: th });
-    return true;
-  };
   function tickM() {
-    mTm = null; if (vAnt || !mEn || mV <= 0 || !g || ctx?.state !== 'running' || mSt === S0 || (mSt === S5a && pA > 0 && monoNow() - pA >= 30000)) return;
+    mTm = null; if (!canScore() || (mSt === S5a && pA > 0 && monoNow() - pA >= 30000)) return;
     const cf = resolveLiveConfig();
     if (!cf) return;
     const tn = ct(ctx); if (nT < tn - .05) nT = tn + .03;
-    if (cf[8] && !vTagPlayed) {
-      playVictoryTagIfNeeded();
-    } else if (nT < tn + .12) {
+    if (nT < tn + .12) {
       const ci = pickCell(cf, mP1, mP2, rng); mP2 = mP1; mP1 = ci;
       const vi = liveSn[ci]++;
       nT += schedBar(g, cf, th, ci, nT, nT + 10, mB++, rng, null, null, vi, gMode === 'vein' ? 4 : 8).barDur;
@@ -425,13 +435,18 @@ export function createWebAudioEngine(o0 = {}) {
     mTm = sT(tickM, 50); mTm?.unref?.();
   }
   const apStF = (s, ms = null) => { const p = S5[s]; g?.setStateFilter(p ? p.gain : 1, p ? p.lpfHz : 20000, ms ?? p?.rampMs ?? 150); };
+  const startCue = (lane, id, p, reducedMotion) => {
+    const musicOwnsHarmony = id === SX[22] && Boolean(mEn && mV > 0 && mSt === S4);
+    regV(lane, { cell: p.cell, cells: p.cells,
+      ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion, jitter: jit(), musicOwnsHarmony }) });
+  };
   const flushPendingCues = () => {
     if (!g || ctx?.state !== 'running' || !pendingCues.length) return;
     const tNow = monoNow(), batch = pendingCues.splice(0, pendingCues.length);
     for (let i = 0; i < batch.length; i++) {
       const it = batch[i];
       if (tNow - it.queuedAt > PENDING_CUE_TTL_MS || !sEn || sV <= 0) continue;
-      regV(it.lane, { cell: it.p.cell ?? -1, ...synthCue(g, it.id, ct(ctx), { ...it.p, theme: th, reducedMotion: it.r0, jitter: jit(), musicOwnsHarmony: it.id === SX[22] && Boolean(mEn && mV > 0 && mSt === S4) }) });
+      startCue(it.lane, it.id, it.p, it.r0);
       rec({ cueId: it.id, lane: it.lane, col: it.col, pan: it.pan, gain: sV, suppressed: false, scheduled: true, flushedFromQueue: true, reducedMotion: it.r0, auditionTap: !!it.p.auditionTap });
     }
   };
@@ -451,27 +466,35 @@ export function createWebAudioEngine(o0 = {}) {
       });
     }
   };
-  const sms = (nx, { rampMs: rM, forceFilter = false } = {}) => {
+  const sms = (nx, { rampMs: rM, forceFilter = false, consume = false } = {}) => {
     if (!(nx in AUDIO_MUSIC_STATES)) return mSt;
     const prev = mSt, changed = nx !== prev, wasAnt = vAnt;
     vAnt = false;
-    if (!changed && !rM && !forceFilter && !wasAnt) {
-      if (nx === S4 && !vTagPlayed) playVictoryTagIfNeeded();
-      return mSt;
-    }
+    if (consume) { vTagPlayed = true; pendingCues.length = 0; }
+    if (!changed && !rM && !forceFilter && !wasAnt) return mSt;
     if ((nx in S5) && !(prev in S5)) pSt = prev;
     mSt = nx;
     if (changed) {
       pA = nx === S5a ? monoNow() : 0;
       prevHintActive = false;
-      const keepTag = (nx in S5) || (nx === S4 && (prev in S5));
-      if (!(nx === S5a || nx === S5b)) resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
+      const keepTag = consume || (nx in S5) || (nx === S4 && (prev in S5));
+      resetMusicPhraseState({ keepTag, resetIdle: nx === S0 });
     }
     apStF(nx, rM ?? null);
     if (nx === S0) { stopMT(); stopAmb(.06); }
     else if (nx === S5a) stopAmb(.06);
     else {
-      if (nx === S4) { stopAmb(.06); if (!vTagPlayed) playVictoryTagIfNeeded(); }
+      // Only the transition at physical contact may own a cadence. A later
+      // scheduler tick, unmute or return to a receipt cannot claim it.
+      if (nx === S4 && !vTagPlayed) {
+        vTagPlayed = true;
+        if (canScore()) {
+          const tagT = ct(ctx) + .03;
+          nT = tagT + schedVictoryTag(g, resolveLiveConfig(), th, tagT);
+          mB++;
+          rec({ cueId: 'music_victory_tag', theme: th });
+        }
+      }
       startMT();
     }
     rec({ cueId: 'music_state', nextState: nx });
@@ -479,11 +502,24 @@ export function createWebAudioEngine(o0 = {}) {
   };
   const mAud = (a) => { a && (mSt === S5a || mSt === S5c) && sms(S5b); };
   const ePn = (p) => (p && 'pureNewsprint' in p ? !!p.pureNewsprint : pn !== null ? pn : !!rig.pureNewsprint);
-  const resG = () => { clrS(); ep++; sRes(); rp(g.masterGate.gain, 1, .04, ct(ctx)); startMT(); };
+  const resG = () => { hidden = false; clrS(); ep++; sRes(); rp(g.masterGate.gain, 1, .04, ct(ctx)); startMT(); };
+  // Chromium can synchronously query the output device for tens of ms. Use
+  // a task after first paint for that alone. No graph or resume until input.
+  let spare = null;
+  const prime = () => {
+    if (spare || ctx || resumePending || !Ctor || !(sEn && sV || mEn && mV)) return;
+    tryC(() => {
+      const silent = spare = new Ctor();
+      silent.suspend().catch(() => {
+        if (spare === silent) { spare = null; silent.close().catch(() => {}); }
+      });
+    });
+  };
   const ensCtx = () => {
     if (ctx) return true; if (!Ctor) return av = false;
     try {
-      ctx = new Ctor(); g = buildAudioGraph(ctx, lvObj(), { theme: th, seed: o0.seed }); av = true;
+      ctx = spare && spare.state !== 'closed' ? spare : new Ctor(); spare = null;
+      g = buildAudioGraph(ctx, lvObj(), { theme: th, seed: o0.seed }); av = true;
       ctx.addEventListener?.('statechange', () => {
         if (!ctx) return;
         if (ctx.state === 'interrupted' || ctx.state === 'suspended') { nRes = true; stopAmb(0); }
@@ -497,7 +533,7 @@ export function createWebAudioEngine(o0 = {}) {
     const t = ct(ctx);
     const gns = Array.isArray(v.gainNodes) && v.gainNodes.length ? v.gainNodes : (v.gainNode ? [v.gainNode] : []);
     for (let i = 0; i < gns.length; i++) gns[i]?.gain && rp(gns[i].gain, 1e-4, s, t);
-    (v.stopNodes || []).forEach((n) => tryC(() => n.stop?.(t + s + .005)));
+    (v.stopNodes || []).forEach((n) => tryC(() => n.stop?.(s ? t + s + .005 : t)));
   };
   const regV = (k, v) => {
     const t = ct(ctx), a = ln[k], cap = VOICE_CEILINGS[k] || 2;
@@ -515,16 +551,27 @@ export function createWebAudioEngine(o0 = {}) {
     }
     a.push(v);
   };
-  const unlock = () => { if (!ensCtx()) return false; resG(); unl = true; nRes = ctx.state !== 'running'; return true; };
+  const unlock = () => {
+    if (!ensCtx()) { resumePending = false; pendingCues.length = 0; return false; }
+    resG(); unl = true; nRes = ctx.state !== 'running';
+    if (!nRes) { resumePending = false; flushPendingCues(); }
+    return true;
+  };
+  const clearVoices = (fade) => {
+    for (const voices of O.values(ln)) while (voices.length) stopV(voices.pop(), fade);
+  };
   const hide = (im = false) => {
+    hidden = true;
+    retire(im ? 0 : .025);
+    clearVoices(im ? 0 : .011);
     const e = ++ep, imm = !!im; stopMT(); stopAmb(imm ? 0 : .025); clrS(); pendingCues.length = 0; resumePending = false; if (!g) return { epoch: e, immediate: imm };
     const susp = () => { tryC(() => ctx.suspend?.()?.catch?.(() => {})); nRes = true; };
-    rp(g.masterGate.gain, 1e-4, imm ? 0 : .03, ct(ctx));
+    rp(g.masterGate.gain, 0, imm ? 0 : .03, ct(ctx));
     if (imm) susp(); else { sTm = sT(() => { sTm = null; if (e === ep && ctx?.state === 'running') susp(); }, 35); sTm?.unref?.(); }
     return { epoch: e, immediate: imm };
   };
-  const ret = () => (!g ? { epoch: ++ep } : (resG(), nRes = ctx.state !== 'running', { epoch: ep }));
-  const apTh = (nx, ms = 250) => { th = nTh(nx); g?.setTheme(th, ms); syncAmb(); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
+  const ret = () => { hidden = false; if (g) { resG(); nRes = ctx.state !== 'running'; } else ep++; return { epoch: ep }; };
+  const apTh = (nx, ms = 250) => { if (th !== nTh(nx)) retire(); th = nTh(nx); g?.setTheme(th, ms); syncAmb(); rec({ cueId: 'apply_theme', theme: th }); return AK[th]; };
   const setRm = (v) => { rm = !!v; rec({ cueId: 'set_reduced_motion', reducedMotion: rm }); return rm; };
   const setP = (id, k, v, r, au) => { au && mAud(1); syncLv(r); rec({ cueId: id, [k]: v }); return au !== undefined ? { [k]: v, musicState: mSt } : { [k]: v }; };
   const playCue = (id, p = {}) => {
@@ -537,11 +584,11 @@ export function createWebAudioEngine(o0 = {}) {
     if (k === 'clipping_shear' && (('newlyUnlockedClipping' in p && p.newlyUnlockedClipping == null) || p.clippingId === null)) return sup('no_new_clipping');
     if (k === 'cell_select') { const tm = rateNow(p.timeMs); if (tm - lS < SELECT_MIN_INTERVAL_MS) return sup('select_rate_limit'); lS = tm; }
     if (k === 'ui_keycap') { const tm = rateNow(p.timeMs); if (tm - lK < KEYCAP_MIN_INTERVAL_MS) return sup('keycap_rate_limit'); lK = tm; }
-    const lane = LANE_OF[k] || 'protected', mOwns = k === 'stamp_victory' && Boolean(mEn && mV > 0 && mSt === S4); let sc = false, queued = false;
+    const lane = LANE_OF[k] || 'protected'; let sc = false, queued = false;
     if (g && ctx?.state === 'running') {
-      regV(lane, { cell: p.cell ?? -1, ...synthCue(g, id, ct(ctx), { ...p, theme: th, reducedMotion: r0, jitter: jit(), musicOwnsHarmony: mOwns }) });
+      startCue(lane, id, p, r0);
       sc = true;
-    } else if (g && ctx && resumePending && ctx.state !== 'running' && ctx.state !== 'closed') {
+    } else if (resumePending && ctx?.state !== 'running' && ctx?.state !== 'closed') {
       const qNow = monoNow();
       for (let i = pendingCues.length - 1; i >= 0; i--) {
         if (qNow - pendingCues[i].queuedAt > PENDING_CUE_TTL_MS) pendingCues.splice(i, 1);
@@ -557,22 +604,72 @@ export function createWebAudioEngine(o0 = {}) {
   return {
     unlock, handleTabHide: hide, handleTabReturn: ret, detachLifecycleListeners: () => us?.(),
     resetMusicPhraseState,
+    adoptDocument(st) {
+      stopMT(); stopAmb(.03); pendingCues.length = 0;
+      clearVoices();
+      resetMusicPhraseState({ resetIdle: true, adopted: true }); prevHintActive = false;
+      const p = st.prefs;
+      sEn = p.sfxEnabled; sV = cl01(p.sfxVolume); mEn = p.musicEnabled; mV = cl01(p.musicVolume);
+      pn = st.screen === 'cover' ? p.pureNewsprint : st.activeRules.pureNewsprint;
+      gMode = st.mode; rm = rig.reducedMotion;
+      pSt = st.screen === 'cover' ? S0 : st.solved ? S4 : S1;
+      vTagPlayed = pSt === S4;
+      mSt = st.paused || st.drawerAutoPaused ? S5a : pSt;
+      pA = mSt === S5a ? monoNow() : 0;
+      g?.setLevels(lvObj()); apStF(mSt);
+    },
     attachLifecycleListeners(env = {}) {
       us?.();
       const w = env.window || G.window, d = env.document || G.document, cl = [];
       const bindHide = env.attachWindowHide !== undefined ? Boolean(env.attachWindowHide) : attachWinHideDefault;
-      const pairs = [[w,'pointerdown',unlock,{capture:true}],[w,'keydown',unlock,{capture:true}]];
+      // Only prime on Chromium. Firefox warns even for an empty suspended
+      // context. Keep the default device, rate and gesture path everywhere.
+      const chromium = w?.navigator?.userAgentData?.brands?.some(b => b.brand === 'Chromium') || w?.chrome || Ctor?.prototype?.setSinkId;
+      if (chromium && w?.requestAnimationFrame) {
+        // An idle callback can be starved until the first press during load.
+        let task;
+        const frame = w.requestAnimationFrame(() => {
+          task = sT(() => { if (!d?.hidden) prime(); }, 0);
+        });
+        cl.push(() => { w.cancelAnimationFrame(frame); if (task != null) cT(task); });
+      }
+      const gesture = e => {
+        if (e?.isTrusted === false) return;
+        if (e?.type === 'pointercancel') {
+          if (!unl) { resumePending = false; pendingCues.length = 0; }
+          return;
+        }
+        if (e?.type === 'pointerup' && (unl || !resumePending)) return;
+        // Touch can receive its first activation on release. Preserve the
+        // press cue in the existing resume queue until the browser permits it.
+        if (!unl && w?.navigator?.userActivation?.hasBeenActive === false) {
+          if (e?.type === 'pointerdown') resumePending = !!Ctor;
+          return;
+        }
+        unlock();
+      };
+      const pairs = ['pointerdown','pointerup','pointercancel','keydown'].map(ev => [w,ev,gesture,{capture:true}]);
       if (bindHide) {
         pairs.push([d,'visibilitychange',()=>d.visibilityState==='hidden'||d.hidden?hide(0):ret()],[w,'blur',()=>hide(0)],[w,'focus',ret],[w,'pagehide',()=>hide(1)]);
       }
       pairs.forEach(([el,ev,fn,cap]) => {
         el?.addEventListener && (el.addEventListener(ev, fn, cap), cl.push(() => el.removeEventListener?.(ev, fn, cap)));
       });
-      us = () => { cl.forEach((f) => f()); us = null; }; return { attached: cl.length > 0 };
+      us = () => { cl.forEach((f) => f()); tryC(() => spare?.close().catch(() => {})); spare = null; us = null; }; return { attached: cl.length > 0 };
     },
     chokeVoice(cell, kind = 'stroke', ms = 11) {
-      const a = ln[kind === 'note' ? 'note' : kind === 'eraser' ? 'eraser' : 'graphite']; let n = 0;
-      for (let i = a.length - 1; i >= 0; i--) if (cell == null || a[i].cell === cell) { stopV(a[i], mx(.005, ms / 1000)); a.splice(i, 1); n++; }
+      const lane = kind === 'note' || kind === 'eraser' ? kind : 'graphite';
+      const matches = p => cell == null || p.cell === cell || p.cells?.includes(cell);
+      let n = 0;
+      for (const list of [ln[lane], pendingCues]) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          const v = list[i];
+          if (list === pendingCues ? v.lane !== lane || !matches(v.p) : !matches(v)) continue;
+          if (list !== pendingCues) stopV(v, mx(.005, ms / 1000));
+          list.splice(i, 1);
+          n++;
+        }
+      }
       rec({ cueId: 'audio_choke', cell, kind, chokeMs: ms, choked: n }); return n;
     },
     setMusicState: sms, enterPauseMuffle: () => sms(S5a), enterAudioAudition: () => sms(S5b), enterScrapbookReprise: () => sms(S5c), exitPauseOrDrawer: () => sms(pSt || S1),
@@ -585,22 +682,22 @@ export function createWebAudioEngine(o0 = {}) {
       return { sfxVolume: sV, musicState: mSt, auditionFired: af };
     },
     applyTheme: apTh, setReducedMotion: setRm, setPureNewsprint: (v) => (pn = v == null ? null : !!v, ePn()),
-    updateGameContext({ phase: ph, progress: pr = 0, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false, mode: md, idleMs: im } = {}) {
+    updateGameContext({ phase: ph, stampContact, progress: pr = 0, dominoFlowActive, emptyCells: ec = 81, conflicts: cf = 0, relaxedMode: rx = false, pureNewsprint: pI, hintActive: ha = false, mode: md, idleMs: im } = {}) {
       if (pI !== undefined) pn = !!pI;
       if (md !== undefined) gMode = (md === 'vein' || md === 'thermal_vein' || md === true) ? 'vein' : 'classic';
       if (im !== undefined) gIdleMs = mx(0, Number(im) || 0);
       if (ph === 'COVER_IDLE') { prevHintActive = false; return sms(S0); }
-      if (ph === 'VICTORY_ANTICIPATE') {
+      if (ph === 'VICTORY_ANTICIPATE' || (ph === 'VICTORY_STAMP_IMPACT' && !stampContact)) {
         prevHintActive = false;
-        if (!vAnt) { vAnt = true; nT = -1; stopMT(); stopAmb(.08); g?.setStateFilter(1e-4, 900, 160); rec({ cueId: 'victory_breath_hush' }); }
+        if (!vAnt) { vAnt = true; stopMT(); stopAmb(.08); g?.setStateFilter(1e-4, 900, 160); rec({ cueId: 'victory_breath_hush' }); }
         return mSt;
       }
       if (ph === 'VICTORY_STAMP_IMPACT' || ph === 'VICTORY_RIBBON_SETTLE' || ph === 'SOLVED_SUMMARY') {
         prevHintActive = false;
-        return sms(S4, vAnt ? { rampMs: 20 } : undefined);
+        return sms(S4, { rampMs: vAnt ? 20 : null, consume: ph !== 'VICTORY_STAMP_IMPACT' && mSt !== S4 });
       }
       if (ph === 'PAUSED_CURTAIN') { prevHintActive = false; return mSt === S5b ? mSt : sms(S5a); }
-      const nx = !rx && !ePn() && cf === 0 && (pr >= .78 || ec <= 18) ? S3 : pr <= .25 ? S1 : S2;
+      const nx = dominoFlowActive ?? (!rx && !ePn() && cf === 0 && ec > 0 && ec <= 18) ? S3 : pr <= .25 ? S1 : S2;
       const nextHint = Boolean(ha), stateChanged = nx !== mSt, hintChanged = nextHint !== prevHintActive;
       sms(nx, { forceFilter: !stateChanged && hintChanged && !nextHint });
       if (nextHint && (stateChanged || hintChanged)) g?.setStateFilter(dbG(-3), 1600, 140);
@@ -612,9 +709,10 @@ export function createWebAudioEngine(o0 = {}) {
     audioTrace() { const o = [], s = rC < 64 ? 0 : rH; for (let i = 0; i < rC; i++) o.push(ring[(s + i) & 63]); return o; },
     onSystemBarrier(r, o = {}) {
       if (r === 'visibilitychange' || r === 'blur') hide(0); else if (r === 'pagehide') hide(1);
-      else if (r === 'pause' && mSt !== S5b) sms(S5a);
+      else if (r === 'pause' && !o.settledVictory && mSt !== S5b) sms(S5a);
       else if (r === 'newGame' || r === 'editionSwitch' || r === 'setState') resetMusicPhraseState({ resetIdle: true });
       else if (r === 'reducedMotionChange' && 'reducedMotion' in o) setRm(o.reducedMotion); else if (r === 'applyTheme' && o.theme) apTh(o.theme);
+      if (o.settledVictory) sms(S4, { consume: true });
       rec({ cueId: 'system_barrier', reason: r });
     },
     getState: () => ({
@@ -625,7 +723,7 @@ export function createWebAudioEngine(o0 = {}) {
       activeVoices: O.fromEntries(O.entries(ln).map(([k, a]) => [k, a.length])),
     }),
     getGraph: () => g,
-    dispose() { us?.(); stopMT(); stopAmb(0); clrS(); pendingCues.length = 0; resumePending = false; O.values(ln).forEach((a) => { while (a.length) stopV(a.pop(), .005); }); tryC(() => ctx?.close?.()?.catch?.(() => {})); ctx = g = null; av = false; },
+    dispose() { us?.(); stopMT(); stopAmb(0); clrS(); pendingCues.length = 0; resumePending = false; clearVoices(.005); tryC(() => ctx?.close?.()?.catch?.(() => {})); ctx = g = null; av = false; },
     audioList: () => ({ music: [...MT], ambience: [...AM], sfx: [...SX, ...MX] }),
     async audioRender(name, sec = 2, wW = false, ro = undefined) {
       const o = ro || {}, OC = o.OfflineAudioContext || o0.OfflineAudioContext || G.OfflineAudioContext || G.webkitOfflineAudioContext;

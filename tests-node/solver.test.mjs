@@ -25,6 +25,7 @@ import {
   TECHNIQUE_IDS,
   TECHNIQUE_META,
   applyHintStep,
+  classifyCruxSource,
   derivedValidMask,
   detectObservableContradictions,
   detectStaleManualNotes,
@@ -1752,4 +1753,29 @@ test('W6-S3-01 (CD-WF6-32/CD-WF6-41): Pure Newsprint detectStaleManualNotes pres
     assert.ok(hScoped.cells.every((c) => scope.has(c)), `${mode}/${tier} stale_notes must only include proof/target cells`);
     assert.deepEqual(hScoped.cells, inScope.filter((c) => mixedNotes[c] !== 0));
   }
+});
+
+test('W6-S3-01: Stage-3 seedProofNotes preserves manually pruned candidates on populated proof cells', () => {
+  const { grid: g, elim } = makeCandidateFixture({ 0: maskOf(1, 2), 4: maskOf(1, 2), 2: maskOf(1, 2, 3) });
+  const notes = new Uint16Array(81);
+  notes[0] = maskOf(1); // player manually pruned 2 from proof cell 0
+  const h = getSmartHint({ grid: g, manualNotes: notes, hintEliminatedMask: elim, mode: 'classic' });
+  assert.equal(h.technique, 'naked_pair');
+  assert.equal(h.stage3.seedProofNotes.some((x) => x.cell === 0), false, 'populated proof cell excluded from seedProofNotes');
+  assert.equal(h.stage3.seedProofNotes.some((x) => x.cell === 4), true, 'empty proof cell still seeded');
+  assert.equal(h.stage3.willSeedNotes, true);
+  applyHintStep({ grid: g, manualNotes: notes, hintEliminatedMask: elim, hint: h });
+  assert.equal(notes[0], maskOf(1), 'pruned candidate 2 must NOT be resurrected on proof cell 0');
+  assert.equal(notes[4], maskOf(1, 2), 'empty proof cell 4 still gets seeded');
+  // Tampered/cached seedProofNotes carrying cell 0 must still skip populated cells in applyHintStep
+  notes[0] = maskOf(1);
+  applyHintStep({ grid: g, manualNotes: notes, hintEliminatedMask: elim, hint: { ...h, stage3: { ...h.stage3, willSeedNotes: true, seedProofNotes: [{ cell: 0, mask: maskOf(1, 2), digits: [1, 2] }] } } });
+  assert.equal(notes[0], maskOf(1), 'applyHintStep never overwrites populated manualNotes');
+});
+
+test('W6-S3-02: classifyCruxSource labels Vein-crux vs Classic-crux vs none cleanly', () => {
+  assert.deepEqual(classifyCruxSource({ cruxTechniqueId: 'two_string_kite' }), { kind: 'classic_crux', label: 'Classic Crux', cruxTechniqueId: 'two_string_kite' });
+  assert.deepEqual(classifyCruxSource({ peakTechniqueId: 'vein_skyscraper' }), { kind: 'vein_crux', label: 'Thermal Vein Crux', cruxTechniqueId: 'vein_skyscraper' });
+  assert.deepEqual(classifyCruxSource({ cruxTechniqueId: 'naked_triple_vein' }), { kind: 'vein_crux', label: 'Thermal Vein Crux', cruxTechniqueId: 'naked_triple_vein' });
+  assert.deepEqual(classifyCruxSource({}), { kind: 'none', label: 'None', cruxTechniqueId: null });
 });

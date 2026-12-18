@@ -213,12 +213,14 @@ export const tests = [
       t.equal((await t.state()).deskPhase, 'SOLVED_SUMMARY', 'W6-P-N01: Pause action on settled solved slot never drops PAUSED_CURTAIN');
       t.equal(await t.page.evaluate(() => Boolean(document.getElementById('pause-curtain')?.hidden)), true, 'W6-P-N01: Pause Curtain remains hidden');
 
-      // 3. W6-P-N01 openDirectToDesk rollover: stale solved Friday Daily rolls onto fresh Saturday Easy (for Easy-only player)
+      // 3. Use real local Saturday on reload, including the clock consulted before the first render.
       await t.game('act', 'setPrefs', { openDirectToDesk: true, musicEnabled: false });
-      await t.page.addInitScript((sat) => { window.__HSG_TEST_DATE = sat; }, FIXED_SAT);
+      await t.page.clock.setFixedTime(new Date(FIXED_SAT + 'T12:00:00'));
       await t.page.reload({ waitUntil: 'load' });
       await t.waitIdle();
       const nextDay = await t.state();
+      t.equal(nextDay.todayDateKey, FIXED_SAT, 'Rollover runs on Saturday');
+      t.equal(nextDay.dateKey, FIXED_SAT, 'Loaded issue belongs to Saturday');
       t.equal(nextDay.screen, 'desk', 'W6-P-N01: openDirectToDesk boots directly onto desk');
       t.equal(nextDay.solved, false, 'W6-P-N01: stale yesterday solved Daily rolls over to a fresh unsolved issue');
       t.equal(nextDay.tier, 'medium', `W6-P-N01 / CD-WF6-29: Easy-only player steps gently to medium on Saturday (never Hard/Expert; got ${nextDay.tier})`);
@@ -532,7 +534,7 @@ export const tests = [
       t.equal(slipOpen, true, 'W6-S3-01: Clicking Apply to This Issue on armed Timed slot opens preview-relaxed-slip');
       await t.shot('r9-preview-relaxed-slip-desktop');
 
-      // Escape cancels preview-relaxed-slip and leaves Slot 0 Timed with focus returned to #set-relaxed
+      // Escape cancels preview-relaxed-slip and leaves Slot 0 Timed with focus returned to #set-relaxed-apply-btn
       await t.page.keyboard.press('Escape');
       await t.waitIdle();
       const afterEsc = await t.page.evaluate(() => ({
@@ -541,7 +543,7 @@ export const tests = [
         relaxed: Boolean(window.__game.getState().activeRules?.relaxed),
       }));
       t.equal(afterEsc.slipHidden, true, 'W6-S3-01: Escape dismisses preview-relaxed-slip');
-      t.equal(afterEsc.activeId, 'set-relaxed', 'W6-S3-01: Escape returns focus to #set-relaxed via SLIP_RETURN_FOCUS');
+      t.equal(afterEsc.activeId, 'set-relaxed-apply-btn', 'W5-S2-13: Escape returns to the exact issue requester');
       t.equal(afterEsc.relaxed, false, 'W6-S3-01: Canceling preview-relaxed-slip keeps Slot 0 Timed');
 
       // Confirm applies Relaxed cleanly to Slot 0

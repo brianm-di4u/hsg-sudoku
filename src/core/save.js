@@ -1,14 +1,14 @@
 // Layer 1: Canonical hsg-sudoku:save:v1 persistence engine.
-// Imports strictly from Layer 0 (core/config.js) and Layer 1 (core/daily.js). Zero upward/circular imports.
 // Implements: getSafeStorage() SecurityError fallback, Owner Decision 1 forward schemaVersion > 1 read-only lock,
 // two-tab pre-write revision check & storage-event monotonic union-merge + conflict signal,
 // tiered QuotaExceededError compaction (undoStack 200->50->0, prune >30d attemptFlags & >400d daily logs),
 // and wall-clock Date.now() elapsedMs flush on mutation / visibilitychange / blur / pagehide.
 
-import { APP_META, BUDGETS, DEFAULT_PREFS } from './config.js';
+import { APP_META, GAME_LIMITS, DEFAULT_PREFS } from './config.js';
+import { INTRO_ALPHA_SEED_ID, getSeedCount } from '../data/seeds-packed.js';
 import {
-  MS_PER_DAY,
   computeDailyStreak,
+  MS_PER_DAY, resolveDailyEdition, makeFreeInstanceId, getFreeTransformSeed,
   dateKeyToUtcDay,
   isValidDateKey,
 } from './daily.js';
@@ -43,9 +43,16 @@ const PREF_ENUMS = {
 };
 const VALID_MODES = new Set(['classic', 'vein']);
 const VALID_TIERS = new Set(['easy', 'medium', 'hard', 'expert']);
-const posInt = (v) => Math.max(0, Number(v) | 0);
-const finNum = (v, fb = 0) => (Number.isFinite(Number(v)) ? Number(v) : fb);
-const validDk = (v) => (typeof v === 'string' && isValidDateKey(v) ? v : null);
+const isObj = (v) => !!v && typeof v === 'object';
+const isFn = (v) => typeof v === 'function';
+const isStr = (v) => typeof v === 'string';
+const finNum = (v, fb = 0) => (typeof v !== 'object' && Number.isFinite(Number(v)) ? Number(v) : fb);
+const posInt = (v) => Math.max(0, finNum(v) | 0);
+const validDk = (v) => (isStr(v) && isValidDateKey(v) ? v : null);
+const uniqInts = (a) => Array.from(new Set(a)).sort((x, y) => x - y);
+const uniqIds = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => isStr(v) && v))).slice(0, 28) : []);
+const errCode = (e, names, codes) => !!e && (names.includes(e.name) || codes.includes(e.code));
+const roErr = (reason, doc, fsv, cd = false) => ({ saved: false, readOnly: true, reason, foreignSchemaVersion: fsv, conflictDetected: cd, compactedTier: 0, doc });
 
 let tabSeq = 0;
 export function createTabId(nowFn = () => Date.now()) {
@@ -59,7 +66,7 @@ export function getSafeStorage(storageOverride = undefined) {
     const store = storageOverride !== undefined
       ? storageOverride
       : (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
-    if (!store || typeof store.getItem !== 'function' || typeof store.setItem !== 'function') {
+    if (!store || !isFn(store.getItem) || !isFn(store.setItem)) {
       return { available: false, storage: null, reason: 'unavailable', error: null };
     }
     // Probe read access (throws SecurityError in restricted iframes / blocked-cookie profiles)
@@ -75,20 +82,8 @@ export function getSafeStorage(storageOverride = undefined) {
   }
 }
 
-export function isQuotaExceededError(err) {
-  if (!err) return false;
-  return (
-    err.name === 'QuotaExceededError'
-    || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
-    || err.code === 22
-    || err.code === 1014
-  );
-}
-
-function isSecurityError(err) {
-  if (!err) return false;
-  return err.name === 'SecurityError' || err.code === 18;
-}
+export const isQuotaExceededError = (e) => errCode(e, ['QuotaExceededError', 'NS_ERROR_DOM_QUOTA_REACHED'], [22, 1014]);
+const isSecurityError = (e) => errCode(e, ['SecurityError'], [18]);
 
 export function createEmptyLedger(isVein = false) {
   const base = {
@@ -124,6 +119,7 @@ export function createEmptySave(tabId = createTabId(), nowMs = Date.now()) {
     activeSlotIndex: 0,
     slots: [null, null, null],
     attemptFlags: {},
+    freeWins: [],
     ledgers: {
       classic: createEmptyLedger(false),
       vein: createEmptyLedger(true),
@@ -139,99 +135,131 @@ export function createEmptySave(tabId = createTabId(), nowMs = Date.now()) {
   };
 }
 
+const bounded = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+const vector = (a, max, length = 81) => Array.isArray(a) && a.length === length && a.every(v => bounded(v, max));
 function sanitizeIntArray(arr, len, maxVal) {
-  const out = new Array(len).fill(0);
-  if (!arr || typeof arr.length !== 'number') return out;
-  const n = Math.min(len, arr.length);
-  for (let i = 0; i < n; i++) {
-    const v = Number(arr[i]) | 0;
-    out[i] = v >= 0 && v <= maxVal ? v : 0;
-  }
-  return out;
+  return Array.from({ length: len }, (_, i) => bounded(arr?.[i], maxVal) ? arr[i] : 0);
 }
 
-function parseSparseMask(sp, arr) {
-  const out = new Array(81).fill(0);
-  if (Array.isArray(sp)) {
-    for (let i = 0; i < sp.length; i++) {
-      const p = sp[i];
-      if (Array.isArray(p) && p.length >= 2) { const idx = p[0] | 0; if (idx >= 0 && idx < 81) out[idx] = p[1] & 0x1ff; }
-    }
-  } else if (Array.isArray(arr)) {
-    for (let i = 0; i < Math.min(81, arr.length); i++) out[i] = arr[i] & 0x1ff;
+function readMask(sparse, full) {
+  if (sparse === undefined) return full === undefined ? new Uint16Array(81) : vector(full, 511) && Uint16Array.from(full);
+  if (!Array.isArray(sparse) || sparse.length > 81) return null;
+  const mask = new Uint16Array(81);
+  for (const pair of sparse) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !bounded(pair[0], 80) || !bounded(pair[1], 511) || mask[pair[0]]) return null;
+    mask[pair[0]] = pair[1];
   }
-  return out;
+  return mask;
 }
 
-function sanitizeCleanSnapshot(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  // Supports compact string/sparse encoding (~250 B) or raw 81-element arrays
-  let grid;
-  if (typeof raw.g === 'string' && raw.g.length === 81) {
-    grid = Array.from({ length: 81 }, (_, i) => { const d = raw.g.charCodeAt(i) - 48; return d >= 0 && d <= 9 ? d : 0; });
-  } else if (Array.isArray(raw.grid)) grid = sanitizeIntArray(raw.grid, 81, 9);
-  else return null;
-  const smudges = (typeof raw.s === 'string' && raw.s.length === 81)
-    ? Array.from({ length: 81 }, (_, i) => (raw.s.charCodeAt(i) === 49 ? 1 : 0))
-    : sanitizeIntArray(raw.smudges, 81, 1);
-  return encodeCleanSnapshot({
-    grid, smudges,
-    manualNotes: parseSparseMask(raw.n, raw.manualNotes),
-    hintEliminatedMask: parseSparseMask(raw.e, raw.hintEliminatedMask),
-    moveCount: posInt(raw.m ?? raw.moveCount),
-  });
+export function decodeCleanSnapshot(raw) {
+  if (!raw) return null;
+  const grid = typeof raw.g === 'string' && /^\d{81}$/.test(raw.g) ? Uint8Array.from(raw.g, Number) : vector(raw.grid, 9) && Uint8Array.from(raw.grid);
+  const smudges = typeof raw.s === 'string' && /^[01]{81}$/.test(raw.s) ? Uint8Array.from(raw.s, Number) : vector(raw.smudges, 1) && Uint8Array.from(raw.smudges);
+  const manualNotes = readMask(raw.n, raw.manualNotes), hintEliminatedMask = readMask(raw.e, raw.hintEliminatedMask);
+  const moveCount = raw.m ?? raw.moveCount;
+  return grid && smudges && manualNotes && hintEliminatedMask && bounded(moveCount, Number.MAX_SAFE_INTEGER)
+    ? { grid, smudges, manualNotes, hintEliminatedMask, moveCount } : null;
 }
 
 // Compact ~200-260 B representation of lastCleanBoardSnapshot (WF-6 Section 2.6).
 export function encodeCleanSnapshot(snap) {
   if (!snap) return null;
-  let g = '';
-  let s = '';
-  const n = [];
-  const e = [];
-  for (let i = 0; i < 81; i++) {
-    const gv = (snap.grid[i] | 0);
-    g += (gv >= 0 && gv <= 9) ? String(gv) : '0';
-    s += snap.smudges && snap.smudges[i] ? '1' : '0';
-    const nv = snap.manualNotes ? (snap.manualNotes[i] & 0x1ff) : 0;
-    if (nv !== 0) n.push([i, nv]);
-    const ev = snap.hintEliminatedMask ? (snap.hintEliminatedMask[i] & 0x1ff) : 0;
-    if (ev !== 0) e.push([i, ev]);
+  const out = {
+    g: Array.from(snap.grid, v => bounded(v, 9) ? v : 0).join(''),
+    s: Array.from({ length: 81 }, (_, i) => snap.smudges?.[i] ? 1 : 0).join(''),
+    m: posInt(snap.moveCount),
+  };
+  for (const [key, mask] of [['n', snap.manualNotes], ['e', snap.hintEliminatedMask]]) {
+    mask?.forEach((v, i) => { if (v & 511) (out[key] ||= []).push([i, v & 511]); });
   }
-  const out = { g, s, m: Math.max(0, Number(snap.moveCount) | 0) };
-  if (n.length > 0) out.n = n;
-  if (e.length > 0) out.e = e;
   return out;
 }
 
-export function decodeCleanSnapshot(compact) {
-  if (!compact || typeof compact !== 'object') return null;
-  const norm = sanitizeCleanSnapshot(compact);
-  if (!norm) return null;
-  const grid = new Uint8Array(81);
-  const smudges = new Uint8Array(81);
-  const manualNotes = new Uint16Array(81);
-  const hintEliminatedMask = new Uint16Array(81);
-  for (let i = 0; i < 81; i++) {
-    grid[i] = norm.g.charCodeAt(i) - 48;
-    smudges[i] = norm.s.charCodeAt(i) === 49 ? 1 : 0;
+// Only external documents need puzzle materialization. Internal copies already
+// crossed this boundary, including parked drafts adopted from another tab.
+function recoverSlot(slot, raw, index, materialize, notice) {
+  const reject = () => { notice(); return null; };
+  if (!slot || ['mode', 'tier', 'seedIdx', 'transformSeed', 'dateKey'].some(k => raw[k] !== slot[k])) return reject();
+  const { mode, tier, dateKey, seedIdx, transformSeed, puzzleInstanceId: id } = slot;
+  if (slot.isIntroSeed) {
+    if (index !== 2 || dateKey || mode !== 'vein' || tier !== 'easy' || id !== INTRO_ALPHA_SEED_ID || seedIdx !== 512 || transformSeed) return reject();
+  } else {
+    const count = getSeedCount(mode, tier);
+    if (!bounded(seedIdx, count - 1)) return reject();
+    if (dateKey) {
+      const daily = resolveDailyEdition(dateKey, mode, tier, count);
+      if (index !== (mode === 'vein' ? 1 : 0) || daily.puzzleInstanceId !== id || daily.seedIdx !== seedIdx || daily.transformSeed !== transformSeed) return reject();
+    } else {
+      const issue = Number(id.split(':')[3]);
+      if (index !== 2 || !bounded(issue, Number.MAX_SAFE_INTEGER) || makeFreeInstanceId(mode, tier, issue) !== id || getFreeTransformSeed(mode, tier, issue) !== transformSeed) return reject();
+    }
   }
-  if (norm.n) for (let i = 0; i < norm.n.length; i++) manualNotes[norm.n[i][0]] = norm.n[i][1];
-  if (norm.e) for (let i = 0; i < norm.e.length; i++) hintEliminatedMask[norm.e[i][0]] = norm.e[i][1];
-  return { grid, manualNotes, hintEliminatedMask, smudges, moveCount: norm.m };
+  const { givens, solution } = materialize(slot);
+  const repair = () => { slot.cleanInkEligible = slot.pureNewsprintEligible = false; notice(); };
+  if (!vector(raw.grid, 9) || !vector(raw.smudges, 1) || !vector(raw.manualNotes, 511) ||
+      !vector(raw.hintEliminatedMask, 511) || !vector(raw.boxEvents, 2, 9) ||
+      ['elapsedMs', 'moveCount', 'hintsUsed', 'nudgesUsed', 'proofreadCount'].some(k => raw[k] != null && raw[k] !== slot[k])) repair();
+  givens.forEach((digit, i) => {
+    if (digit && digit !== slot.grid[i]) { slot.grid[i] = digit; repair(); }
+  });
+  const complete = solution.every((digit, i) => slot.grid[i] === digit);
+  if (slot.solved !== complete) {
+    slot.solved = complete;
+    slot.practiceReplay = slot.solved;
+    slot.newlyUnlockedClippingId = null;
+    repair();
+  }
+  const safeSnapshot = (value, clean) => {
+    const snap = decodeCleanSnapshot(value);
+    return snap && givens.every((digit, i) => (!digit || snap.grid[i] === digit) &&
+      (!clean || (snap.grid[i] ? snap.grid[i] === solution[i] : !(snap.hintEliminatedMask[i] & (1 << (solution[i] - 1))))));
+  };
+  if (raw.lastCleanBoardSnapshot != null && !safeSnapshot(slot.lastCleanBoardSnapshot, true)) {
+    slot.lastCleanBoardSnapshot = null;
+    repair();
+  }
+  const editable = c => bounded(c, 80) && !givens[c];
+  const changes = (list, max) => Array.isArray(list) && list.length <= 81 &&
+    list.every(ch => editable(ch?.cell) && bounded(ch.prev, max) && bounded(ch.next, max));
+  const note = ch => editable(ch?.c) && bounded(ch.p, 511) && bounded(ch.n, 511);
+  function valid(frame) {
+    switch (frame?.k) {
+      case 'd': case 'e':
+        return editable(frame.c) && bounded(frame.p, 9) &&
+          (frame.k === 'd' ? bounded(frame.n, 9) && frame.n > 0 : frame.p > 0 && bounded(frame.ps, 1)) &&
+          (frame.e === undefined || changes(frame.e, 511));
+      case 'n': return note(frame);
+      case 'b': return Array.isArray(frame.ch) && frame.ch.length <= 81 && frame.ch.every(note);
+      case 'c': return changes(frame.g, 9) && changes(frame.s, 1) && changes(frame.e, 511);
+      case 'h': return changes(frame.g, 9) && changes(frame.n, 511) && changes(frame.e, 511) &&
+        ((!frame.pb && !frame.nb) || (vector(frame.pb, 2, 9) && vector(frame.nb, 2, 9)));
+      case 'w': return safeSnapshot(frame.p, false) && safeSnapshot(frame.n, true);
+      default: return false;
+    }
+  }
+  for (const key of ['undoStack', 'redoStack']) {
+    const stack = slot[key];
+    if (!Array.isArray(raw[key])) repair();
+    // Only the contiguous suffix above the first broken link remains usable.
+    for (let i = stack.length - 1; i >= 0; i--) if (!valid(stack[i])) {
+      stack.splice(0, i + 1); repair(); break;
+    }
+  }
+  return slot;
 }
 
 function sanitizeSlot(raw, prefs = null) {
-  if (!raw || typeof raw !== 'object' || typeof raw.puzzleInstanceId !== 'string' || !raw.puzzleInstanceId) return null;
-  const lim = BUDGETS.undoStackLimit;
+  if (!raw || !isObj(raw) || !isStr(raw.puzzleInstanceId) || !raw.puzzleInstanceId) return null;
+  const lim = GAME_LIMITS.undoStackLimit;
   const rc = raw.newlyUnlockedClippingId !== undefined ? raw.newlyUnlockedClippingId : (raw.newlyUnlockedClipping ?? null);
-  const mc = posInt(raw.moveCount), autoCheckUsed = Boolean(raw.autoCheckUsed);
-  const rr = raw.rules && typeof raw.rules === 'object' ? raw.rules : null;
-  const pn = rr ? Boolean(rr.pureNewsprint) : Boolean(raw.pureNewsprintEligible && !autoCheckUsed && (mc > 0 ? true : prefs?.pureNewsprint));
+  const mc = posInt(raw.moveCount), autoCheckUsed = !!raw.autoCheckUsed;
+  const rr = isObj(raw.rules) ? raw.rules : null;
+  const pn = rr ? !!rr.pureNewsprint : !!(raw.pureNewsprintEligible && !autoCheckUsed && (mc > 0 || prefs?.pureNewsprint));
   const rules = {
-    autoCheck: !pn && (rr ? Boolean(rr.autoCheck) : Boolean(autoCheckUsed || (!raw.pureNewsprintEligible && mc === 0 && prefs?.autoCheck))),
+    autoCheck: !pn && (rr ? !!rr.autoCheck : !!(autoCheckUsed || (!raw.pureNewsprintEligible && mc === 0 && prefs?.autoCheck))),
     pureNewsprint: pn,
-    relaxed: rr ? Boolean(rr.relaxed) : Boolean(raw.relaxedTouched || (mc === 0 && prefs?.relaxedDefault)),
+    relaxed: rr ? !!rr.relaxed : !!(raw.relaxedTouched || (mc === 0 && prefs?.relaxedDefault)),
   };
   return {
     puzzleInstanceId: raw.puzzleInstanceId,
@@ -241,13 +269,14 @@ function sanitizeSlot(raw, prefs = null) {
     tier: VALID_TIERS.has(raw.tier) ? raw.tier : 'easy',
     dateKey: validDk(raw.dateKey),
     isIntroSeed: Boolean(raw.isIntroSeed),
+    playerIssue: raw.playerIssue === true,
     grid: sanitizeIntArray(raw.grid, 81, 9),
     manualNotes: sanitizeIntArray(raw.manualNotes, 81, 0x1ff),
     hintEliminatedMask: sanitizeIntArray(raw.hintEliminatedMask, 81, 0x1ff),
     smudges: sanitizeIntArray(raw.smudges, 81, 1),
     undoStack: Array.isArray(raw.undoStack) ? raw.undoStack.slice(-lim) : [],
     redoStack: Array.isArray(raw.redoStack) ? raw.redoStack.slice(-lim) : [],
-    lastCleanBoardSnapshot: sanitizeCleanSnapshot(raw.lastCleanBoardSnapshot),
+    lastCleanBoardSnapshot: encodeCleanSnapshot(decodeCleanSnapshot(raw.lastCleanBoardSnapshot)),
     elapsedMs: Math.max(0, Math.floor(finNum(raw.elapsedMs))),
     firstMoveArmed: Boolean(raw.firstMoveArmed),
     cleanInkEligible: raw.cleanInkEligible !== false,
@@ -270,37 +299,30 @@ function sanitizeSlot(raw, prefs = null) {
 
 function sanitizeLedger(raw, isVein) {
   const out = createEmptyLedger(isVein);
-  if (!raw || typeof raw !== 'object') return out;
+  if (!isObj(raw)) return out;
   out.currentStreak = posInt(raw.currentStreak);
   out.bestStreak = posInt(raw.bestStreak);
+  const p = raw.streakPrefix;
+  if (Array.isArray(p) && p.length === 2 && p.every(isValidDateKey) && p[0] <= p[1]) out.streakPrefix = p.slice();
   out.lastCompletedDateKey = validDk(raw.lastCompletedDateKey);
-  out.totalSolves = posInt(raw.totalSolves);
-  out.cleanInkSolves = posInt(raw.cleanInkSolves);
-  out.pureNewsprintSolves = posInt(raw.pureNewsprintSolves);
-  if (isVein) { out.veinSolves = Math.max(out.totalSolves, posInt(raw.veinSolves)); out.totalSolves = out.veinSolves; }
-  if (raw.bestTimesMs && typeof raw.bestTimesMs === 'object') {
-    for (const t of VALID_TIERS) {
-      const v = Number(raw.bestTimesMs[t]);
-      out.bestTimesMs[t] = Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
-      if (out.bestTimesMs[t] !== null) out.solvedTiers[t] = true;
-    }
+  for (const k of ['totalSolves', 'cleanInkSolves', 'pureNewsprintSolves']) out[k] = posInt(raw[k]);
+  if (isVein) out.totalSolves = out.veinSolves = Math.max(out.totalSolves, posInt(raw.veinSolves));
+  for (const t of VALID_TIERS) {
+    const v = Number(raw.bestTimesMs?.[t]);
+    if (isObj(raw.bestTimesMs)) out.bestTimesMs[t] = Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+    if (out.bestTimesMs[t] !== null || raw.solvedTiers?.[t]) out.solvedTiers[t] = true;
   }
-  if (raw.solvedTiers && typeof raw.solvedTiers === 'object') {
-    for (const t of VALID_TIERS) if (raw.solvedTiers[t]) out.solvedTiers[t] = true;
-  }
-  if (raw.dailyCompleted && typeof raw.dailyCompleted === 'object') {
+  if (isObj(raw.dailyCompleted)) {
     for (const [dk, to] of Object.entries(raw.dailyCompleted)) {
-      if (!isValidDateKey(dk) || !to || typeof to !== 'object') continue;
+      if (!isValidDateKey(dk) || !isObj(to)) continue;
       const ct = {};
-      for (const [t, rec] of Object.entries(to)) {
-        if (VALID_TIERS.has(t) && rec && typeof rec === 'object') { ct[t] = { ...rec }; out.solvedTiers[t] = true; }
-      }
+      for (const [t, rec] of Object.entries(to)) if (VALID_TIERS.has(t) && isObj(rec)) { ct[t] = { ...rec }; out.solvedTiers[t] = true; }
       if (Object.keys(ct).length) out.dailyCompleted[dk] = ct;
     }
   }
-  if (raw.dailyFirstFinishLock && typeof raw.dailyFirstFinishLock === 'object') {
+  if (isObj(raw.dailyFirstFinishLock)) {
     for (const [lk, rec] of Object.entries(raw.dailyFirstFinishLock)) {
-      if (typeof lk !== 'string' || !rec || typeof rec !== 'object') continue;
+      if (!isObj(rec)) continue;
       out.dailyFirstFinishLock[lk] = { ...rec };
       const lt = lk.split('|')[1];
       if (VALID_TIERS.has(lt)) out.solvedTiers[lt] = true;
@@ -311,34 +333,59 @@ function sanitizeLedger(raw, isVein) {
 
 function sanitizeAttemptFlags(raw) {
   const out = {};
-  if (!raw || typeof raw !== 'object') return out;
+  if (!isObj(raw)) return out;
   for (const [id, fl] of Object.entries(raw)) {
-    if (typeof id !== 'string' || !id || !fl || typeof fl !== 'object') continue;
-    out[id] = {
-      everAssisted: Boolean(fl.everAssisted), everRestarted: Boolean(fl.everRestarted),
-      everSolved: Boolean(fl.everSolved), clippingClaimed: Boolean(fl.clippingClaimed), updatedAt: finNum(fl.updatedAt),
-    };
+    if (!id || !isObj(fl)) continue;
+    out[id] = { ...(fl.testInput && { testInput: true }), everAssisted: !!fl.everAssisted, everRestarted: !!fl.everRestarted, everSolved: !!fl.everSolved, clippingClaimed: !!fl.clippingClaimed, updatedAt: finNum(fl.updatedAt) };
   }
   return out;
 }
 
 function sanitizeClippings(raw) {
-  const uInt = (a) => (Array.isArray(a) ? Array.from(new Set(a.map((v) => Number(v) | 0).filter((n) => n >= 1 && n <= 28))).sort((x, y) => x - y) : []);
-  const uStr = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => typeof v === 'string' && v))).slice(0, 28) : []);
-  return { unlocked: uInt(raw?.unlocked), read: uInt(raw?.read), claimedInstanceIds: uStr(raw?.claimedInstanceIds) };
+  const uI = (a) => (Array.isArray(a) ? uniqInts(a.map((v) => Number(v) | 0).filter((n) => n >= 1 && n <= 28)) : []);
+  return { unlocked: uI(raw?.unlocked), read: uI(raw?.read), claimedInstanceIds: uniqIds(raw?.claimedInstanceIds) };
 }
 
 function sanitizePrefs(raw) {
   const out = createDefaultPrefs();
-  if (!raw || typeof raw !== 'object') return out;
+  if (!isObj(raw)) return out;
   for (const [k, vals] of Object.entries(PREF_ENUMS)) if (vals.includes(raw[k])) out[k] = raw[k];
-  for (const k of PREF_BOOLS) if (k in raw) out[k] = Boolean(raw[k]);
+  for (const k of PREF_BOOLS) if (k in raw) out[k] = !!raw[k];
   for (const k of ['sfxVolume', 'musicVolume']) if (Number.isFinite(Number(raw[k]))) out[k] = Math.min(1, Math.max(0, Number(raw[k])));
-  if ('autoCheck' in raw) out.autoCheck = out.pureNewsprint ? false : Boolean(raw.autoCheck);
+  if ('autoCheck' in raw) out.autoCheck = !out.pureNewsprint && !!raw.autoCheck;
   return out;
 }
 
-export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
+// Keep one interval per consecutive run, never a high-water mark across skipped issues.
+function freeRanges(rows) {
+  const ranges = [], merged = [];
+  for (const row of rows) {
+    const [group, start, end] = typeof row === 'string' ? freeRange(row) : Array.isArray(row) ? row : [];
+    if (typeof group === 'string' && /^free:(classic|vein):(easy|medium|hard|expert)$/.test(group) &&
+        Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end) ranges.push([group, start, end]);
+  }
+  for (const range of ranges.sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1])) {
+    const last = merged[merged.length - 1];
+    if (last && last[0] === range[0] && last[2] + 1 >= range[1]) last[2] = Math.max(last[2], range[2]);
+    else merged.push(range);
+  }
+  return merged;
+}
+
+function freeRange(id) {
+  const split = id.lastIndexOf(':'), issue = Number(id.slice(split + 1));
+  if (String(issue) !== id.slice(split + 1)) return [];
+  return [id.slice(0, split), issue, issue];
+}
+
+export function claimFree(save, id) {
+  const [group, issue] = freeRange(id);
+  if (save.freeWins.some(([key, start, end]) => key === group && issue >= start && issue <= end)) return false;
+  save.freeWins = freeRanges([...save.freeWins, id]);
+  return true;
+}
+
+export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now(), materialize, notice) {
   const base = createEmptySave(tabId, nowMs);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   base.schemaVersion = APP_SCHEMA_VERSION;
@@ -347,17 +394,22 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
   base.updatedAt = Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : nowMs;
   base.activeSlotIndex = [0, 1, 2].includes(raw.activeSlotIndex) ? raw.activeSlotIndex : 0;
   base.prefs = sanitizePrefs(raw.prefs);
-  if (Array.isArray(raw.slots)) {
-    base.slots = [0, 1, 2].map((i) => sanitizeSlot(raw.slots[i], base.prefs));
-  }
   base.attemptFlags = sanitizeAttemptFlags(raw.attemptFlags);
+  if (Array.isArray(raw.freeWins)) base.freeWins = freeRanges(raw.freeWins);
   base.ledgers = {
     classic: sanitizeLedger(raw.ledgers && raw.ledgers.classic, false),
     vein: sanitizeLedger(raw.ledgers && raw.ledgers.vein, true),
   };
-  for (const s of base.slots) {
-    if (s && s.solved && VALID_TIERS.has(s.tier)) base.ledgers[s.mode].solvedTiers[s.tier] = true;
-  }
+  if (materialize && raw.slots != null && !Array.isArray(raw.slots)) notice();
+  base.slots = base.slots.map((_, i) => {
+    const source = Array.isArray(raw.slots) ? raw.slots[i] : null;
+    const slot = sanitizeSlot(source, base.prefs);
+    // Preserve historic tier unlocks from v1 before the ledger carried them.
+    const legacy = slot?.solved && !raw.ledgers?.[slot.mode]?.solvedTiers;
+    const checked = materialize && source != null ? recoverSlot(slot, source, i, materialize, notice) : slot;
+    if (legacy || checked?.solved) base.ledgers[slot.mode].solvedTiers[slot.tier] = true;
+    return checked;
+  });
   base.clippings = sanitizeClippings(raw.clippings);
   if (raw.freeShuffleBags && typeof raw.freeShuffleBags === 'object') {
     for (const [k, v] of Object.entries(raw.freeShuffleBags)) {
@@ -372,87 +424,39 @@ export function normalizeSave(raw, tabId = createTabId(), nowMs = Date.now()) {
   return base;
 }
 
-function minNonNullPositive(a, b) {
-  const va = Number.isFinite(a) && a > 0 ? a : null;
-  const vb = Number.isFinite(b) && b > 0 ? b : null;
-  if (va === null) return vb;
-  if (vb === null) return va;
-  return Math.min(va, vb);
+export function syncStreak(ledger, ref, otherPrefix, cutoff = -Infinity) {
+  const dates = Object.keys(ledger.dailyCompleted);
+  for (const key of Object.keys(ledger.dailyFirstFinishLock)) dates.push(key.split('|')[0]);
+  const prefixes = [ledger.streakPrefix, otherPrefix];
+  for (const pair of prefixes) if (pair) cutoff = Math.max(cutoff, dateKeyToUtcDay(pair[1]) + 1);
+  const streak = computeDailyStreak(dates, ref, prefixes, cutoff);
+  // Pruning only changes stored detail. The active game owns the reference day.
+  if (ref !== undefined || cutoff === -Infinity) ledger.currentStreak = streak.currentStreak;
+  ledger.bestStreak = Math.max(ledger.bestStreak, streak.bestStreak);
+  if (streak.lastCompletedDateKey) ledger.lastCompletedDateKey = streak.lastCompletedDateKey;
+  if (streak.streakPrefix) ledger.streakPrefix = streak.streakPrefix;
 }
 
-function unionLedger(localL, diskL, isVein, referenceDateKey = null) {
-  const out = createEmptyLedger(isVein);
-  const locks = {};
-  for (const src of [diskL.dailyFirstFinishLock, localL.dailyFirstFinishLock]) {
-    for (const [k, rec] of Object.entries(src || {})) {
-      if (!locks[k]) {
-        locks[k] = { ...rec };
-      } else {
-        // Strictly preserve earliest first-finish record
-        const aTs = Number(locks[k].completedAt) || Infinity;
-        const bTs = Number(rec.completedAt) || Infinity;
-        if (bTs < aTs) locks[k] = { ...rec };
-      }
+function unionLedger(local, disk, isVein, ref) {
+  // Both inputs are normalized independent copies. Keep disk on tied timestamps.
+  const earlier = (records, incoming) => {
+    for (const [key, entry] of Object.entries(incoming)) {
+      if (!records[key] || (Number(entry.completedAt) || Infinity) < (Number(records[key].completedAt) || Infinity)) records[key] = entry;
     }
-  }
-  out.dailyFirstFinishLock = locks;
-
-  const dailyCompleted = {};
-  for (const src of [diskL.dailyCompleted, localL.dailyCompleted]) {
-    for (const [dk, tiersObj] of Object.entries(src || {})) {
-      if (!dailyCompleted[dk]) dailyCompleted[dk] = {};
-      for (const [t, rec] of Object.entries(tiersObj || {})) {
-        if (!dailyCompleted[dk][t]) {
-          dailyCompleted[dk][t] = { ...rec };
-        } else {
-          const aTs = Number(dailyCompleted[dk][t].completedAt) || Infinity;
-          const bTs = Number(rec.completedAt) || Infinity;
-          if (bTs < aTs) dailyCompleted[dk][t] = { ...rec };
-        }
-      }
-    }
-  }
-  out.dailyCompleted = dailyCompleted;
-
-  // Also ensure any dateKey present in dailyFirstFinishLock contributes to streak union
-  const streakDates = new Set(Object.keys(dailyCompleted));
-  for (const lockKey of Object.keys(locks)) {
-    const dk = lockKey.split('|')[0];
-    if (isValidDateKey(dk)) streakDates.add(dk);
-  }
-  const streak = computeDailyStreak(Array.from(streakDates), referenceDateKey);
-  out.currentStreak = Math.max(streak.currentStreak, 0);
-  out.bestStreak = Math.max(streak.bestStreak, localL.bestStreak || 0, diskL.bestStreak || 0);
-  out.lastCompletedDateKey = streak.lastCompletedDateKey || localL.lastCompletedDateKey || diskL.lastCompletedDateKey;
-
-  const uniqueLockCount = Object.keys(locks).length;
-  out.totalSolves = Math.max(localL.totalSolves || 0, diskL.totalSolves || 0, uniqueLockCount);
-  out.cleanInkSolves = Math.max(localL.cleanInkSolves || 0, diskL.cleanInkSolves || 0);
-  out.pureNewsprintSolves = Math.max(localL.pureNewsprintSolves || 0, diskL.pureNewsprintSolves || 0);
-  if (isVein) {
-    out.veinSolves = Math.max(out.totalSolves, localL.veinSolves || 0, diskL.veinSolves || 0);
-    out.totalSolves = out.veinSolves;
-  }
-
+  };
+  earlier(disk.dailyFirstFinishLock, local.dailyFirstFinishLock);
+  for (const [date, tiers] of Object.entries(local.dailyCompleted)) earlier(disk.dailyCompleted[date] ||= {}, tiers);
+  for (const field of ['totalSolves', 'cleanInkSolves', 'pureNewsprintSolves', 'bestStreak']) disk[field] = Math.max(local[field], disk[field]);
+  disk.totalSolves = Math.max(disk.totalSolves, Object.keys(disk.dailyFirstFinishLock).length);
+  if (isVein) disk.veinSolves = disk.totalSolves;
   for (const t of VALID_TIERS) {
-    out.bestTimesMs[t] = minNonNullPositive(
-      localL.bestTimesMs && localL.bestTimesMs[t],
-      diskL.bestTimesMs && diskL.bestTimesMs[t],
-    );
-    out.solvedTiers[t] = Boolean(
-      (localL.solvedTiers && localL.solvedTiers[t])
-      || (diskL.solvedTiers && diskL.solvedTiers[t])
-      || out.bestTimesMs[t] !== null,
-    );
+    const time = local.bestTimesMs[t];
+    if (time !== null && (disk.bestTimesMs[t] === null || time < disk.bestTimesMs[t])) disk.bestTimesMs[t] = time;
+    disk.solvedTiers[t] ||= local.solvedTiers[t];
   }
-  for (const tiersObj of Object.values(dailyCompleted)) {
-    for (const t of VALID_TIERS) if (tiersObj[t]) out.solvedTiers[t] = true;
-  }
-  for (const lockKey of Object.keys(locks)) {
-    const t = lockKey.split('|')[1];
-    if (VALID_TIERS.has(t)) out.solvedTiers[t] = true;
-  }
-  return out;
+  disk.lastCompletedDateKey = local.lastCompletedDateKey || disk.lastCompletedDateKey;
+  syncStreak(disk, ref ?? null, local.streakPrefix);
+  return disk;
 }
 
 const cloneSlot = (s) => (s ? { ...s, rules: s.rules ? { ...s.rules } : undefined } : null);
@@ -472,14 +476,12 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
       vein: unionLedger(local.ledgers.vein, disk.ledgers.vein, true, referenceDateKey),
     },
     clippings: {
-      unlocked: Array.from(new Set([...disk.clippings.unlocked, ...local.clippings.unlocked])).sort((a, b) => a - b),
-      read: Array.from(new Set([...disk.clippings.read, ...local.clippings.read])).sort((a, b) => a - b),
-      claimedInstanceIds: Array.from(new Set([
-        ...disk.clippings.claimedInstanceIds,
-        ...local.clippings.claimedInstanceIds,
-      ])).slice(0, 28),
+      unlocked: uniqInts([...disk.clippings.unlocked, ...local.clippings.unlocked]),
+      read: uniqInts([...disk.clippings.read, ...local.clippings.read]),
+      claimedInstanceIds: uniqIds([...disk.clippings.claimedInstanceIds, ...local.clippings.claimedInstanceIds]),
     },
     attemptFlags: {},
+    freeWins: freeRanges([...local.freeWins, ...disk.freeWins]),
     freeShuffleBags: { ...disk.freeShuffleBags, ...local.freeShuffleBags },
     freeIssueCounters: { ...local.freeIssueCounters },
     prefs: {
@@ -501,6 +503,7 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
     const b = local.attemptFlags[id];
     if (a && b) {
       merged.attemptFlags[id] = {
+        ...((a.testInput || b.testInput) && { testInput: true }),
         everAssisted: Boolean(a.everAssisted || b.everAssisted),
         everRestarted: Boolean(a.everRestarted || b.everRestarted),
         everSolved: Boolean(a.everSolved || b.everSolved),
@@ -524,26 +527,12 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
   return merged;
 }
 
-function slotsDiffer(aSlots, bSlots) {
-  for (let i = 0; i < 3; i++) {
-    const a = aSlots && aSlots[i];
-    const b = bSlots && bSlots[i];
-    if (Boolean(a) !== Boolean(b)) return true;
-    if (!a || !b) continue;
-    if (
-      a.puzzleInstanceId !== b.puzzleInstanceId
-      || a.moveCount !== b.moveCount
-      || a.solved !== b.solved
-      || JSON.stringify(a.grid) !== JSON.stringify(b.grid)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+// Compare editable state, including pencil and elimination masks, rules, clean
+// snapshot and both histories. An elapsed second alone is not an edit.
+const draftKey = slot => slot && JSON.stringify({ ...sanitizeSlot(slot), elapsedMs: 0, updatedAt: 0 });
 
 export function pruneOldEntries(doc, nowMs = Date.now()) {
-  const activeIds = new Set(), activeLocks = new Set();
+  const activeIds = new Set([INTRO_ALPHA_SEED_ID]), activeLocks = new Set();
   for (let i = 0; i < 3; i++) {
     const sl = doc.slots?.[i];
     if (!sl) continue;
@@ -558,15 +547,14 @@ export function pruneOldEntries(doc, nowMs = Date.now()) {
   for (const mk of ['classic', 'vein']) {
     const l = doc.ledgers?.[mk];
     if (!l) continue;
+    syncStreak(l, undefined, null, logCutoffDay);
     for (const dk of Object.keys(l.dailyCompleted || {})) if (isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) delete l.dailyCompleted[dk];
     for (const lk of Object.keys(l.dailyFirstFinishLock || {})) {
       const [dk, t] = lk.split('|');
       if (!activeLocks.has(`${mk}|${dk}|${t}`) && isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) delete l.dailyFirstFinishLock[lk];
     }
   }
-  if (Array.isArray(doc.clippings?.claimedInstanceIds)) {
-    doc.clippings.claimedInstanceIds = Array.from(new Set(doc.clippings.claimedInstanceIds.filter((v) => typeof v === 'string' && v))).slice(0, 28);
-  }
+  if (Array.isArray(doc.clippings?.claimedInstanceIds)) doc.clippings.claimedInstanceIds = uniqIds(doc.clippings.claimedInstanceIds);
 }
 
 // Tiered QuotaExceededError compaction preserving active boards, streaks, bestTimes, and unlocked clippings.
@@ -633,14 +621,14 @@ function readDiskRecord(storage) {
 // Stateful persistence manager coordinating OD1 read-only guard, two-tab sync, QuotaExceeded compaction,
 // and wall-clock Date.now() flush on visibilitychange / blur / pagehide.
 export function createSaveManager(options = {}) {
-  const nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
+  const nowFn = isFn(options.nowFn) ? options.nowFn : () => Date.now();
   const tabId = options.tabId || createTabId(nowFn);
   const storageProbe = getSafeStorage(options.storage);
   const storage = storageProbe.available ? storageProbe.storage : null;
 
   const status = {
     tabId,
-    storageAvailable: storageProbe.available,
+    storageAvailable: storageProbe.available, sessionOnly: !storage,
     saveReadOnly: !storageProbe.available,
     readOnlyReason: storageProbe.available ? null : 'storage_unavailable',
     foreignSchemaVersion: null,
@@ -663,10 +651,45 @@ export function createSaveManager(options = {}) {
   }
 
   function enterForwardSchemaLock(foreignVersion) {
+    status.tabConflict = null;
     status.saveReadOnly = true; status.readOnlyReason = 'forward_schema';
     status.foreignSchemaVersion = foreignVersion; status.bannerMessage = formatForwardSchemaBanner(foreignVersion);
     if (typeof options.onForwardSchema === 'function') options.onForwardSchema(foreignVersion, status.bannerMessage);
   }
+
+  let accepted = [null, null, null], writer;
+  function accept(doc) {
+    accepted = doc.slots.map(draftKey);
+    writer = doc.tabId;
+    status.lastSyncedRevision = doc.revision;
+    status.tabConflict = null;
+  }
+
+  function reconcile(local, disk, dateKey, choice) {
+    const latest = choice === 'load_latest';
+    const merged = latest ? unionMergeSaves(disk, local, dateKey) : unionMergeSaves(local, disk, dateKey);
+    const disputed = [];
+    merged.slots = local.slots.map((slot, i) => {
+      const mine = draftKey(slot), other = draftKey(disk.slots[i]);
+      if (mine === other || other === accepted[i]) return slot;
+      // A remote-only edit to a parked issue can be kept independently.
+      // Never replace the mounted draft while it is under the player's hand.
+      if (latest || (i !== local.activeSlotIndex && mine === accepted[i] && !status.tabConflict?.disputed.includes(i))) return sanitizeSlot(disk.slots[i]);
+      disputed.push(i);
+      return slot;
+    });
+    if (!choice && disputed.length) {
+      status.tabConflict = { detectedAt: nowFn(), message: TAB_CONFLICT_MESSAGE, diskRevision: disk.revision, diskTabId: disk.tabId, diskDoc: disk, disputed, actions: ['load_latest', 'keep_local'] };
+      options.onTabConflict?.(status.tabConflict, merged);
+    } else if (!choice) status.tabConflict = null;
+    return merged;
+  }
+
+  function repairNotice() {
+    status.repaired = true;
+    status.bannerMessage = CORRUPTED_SAVE_BANNER;
+  }
+  const importSave = (raw, id, now) => normalizeSave(raw, id, now, options.materialize, repairNotice);
 
   function load() {
     const empty = () => ({ doc: createEmptySave(tabId, nowFn()), status: { ...status } });
@@ -674,54 +697,79 @@ export function createSaveManager(options = {}) {
     const rec = readDiskRecord(storage);
     if (rec.kind === 'access_error') { markUnavailable(); return empty(); }
     if (rec.kind === 'forward_schema') { enterForwardSchemaLock(rec.schemaVersion); return empty(); }
-    if (rec.kind === 'corrupt') { status.repaired = true; status.bannerMessage = CORRUPTED_SAVE_BANNER; status.lastSyncedRevision = 0; return empty(); }
+    if (rec.kind === 'corrupt') { repairNotice(); status.lastSyncedRevision = 0; return empty(); }
     if (rec.kind === 'empty') { status.lastSyncedRevision = 0; return empty(); }
-    const normalized = normalizeSave(rec.raw, tabId, nowFn());
-    status.lastSyncedRevision = normalized.revision;
+    const normalized = importSave(rec.raw, tabId, nowFn());
+    accept(normalized);
     return { doc: normalized, status: { ...status } };
   }
 
-  function saveNow(doc, opts = {}) {
+  function saveNow(doc, opts = {}, choice = null) {
     const nowMs = nowFn();
-    if (!storage || status.saveReadOnly) {
-      return { saved: false, readOnly: true, reason: status.readOnlyReason || 'storage_unavailable', foreignSchemaVersion: status.foreignSchemaVersion, conflictDetected: false, compactedTier: 0, doc };
-    }
+    if (!storage || status.saveReadOnly) return roErr(status.readOnlyReason || 'storage_unavailable', doc, status.foreignSchemaVersion);
     const diskRec = readDiskRecord(storage);
-    if (diskRec.kind === 'access_error') {
-      markUnavailable();
-      return { saved: false, readOnly: true, reason: 'storage_unavailable', conflictDetected: false, compactedTier: 0, doc };
-    }
-    if (diskRec.kind === 'forward_schema') {
-      enterForwardSchemaLock(diskRec.schemaVersion);
-      return { saved: false, readOnly: true, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion, conflictDetected: false, compactedTier: 0, doc };
-    }
+    if (diskRec.kind === 'access_error') { markUnavailable(); return roErr('storage_unavailable', doc); }
+    if (diskRec.kind === 'forward_schema') { enterForwardSchemaLock(diskRec.schemaVersion); return roErr('forward_schema', doc, diskRec.schemaVersion); }
 
-    let toWrite = doc, conflictDetected = false;
-    if (diskRec.kind === 'ok') {
-      const diskDoc = normalizeSave(diskRec.raw, diskRec.raw.tabId || 'remote', nowMs);
-      if (diskDoc.revision > status.lastSyncedRevision && diskDoc.tabId !== tabId) {
-        toWrite = unionMergeSaves(doc, diskDoc, opts.referenceDateKey || null);
-        conflictDetected = true;
-        if (slotsDiffer(doc.slots, diskDoc.slots)) {
-          status.tabConflict = { detectedAt: nowMs, message: TAB_CONFLICT_MESSAGE, diskRevision: diskDoc.revision, diskTabId: diskDoc.tabId, diskDoc, actions: ['load_latest', 'keep_local'] };
-          if (typeof options.onTabConflict === 'function') options.onTabConflict(status.tabConflict, toWrite);
+    const pending = status.tabConflict;
+    let toWrite = doc;
+    // Finish against the actual document, even after a tab-id/revision collision.
+    const conflictDetected = !!pending || (diskRec.kind === 'ok' &&
+      (!!opts.finish || diskRec.raw.revision !== status.lastSyncedRevision || diskRec.raw.tabId !== writer));
+    if (conflictDetected) {
+      const disk = diskRec.kind === 'ok' && importSave(diskRec.raw, 'remote', nowMs);
+      // A click only authorizes the revision the player was offered.
+      const decision = choice && pending && disk && JSON.stringify(disk) === JSON.stringify(pending.diskDoc) ? choice : null;
+      if (disk) toWrite = reconcile(doc, disk, opts.referenceDateKey, decision);
+      if (!decision && (choice || (status.tabConflict && !opts.finish))) return { saved: false, reason: 'tab_conflict', conflictDetected, doc: toWrite, tabConflict: status.tabConflict };
+      if (decision === 'load_latest') {
+        // No write on ordinary adoption. A local award or independent draft
+        // still has to survive the subsequent reload.
+        const progress = s => JSON.stringify([s.slots.map(draftKey), s.ledgers, s.attemptFlags, s.clippings, s.freeWins, s.freeIssueCounters]);
+        if (progress(toWrite) === progress(disk)) {
+          accept(disk);
+          return { saved: true, doc: toWrite };
         }
       }
     }
 
+    // The lock orders competing finishes. Check once more after reconciliation
+    // for edits by ordinary writers, before mutating any totals or slot flags.
+    const disputed = status.tabConflict;
+    if (opts.finish) {
+      if (disputed && diskRec.kind !== 'ok') return { saved: false, reason: 'tab_conflict', doc };
+      const current = readDiskRecord(storage);
+      if (current.kind === 'access_error') {
+        markUnavailable();
+        return { saved: false, readOnly: true, reason: status.readOnlyReason, doc };
+      }
+      if (current.kind !== diskRec.kind || JSON.stringify(current.raw) !== JSON.stringify(diskRec.raw)) {
+        if (opts.retry) return { saved: false, reason: 'changed', doc };
+        return saveNow(doc, { ...opts, retry: true });
+      }
+      if (opts.finish(toWrite).practiceReplay && disputed) return { saved: false, reason: 'tab_conflict', doc: toWrite };
+    }
     const nextRev = Math.max(toWrite.revision || 0, status.lastSyncedRevision) + 1;
     toWrite.schemaVersion = APP_SCHEMA_VERSION; toWrite.revision = nextRev; toWrite.tabId = tabId; toWrite.updatedAt = nowMs;
 
-    const writeRes = writeWithCompaction(storage, toWrite, nowMs);
+    // Credit a distinct proof even during a conflict. Never elect a draft on
+    // behalf of the player. Leave the disputed boards exactly as stored.
+    const candidate = disputed && !choice ? { ...toWrite, activeSlotIndex: disputed.diskDoc.activeSlotIndex,
+      slots: toWrite.slots.map((slot, i) => disputed.disputed.includes(i) ? disputed.diskDoc.slots[i] : slot),
+    } : toWrite;
+    const writeRes = writeWithCompaction(storage, candidate, nowMs);
     if (!writeRes.saved) {
       const isQuota = isQuotaExceededError(writeRes.error);
       if (isSecurityError(writeRes.error)) markUnavailable();
       else if (isQuota) { status.quotaExceeded = true; status.bannerMessage = QUOTA_EXCEEDED_BANNER; }
-      return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: writeRes.doc, error: writeRes.error };
+      return { saved: false, readOnly: status.saveReadOnly, reason: isQuota ? 'quota_exceeded' : 'write_error', conflictDetected, compactedTier: writeRes.compactedTier, doc: toWrite, error: writeRes.error };
     }
-    status.lastSyncedRevision = nextRev; status.lastCompactedTier = writeRes.compactedTier;
+    // Compare remote changes against the actual disk copy. Never install its trimmed history in play.
+    if (candidate === toWrite) accept(writeRes.doc);
+    else status.tabConflict = { ...disputed, diskDoc: normalizeSave(writeRes.doc), diskRevision: nextRev, diskTabId: tabId };
+    status.lastCompactedTier = writeRes.compactedTier;
     if (status.quotaExceeded) clearQuotaFlag();
-    return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: writeRes.doc, tabConflict: status.tabConflict };
+    return { saved: true, readOnly: false, reason: 'ok', conflictDetected, compactedTier: writeRes.compactedTier, bytes: writeRes.bytes, doc: toWrite, tabConflict: status.tabConflict };
   }
 
   // Handle cross-tab window 'storage' event without clobbering active board work.
@@ -729,7 +777,7 @@ export function createSaveManager(options = {}) {
     if (!event || (event.key !== null && event.key !== SAVE_KEY)) return null;
     if (event.newValue === null || event.newValue === undefined || event.newValue === '') {
       const fresh = createEmptySave(tabId, nowFn());
-      status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
+      accept(fresh); clearQuotaFlag();
       return { kind: 'cleared_remotely', action: 'cleared_remotely', doc: fresh, save: fresh };
     }
     let parsed;
@@ -740,33 +788,17 @@ export function createSaveManager(options = {}) {
       enterForwardSchemaLock(ver);
       return { kind: 'forward_schema', foreignSchemaVersion: ver, doc: currentDoc };
     }
-    const diskDoc = normalizeSave(parsed, parsed.tabId || 'remote', nowFn());
-    if (diskDoc.tabId === tabId) return null;
-    const merged = unionMergeSaves(currentDoc, diskDoc, referenceDateKey);
-    status.lastSyncedRevision = Math.max(status.lastSyncedRevision, diskDoc.revision);
-    const hasBoardDiff = slotsDiffer(currentDoc.slots, diskDoc.slots);
-    if (hasBoardDiff) {
-      status.tabConflict = { detectedAt: nowFn(), message: TAB_CONFLICT_MESSAGE, diskRevision: diskDoc.revision, diskTabId: diskDoc.tabId, diskDoc, actions: ['load_latest', 'keep_local'] };
-      if (typeof options.onTabConflict === 'function') options.onTabConflict(status.tabConflict, merged);
-    }
-    return { kind: hasBoardDiff ? 'tab_conflict' : 'monotonic_sync', doc: merged, tabConflict: status.tabConflict };
+    const diskDoc = importSave(parsed, parsed.tabId || 'remote', nowFn());
+    if (diskDoc.revision < (status.tabConflict?.diskRevision ?? status.lastSyncedRevision)) return null;
+    const merged = reconcile(currentDoc, diskDoc, referenceDateKey);
+    if (!status.tabConflict) accept(diskDoc);
+    return { kind: status.tabConflict ? 'tab_conflict' : 'monotonic_sync', doc: merged, tabConflict: status.tabConflict };
   }
 
   function resolveTabConflict(choice, currentDoc, referenceDateKey = null) {
-    const conflict = status.tabConflict;
-    status.tabConflict = null;
-    if (!conflict) return currentDoc;
-    if (choice === 'load_latest') {
-      const merged = unionMergeSaves(conflict.diskDoc, currentDoc, referenceDateKey);
-      merged.slots = conflict.diskDoc.slots.map(cloneSlot);
-      merged.activeSlotIndex = conflict.diskDoc.activeSlotIndex;
-      status.lastSyncedRevision = Math.max(status.lastSyncedRevision, conflict.diskDoc.revision);
-      saveNow(merged, { referenceDateKey });
-      return merged;
-    }
-    const kept = unionMergeSaves(currentDoc, conflict.diskDoc, referenceDateKey);
-    saveNow(kept, { referenceDateKey });
-    return kept;
+    if (!status.tabConflict?.actions.includes(choice)) return currentDoc;
+    const result = saveNow(currentDoc, { referenceDateKey }, choice);
+    return result.saved ? result.doc : currentDoc;
   }
 
   function clearAllData() {
@@ -780,10 +812,12 @@ export function createSaveManager(options = {}) {
         enterForwardSchemaLock(diskRec.schemaVersion);
         return { cleared: false, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion };
       }
-      try { storage.removeItem(SAVE_KEY); } catch {}
+      try { storage.removeItem(SAVE_KEY); }
+      catch { return { cleared: false, reason: 'remove_failed' }; }
     }
-    status.lastSyncedRevision = 0; status.tabConflict = null; clearQuotaFlag();
-    return { cleared: true, doc: createEmptySave(tabId, nowFn()) };
+    const doc = createEmptySave(tabId, nowFn());
+    accept(doc); clearQuotaFlag();
+    return { cleared: true, sessionOnly: !storage, doc };
   }
 
   function getStatus() {
@@ -792,41 +826,20 @@ export function createSaveManager(options = {}) {
 
   // Bind wall-clock pause & synchronous save flush on visibilitychange, blur, pagehide, and storage events.
   function attachLifecycle(win, docTarget, handlers = {}) {
-    const targetWin = win || (typeof globalThis !== 'undefined' ? globalThis.window : null);
-    const targetDoc = docTarget || (typeof globalThis !== 'undefined' ? globalThis.document : null);
-    if (!targetWin || typeof targetWin.addEventListener !== 'function') return () => {};
-
-    const onVisibility = () => {
-      if (targetDoc && (targetDoc.visibilityState === 'hidden' || targetDoc.hidden === true)) {
-        if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('visibilitychange');
-      } else if (targetDoc && targetDoc.visibilityState === 'visible' && targetDoc.hidden !== true) {
-        if (typeof handlers.onVisible === 'function') handlers.onVisible('visibilitychange');
-      }
+    const tW = win || globalThis.window, tD = docTarget || globalThis.document;
+    if (!tW || !isFn(tW.addEventListener)) return () => {};
+    const onV = () => {
+      if (!tD) return;
+      if (tD.visibilityState === 'hidden' || tD.hidden === true) handlers.onFlushAndPause?.('visibilitychange');
+      else if (tD.visibilityState === 'visible' && tD.hidden !== true) handlers.onVisible?.('visibilitychange');
     };
-    const onBlur = () => {
-      if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('blur');
-    };
-    const onPageHide = () => {
-      if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('pagehide');
-    };
-    const onStorage = (ev) => {
-      if (typeof handlers.onStorageEvent === 'function') handlers.onStorageEvent(ev);
-    };
-
-    if (targetDoc && typeof targetDoc.addEventListener === 'function') {
-      targetDoc.addEventListener('visibilitychange', onVisibility);
-    }
-    targetWin.addEventListener('blur', onBlur);
-    targetWin.addEventListener('pagehide', onPageHide);
-    targetWin.addEventListener('storage', onStorage);
-
+    const wEvs = [['blur', () => handlers.onFlushAndPause?.('blur')], ['pagehide', () => handlers.onFlushAndPause?.('pagehide')], ['storage', (e) => handlers.onStorageEvent?.(e)]];
+    const hasD = isFn(tD?.addEventListener);
+    if (hasD) tD.addEventListener('visibilitychange', onV);
+    for (const [k, f] of wEvs) tW.addEventListener(k, f);
     return () => {
-      if (targetDoc && typeof targetDoc.removeEventListener === 'function') {
-        targetDoc.removeEventListener('visibilitychange', onVisibility);
-      }
-      targetWin.removeEventListener('blur', onBlur);
-      targetWin.removeEventListener('pagehide', onPageHide);
-      targetWin.removeEventListener('storage', onStorage);
+      if (hasD && isFn(tD.removeEventListener)) tD.removeEventListener('visibilitychange', onV);
+      for (const [k, f] of wEvs) tW.removeEventListener(k, f);
     };
   }
 

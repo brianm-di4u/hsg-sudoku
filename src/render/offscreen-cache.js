@@ -1,8 +1,9 @@
 // Layer 3: Offscreen material micro-caches (M-01 rag tile, M-02 smudge atlas, M-04 micro-note strip, M-08 nib sprite, optical Given offset).
-import { MATERIAL_CONFIG, getPalette } from '../core/config.js';
+import { BOARD_MATERIAL, getPalette } from '../core/config.js';
 import { createRng, fnv1a32 } from '../core/prng.js';
 import { NOTE_MICRO_SKELETONS, NOTE_VARIANT_COUNT, computeNoteSlotRect } from './glyph-rigs.js';
 
+const cacheContext = canvas => canvas.getContext('2d', { willReadFrequently: true });
 const M = Math, PI2 = M.PI * 2;
 
 export const NIB_GRIP_ANGLE_DEG = 42;
@@ -36,16 +37,16 @@ export function getBoxGrainTransform(boxIdx) {
 }
 
 export function getSurfaceGrainAlpha(surfaceKey, theme, highContrast = false) {
-  if (highContrast && surfaceKey !== 'sheet_bg') return MATERIAL_CONFIG.highContrastBoardGrainAlpha;
-  if (theme === 'night_lamp') return surfaceKey === 'sheet_bg' ? MATERIAL_CONFIG.marginGrainAlphaNight : MATERIAL_CONFIG.boardGrainAlphaNight;
-  if (surfaceKey === 'cell_hint_dim') return MATERIAL_CONFIG.hintDimGrainAlphaDay;
-  return surfaceKey === 'sheet_bg' ? MATERIAL_CONFIG.marginGrainAlphaDay : MATERIAL_CONFIG.boardGrainAlphaDay;
+  if (highContrast && surfaceKey !== 'sheet_bg') return BOARD_MATERIAL.highContrastBoardGrainAlpha;
+  if (theme === 'night_lamp') return surfaceKey === 'sheet_bg' ? BOARD_MATERIAL.marginGrainAlphaNight : BOARD_MATERIAL.boardGrainAlphaNight;
+  if (surfaceKey === 'cell_hint_dim') return BOARD_MATERIAL.hintDimGrainAlphaDay;
+  return surfaceKey === 'sheet_bg' ? BOARD_MATERIAL.marginGrainAlphaDay : BOARD_MATERIAL.boardGrainAlphaDay;
 }
 
 export function getSmudgeStyle(puzzleInstanceId, cellIdx) {
   const h = fnv1a32(`${puzzleInstanceId || 'issue'}|smudge|${cellIdx}`), angleIdx = (h >>> 4) & 15;
   return {
-    variant: h % MATERIAL_CONFIG.smudgeDecalVariants,
+    variant: h % BOARD_MATERIAL.smudgeDecalVariants,
     angleIdx, angleRad: (angleIdx / 16) * PI2,
     flipX: ((h >>> 8) & 1) === 1 ? -1 : 1,
     scaleX: 0.88 + (((h >>> 9) & 0x3f) / 63) * 0.22,
@@ -63,7 +64,7 @@ const tracePoly = (ctx, pts, close) => {
 };
 
 export function buildRagFiberTile(createCanvas, theme = 'daylight') {
-  const sz = MATERIAL_CONFIG.grainTileSizePx, canvas = createCanvas(sz, sz), ctx = canvas.getContext('2d');
+  const sz = BOARD_MATERIAL.grainTileSizePx, canvas = createCanvas(sz, sz), ctx = cacheContext(canvas);
   if (!ctx) return canvas;
   const isNight = theme === 'night_lamp', rng = createRng(`hsg-sudoku|m01|rag-fiber|${theme}`);
   if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
@@ -107,8 +108,8 @@ export function buildRagFiberTile(createCanvas, theme = 'daylight') {
 }
 
 export function buildSmudgeDecalAtlas(createCanvas, theme = 'daylight') {
-  const variants = MATERIAL_CONFIG.smudgeDecalVariants, tile = MATERIAL_CONFIG.smudgeDecalSizePx, w = variants * tile;
-  const canvas = createCanvas(w, tile), ctx = canvas.getContext('2d');
+  const variants = BOARD_MATERIAL.smudgeDecalVariants, tile = BOARD_MATERIAL.smudgeDecalSizePx, w = variants * tile;
+  const canvas = createCanvas(w, tile), ctx = cacheContext(canvas);
   if (!ctx) return canvas;
   const isNight = theme === 'night_lamp', baseRgb = isNight ? [196, 178, 158] : [92, 80, 66], peakAlpha = isNight ? 0.105 : 0.088;
   if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
@@ -156,7 +157,7 @@ export function buildMicroNoteStrip(createCanvas, metrics, theme = 'daylight', o
   const radial = metrics.radial, dpr = metrics.effectiveDpr || 1, lowDpr = dpr <= 1.05;
   const pal = getPalette(theme), slotCss = M.ceil(radial.slotWidth);
   const slotPx = M.max(slotCss, M.ceil(slotCss * dpr)), totalGlyphs = 9 * NOTE_VARIANT_COUNT;
-  const canvas = createCanvas(slotPx * totalGlyphs, slotPx), ctx = canvas.getContext('2d');
+  const canvas = createCanvas(slotPx * totalGlyphs, slotPx), ctx = cacheContext(canvas);
   const strokeW = resolveMicroNoteStrokeWidth(radial, { ...opts, dpr });
   if (!ctx) return { canvas, slotCss, slotPx, glyphStrokeW: strokeW };
 
@@ -198,7 +199,7 @@ export function buildMicroNoteStrip(createCanvas, metrics, theme = 'daylight', o
 export function buildPencilNibSprite(createCanvas, effectiveDpr = 1, theme = 'daylight') {
   const safeDpr = Number.isFinite(effectiveDpr) && effectiveDpr > 0 ? effectiveDpr : 1;
   const pxSide = M.max(24, M.min(NIB_MAX_PIXEL_SIDE, M.round(NIB_BASE_CSS_PX * safeDpr)));
-  const canvas = createCanvas(pxSide, pxSide), ctx = canvas.getContext('2d');
+  const canvas = createCanvas(pxSide, pxSide), ctx = cacheContext(canvas);
   if (!ctx) return { canvas, cssSize: NIB_BASE_CSS_PX, pixelSize: pxSide, tipX: 0, tipY: NIB_BASE_CSS_PX, gripAngleDeg: NIB_GRIP_ANGLE_DEG };
   const isNight = theme === 'night_lamp', sc = pxSide / NIB_BASE_CSS_PX;
   ctx.save();
@@ -221,7 +222,7 @@ export function measureOpticalGivenOffset(createCanvas, cellCss) {
   const fontPx = M.round(0.64 * cellCss), font = `700 ${fontPx}px ${GIVEN_SERIF_STACK}`;
   let yOffsetPx = 0.02 * cellCss, method = 'fallback_ratio';
   try {
-    const probe = createCanvas(64, 64), pctx = probe.getContext('2d');
+    const probe = createCanvas(64, 64), pctx = cacheContext(probe);
     if (pctx) {
       pctx.font = font; pctx.textAlign = 'center'; pctx.textBaseline = 'middle';
       if (typeof pctx.measureText === 'function') {
@@ -259,17 +260,13 @@ export function createOffscreenCaches(options = {}) {
   const safeEvict = (c) => { if (c && evictCanvas(c)) evictionCount++; };
   const resetDirty = (full) => { fullBoardDirty = full; dirtyFlags.fill(0); dirtyCount = 0; };
   function markCellDirty(cell) {
-    if (!Number.isInteger(cell) || cell < 0 || cell >= 81) return false;
-    if (dirtyFlags[cell] === 0) { dirtyFlags[cell] = 1; dirtyCount++; }
+    if (!Number.isInteger(cell) || cell < 0 || cell >= 81 || dirtyFlags[cell]) return false;
+    dirtyFlags[cell] = 1; dirtyCount++;
     return true;
   }
   function markCellsDirty(cells) {
-    if (!cells) return 0;
     let added = 0;
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      if (Number.isInteger(c) && c >= 0 && c < 81 && dirtyFlags[c] === 0) { dirtyFlags[c] = 1; dirtyCount++; added++; }
-    }
+    if (cells) for (let i = 0; i < cells.length; i++) if (markCellDirty(cells[i])) added++;
     return added;
   }
   function consumeDirtyCells(out = []) {
@@ -295,30 +292,24 @@ export function createOffscreenCaches(options = {}) {
   function sync({ metrics, theme = 'daylight', highContrast = false, noteColor = null, extraNoteStrokePx = 0 }) {
     if (!metrics) return getState();
     const dpr = metrics.effectiveDpr || 1, pal = getPalette(theme);
-    const resolvedNoteColor = noteColor || (highContrast ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3);
-    if (theme !== ragKey || !ragTile) { safeEvict(ragTile); ragTile = buildRagFiberTile(createCanvas, theme); ragKey = theme; }
-    if (theme !== smudgeKey || !smudgeAtlas) { safeEvict(smudgeAtlas); smudgeAtlas = buildSmudgeDecalAtlas(createCanvas, theme); smudgeKey = theme; }
-    const nextMicroKey = `${metrics.cellCss}|${dpr}|${theme}|${highContrast ? 1 : 0}|${resolvedNoteColor}|${extraNoteStrokePx}`;
-    if (nextMicroKey !== microKey || !microStrip) {
-      if (microStrip) safeEvict(microStrip.canvas);
-      microStrip = buildMicroNoteStrip(createCanvas, metrics, theme, { highContrast, noteColor: resolvedNoteColor, extraStrokePx: extraNoteStrokePx });
-      microKey = nextMicroKey; microRebuildCount++;
-    }
-    const nextNibKey = `${dpr}|${theme}`;
-    if (nextNibKey !== nibKey || !nibSprite) {
-      if (nibSprite) safeEvict(nibSprite.canvas);
-      nibSprite = buildPencilNibSprite(createCanvas, dpr, theme);
-      nibKey = nextNibKey;
-    }
-    const nextOptKey = `${metrics.cellCss}`;
-    if (nextOptKey !== opticalKey || !opticalGiven) { opticalGiven = measureOpticalGivenOffset(createCanvas, metrics.cellCss); opticalKey = nextOptKey; }
+    const nc = noteColor || (highContrast ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3);
+    const upd = (cur, key, nextKey, build, onHit) => {
+      if (nextKey === key && cur) return [cur, key];
+      safeEvict(cur?.canvas || cur); onHit?.();
+      return [build(), nextKey];
+    };
+    [ragTile, ragKey] = upd(ragTile, ragKey, theme, () => buildRagFiberTile(createCanvas, theme));
+    [smudgeAtlas, smudgeKey] = upd(smudgeAtlas, smudgeKey, theme, () => buildSmudgeDecalAtlas(createCanvas, theme));
+    [microStrip, microKey] = upd(microStrip, microKey, `${metrics.cellCss}|${dpr}|${theme}|${highContrast ? 1 : 0}|${nc}|${extraNoteStrokePx}`,
+      () => buildMicroNoteStrip(createCanvas, metrics, theme, { highContrast, noteColor: nc, extraStrokePx: extraNoteStrokePx }), () => microRebuildCount++);
+    [nibSprite, nibKey] = upd(nibSprite, nibKey, `${dpr}|${theme}`, () => buildPencilNibSprite(createCanvas, dpr, theme));
+    const ok = `${metrics.cellCss}`;
+    if (ok !== opticalKey || !opticalGiven) { opticalGiven = measureOpticalGivenOffset(createCanvas, metrics.cellCss); opticalKey = ok; }
     return getState();
   }
 
   function dispose() {
-    safeEvict(ragTile); safeEvict(smudgeAtlas);
-    if (microStrip) safeEvict(microStrip.canvas);
-    if (nibSprite) safeEvict(nibSprite.canvas);
+    for (const c of [ragTile, smudgeAtlas, microStrip?.canvas, nibSprite?.canvas]) safeEvict(c);
     ragTile = smudgeAtlas = microStrip = nibSprite = opticalGiven = null;
     ragKey = smudgeKey = microKey = nibKey = opticalKey = '';
     resetDirty(true);

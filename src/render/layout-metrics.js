@@ -72,7 +72,7 @@ export function buildGridAxisOffsets(cellCss, lineWidths) {
     coords[i] = pos;
     pos += cellCss;
     if (i < BOARD_SIZE - 1) {
-      pos += (i === 2 || i === 5) ? lineWidths.box : lineWidths.hairline;
+      pos += lineWidths.pitchGap || ((i === 2 || i === 5) ? lineWidths.box : lineWidths.hairline);
     }
   }
   coords[BOARD_SIZE] = pos; // exact end edge of cell 8 (= boardPx - outer)
@@ -95,11 +95,11 @@ export function computeBoardLayoutMetrics(input = {}) {
       : 'full');
 
   const usableW = Math.max(240, viewportWidth - safeLeft - safeRight);
-  const usableH = Math.max(240, viewportHeight - safeTop - safeBottom);
+  const usableH = Math.max(1, viewportHeight - safeTop - safeBottom);
   const breakpoint = classifyBreakpoint(viewportWidth, viewportHeight);
   const effectiveDpr = getEffectiveDpr(rawDpr, viewportWidth);
-  const lineWidths = getGridLineWidths(breakpoint);
-  const totalGridLinePx = lineWidths.totalGridLinePx;
+  let lineWidths = getGridLineWidths(breakpoint);
+  let totalGridLinePx = lineWidths.totalGridLinePx;
 
   const maxCell = DPR_LOD_RULES.maxCellPx; // 62
   const minCellDefault = DPR_LOD_RULES.minCellPx; // 33
@@ -125,20 +125,28 @@ export function computeBoardLayoutMetrics(input = {}) {
   let spareH = 0;
   let hintDockMode = 'right_rail';
   let minCell = minCellDefault;
+  const sideTray = breakpoint === BREAKPOINTS.TABLET_PORTRAIT && usableH <= 640;
+  const physicalLeft = input.physicalLeft ?? safeLeft, physicalRight = input.physicalRight ?? safeRight;
+  const landscape = breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE;
+  const portrait = breakpoint === BREAKPOINTS.MOBILE_PORTRAIT;
+  let navigatorWidth = 0;
 
   if (breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE) {
     // Band 5: Two-Column Landscape Folio — zero top masthead above board.
     headerHeightPx = 44; // Right-pane compact top strip only
     postSolveRibbonHeightPx = 44;
-    const boardMarginV = usableH <= 325 ? 1 : 4;
+    const boardMarginV = viewportHeight >= 375 ? 6 : 1;
     gutterPx = 8;
     const sidePad = 4;
     // Right pane >= 248px (44px strip + 3x3 Digit Pad + 2x3 Actions)
-    const minRightPane = 248;
+    if (usableH < 299 && usableW >= 752) navigatorWidth = 150;
+    const minRightPane = Math.max(205, Math.min(248, usableW - 297 - 16));
     const tentativeBoardH = Math.max(180, usableH - 2 * boardMarginV);
-    const maxBoardFromH = Math.floor((tentativeBoardH - totalGridLinePx) / BOARD_SIZE) * BOARD_SIZE + totalGridLinePx;
-    rightPaneWidthPx = Math.max(minRightPane, Math.min(340, usableW - sidePad * 2 - gutterPx - maxBoardFromH));
-    availBoardW = Math.max(180, usableW - sidePad * 2 - gutterPx - rightPaneWidthPx);
+    // Reserve the even contact pitch before giving spare width to the tray.
+    const maxBoardFromH = tentativeBoardH < 297 ? Math.floor(tentativeBoardH / BOARD_SIZE) * BOARD_SIZE
+      : Math.floor((tentativeBoardH - totalGridLinePx) / BOARD_SIZE) * BOARD_SIZE + totalGridLinePx;
+    rightPaneWidthPx = Math.max(minRightPane, Math.min(340, usableW - sidePad * 2 - gutterPx - maxBoardFromH - navigatorWidth));
+    availBoardW = Math.max(180, usableW - sidePad * 2 - gutterPx - rightPaneWidthPx - navigatorWidth);
     availBoardH = tentativeBoardH;
     externalKeyMinW = Math.max(CONTROL_MIN_TOUCH_PX, Math.floor((rightPaneWidthPx - 16) / 3));
     externalKeyMinH = CONTROL_MIN_TOUCH_PX;
@@ -147,7 +155,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     showTabletop = false;
     showLeftGhostCol = false;
     showPassivePencil = false;
-    if (usableH < 310) {
+    if (usableH < 310 || (viewportHeight >= 375 && usableH < 330)) {
       emergencyCompact = true;
       minCell = 24;
     }
@@ -155,7 +163,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     // Band 4: Mobile Portrait — edge-to-edge newsprint, 48px header, art=1 chrome synced per height band (CD-WF6-31).
     headerHeightPx = 48;
     postSolveRibbonHeightPx = 48;
-    emergencyNarrowHeader = viewportWidth < 356;
+    emergencyNarrowHeader = usableW < 356;
     const sideMargin = 2;
     let verticalGaps = 16;
     if (viewportHeight >= 800) {
@@ -175,7 +183,11 @@ export function computeBoardLayoutMetrics(input = {}) {
       controlsHeightPx = zoomTier === 'text_only' ? 248 : 142;
       verticalGaps = 16;
     }
-    availBoardW = usableW - sideMargin * 2;
+    const physicalW = viewportWidth - physicalLeft - physicalRight;
+    const minimum = (viewportWidth < 414 ? 33 : 44) * BOARD_SIZE;
+    availBoardW = Math.min(physicalW, Math.max(minimum, input.android
+      ? viewportWidth - Math.max(24, physicalLeft) - Math.max(24, physicalRight)
+      : physicalW - sideMargin * 2));
     availBoardH = usableH - headerHeightPx - controlsHeightPx - verticalGaps;
     if (usableH < EMERGENCY_SPLIT_HEIGHT_PX) {
       emergencyCompact = true;
@@ -197,6 +209,13 @@ export function computeBoardLayoutMetrics(input = {}) {
     const sideMargin = 16;
     availBoardW = usableW - sideMargin * 2;
     availBoardH = usableH - headerHeightPx - controlsHeightPx - verandaMarginV * 2 - verticalGaps;
+    if (sideTray) {
+      rightPaneWidthPx = 244;
+      gutterPx = 10;
+      availBoardW = usableW - 28 - gutterPx - rightPaneWidthPx;
+      availBoardH = usableH - headerHeightPx - 22;
+      controlsHeightPx = availBoardH;
+    }
     externalKeyMinW = 60;
     externalKeyMinH = 46;
     showTabletop = true;
@@ -243,7 +262,15 @@ export function computeBoardLayoutMetrics(input = {}) {
   }
 
   const rawCell = Math.floor((Math.min(availBoardW, availBoardH) - totalGridLinePx) / BOARD_SIZE);
-  const cellCss = Math.max(minCell, Math.min(maxCell, rawCell));
+  let cellCss = Math.max(minCell, Math.min(maxCell, rawCell));
+  // When the usual alternating rule widths cost a whole contact, use an
+  // even pitch. Reserve a two-pixel channel, shared equally by neighbours.
+  const limit = Math.min(availBoardW, availBoardH);
+  if ((portrait || landscape) && (rawCell + 1 < (portrait && viewportWidth >= 414 ? 44 : 33) || rawCell < minCell)) {
+    cellCss = Math.max(1, Math.floor(limit / BOARD_SIZE) - 2);
+    totalGridLinePx = 2 * BOARD_SIZE;
+    lineWidths = { outer: 1, hairline: 1, box: 2, pitchGap: 2, totalGridLinePx };
+  }
   const boardPx = cellCss * BOARD_SIZE + totalGridLinePx;
 
   // Compute live spareH and dynamic Hint docking on stacked layouts (Band 3 & Band 4).
@@ -252,7 +279,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     const minInlineSpare = breakpoint === BREAKPOINTS.MOBILE_PORTRAIT
       ? MOBILE_INLINE_HINT_MIN_SPARE_H
       : INLINE_HINT_MIN_SPARE_H;
-    hintDockMode = (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT && zoomTier === 'text_only')
+    hintDockMode = sideTray || (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT && zoomTier === 'text_only')
       ? 'two_state'
       : (spareH >= minInlineSpare ? 'inline' : 'two_state');
   } else {
@@ -261,11 +288,12 @@ export function computeBoardLayoutMetrics(input = {}) {
 
   // Compute screen-space top-left origin of the 9x9 board for bleed & Col-8/Row-0 tuck math.
   if (breakpoint === BREAKPOINTS.MOBILE_LANDSCAPE) {
-    const totalContentW = boardPx + gutterPx + rightPaneWidthPx;
+    const totalContentW = boardPx + gutterPx + rightPaneWidthPx + navigatorWidth;
     boardScreenX = safeLeft + Math.max(4, Math.floor((usableW - totalContentW) / 2));
     boardScreenY = safeTop + Math.max(1, Math.floor((usableH - boardPx) / 2));
   } else if (breakpoint === BREAKPOINTS.MOBILE_PORTRAIT || breakpoint === BREAKPOINTS.TABLET_PORTRAIT) {
-    boardScreenX = safeLeft + Math.max(2, Math.floor((usableW - boardPx) / 2));
+    boardScreenX = safeLeft + Math.floor((usableW - boardPx - gutterPx - rightPaneWidthPx) / 2);
+    if (portrait) boardScreenX = Math.max(physicalLeft, Math.min(boardScreenX, viewportWidth - physicalRight - boardPx));
     const topSpace = breakpoint === BREAKPOINTS.TABLET_PORTRAIT
       ? (usableH <= 620 ? 4 : 16) + headerHeightPx + 6
       : headerHeightPx + 8;
@@ -284,7 +312,7 @@ export function computeBoardLayoutMetrics(input = {}) {
 
   // Clipped 20px nib bleed fields (WF-5 Section 3B, WF-6 Section 3.5 & 4.4).
   const maxBleed = DPR_LOD_RULES.radial.nibBleedPx; // 20
-  const availRightMarginPx = Math.max(0, Math.floor((viewportWidth - safeRight) - (boardScreenX + boardPx)));
+  const availRightMarginPx = Math.max(0, Math.floor((viewportWidth - physicalRight) - (boardScreenX + boardPx)));
   const availTopMarginPx = Math.max(0, Math.floor(boardScreenY - safeTop));
   const rightBleedPx = Math.min(maxBleed, availRightMarginPx);
   const topBleedPx = Math.min(maxBleed, availTopMarginPx);
@@ -345,6 +373,7 @@ export function computeBoardLayoutMetrics(input = {}) {
     viewportHeight,
     usableW,
     usableH,
+    sideTray, navigatorWidth, physicalLeft, physicalRight,
     safeInsets: { top: safeTop, right: safeRight, bottom: safeBottom, left: safeLeft },
     breakpoint,
     effectiveDpr,

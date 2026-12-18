@@ -58,7 +58,7 @@ export function evalVictoryUiPose(elapsedMs, reducedMotion = false, hasNewClippi
   return mkPose('dom_ribbon', false, false, true, 1, 1, 1, evalCubicBezier(EA.pressOut, (t - TM.victoryShearEndMs) / (TM.victoryTotalMs - TM.victoryShearEndMs)), false);
 }
 
-// GPU translate3d + scale + rotate FLIP (handles vertical Portrait/Desktop & diagonal Mobile Landscape).
+// Interpolate the rules and the face separately. Only rotate the finished plate.
 export function computeVictoryFlipTransform(sr, tr, progress, sDeg = -7, tDeg = -2.5) {
   const p = clamp01(+progress || 0);
   const sCx = sr.left + sr.width * .5, sCy = sr.top + sr.height * .5, dCx = tr.left + tr.width * .5, dCy = tr.top + tr.height * .5;
@@ -68,22 +68,26 @@ export function computeVictoryFlipTransform(sr, tr, progress, sDeg = -7, tDeg = 
   return {
     dx, dy, scaleX: sx, scaleY: sy, angleDeg: ang, centerX: cx, centerY: cy, width: w, height: h,
     left: cx - w * .5, top: cy - h * .5, isDiagonal: Math.abs(dCx - sCx) > 24 && Math.abs(dCy - sCy) > 12,
-    cssTransform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)}) rotate(${ang.toFixed(2)}deg)`,
+    font: sr.font + (tr.font - sr.font) * p, spacing: tr.spacing * p, leading: 1.35 + (tr.leading - 1.35) * p,
+    cssTransform: `translate3d(${cx}px,${cy}px,0) translate(-50%,-50%) rotate(${ang}deg)`,
   };
 }
 
+// Only the exterior paper edge moves.
+function foldPose(elapsedMs, immediate, duration) {
+  const active = !immediate && elapsedMs < duration;
+  const progress = active ? evalCubicBezier(EA.paperFold, elapsedMs / duration) : 1;
+  return { active, progress, done: !active };
+}
+
 export function evalCoverFoldPose(elapsedMs, rm = false) {
-  const t = Math.max(0, +elapsedMs || 0);
-  if (rm || t >= TM.coverFoldMs) return { active: false, progress: 1, translateY: -18, opacity: 0, done: true };
-  const p = evalCubicBezier(EA.paperFold, t / TM.coverFoldMs);
-  return { active: true, progress: p, translateY: -18 * p, opacity: 1 - p, done: false };
+  const pose = foldPose(elapsedMs, rm, TM.coverFoldMs);
+  return { ...pose, translateY: -18 * pose.progress, opacity: 1 - pose.progress };
 }
 
 export function evalPauseCurtainPose(elapsedMs, rm = false, instant = false) {
-  const t = Math.max(0, +elapsedMs || 0);
-  if (rm || instant || t >= TM.pauseFoldMs) return { active: false, progress: 1, bottomInsetPct: 0, opacity: 1, done: true };
-  const p = evalCubicBezier(EA.paperFold, t / TM.pauseFoldMs);
-  return { active: true, progress: p, bottomInsetPct: (1 - p) * 100, opacity: 1, done: false };
+  const pose = foldPose(elapsedMs, rm || instant, TM.pauseFoldMs);
+  return { ...pose, bottomInsetPct: (1 - pose.progress) * 100, opacity: 1 };
 }
 
 export function evalPullChainTugPose(elapsedMs, rm = false) {
@@ -98,9 +102,10 @@ export function createUiMotion(o = {}) {
   const win = o.window || (typeof window !== 'undefined' ? window : null);
   const sT = o.setTimeout || setTimeout, cT = o.clearTimeout || clearTimeout;
 
-  const el = { cover: null, pauseCurtain: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
-  const cs = { a: false, t0: -1 }, ps = { a: false, t0: -1, i: false }, pc = { a: false, t0: -1, tm: null };
-  const vs = { a: false, s: false, t0: -1, nc: false, sr: null, tr: null, lp: null, lf: null, wa: null };
+  const el = { folio: null, flipStamp: null, ribbonStamp: null, solvedRibbon: null, activeHeader: null, deskControls: null, keepsakeTray: null, beat2Card: null, beat3Row: null, lampIcons: [] };
+  let fold = null;
+  const pc = { a: false, t0: -1, tm: null };
+  const vs = { a: false, s: false, t0: -1, nc: false, sr: null, tr: null, lp: null, lf: null };
   const pm = new Map();
   let mSeq = 0, fRaf = null, lFR = null, fCnt = 0;
 
@@ -124,20 +129,18 @@ export function createUiMotion(o = {}) {
     return { tracked: true, id, complete() { const x = pm.get(id); if (x) { cT(x.tm); pm.delete(id); } } };
   }
 
-  function startCoverFold(t0 = rig.animClockMs) {
-    if (rig.reducedMotion) { cs.a = false; return { immediate: true }; }
-    cs.a = true; cs.t0 = t0; scrubAt(t0);
-    return { immediate: false, startMs: t0, endMs: t0 + TM.coverFoldMs };
+  function endFold() {
+    fold?.target?.style.removeProperty('--fold');
+    fold = null;
   }
 
-  function startPauseCurtain(t0 = rig.animClockMs, { instant = false } = {}) {
-    if (rig.reducedMotion || instant) {
-      ps.a = false; ps.i = true;
-      if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; el.pauseCurtain.style.opacity = '1'; }
-      return { immediate: true };
-    }
-    ps.a = true; ps.t0 = t0; ps.i = false; scrubAt(t0);
-    return { immediate: false, startMs: t0, endMs: t0 + TM.pauseFoldMs };
+  function startFold(t0, kind, target = el.folio) {
+    endFold();
+    if (rig.reducedMotion || !kind) return { immediate: true };
+    const duration = TM[kind];
+    fold = { t0, target, duration, kind };
+    scrubAt(t0);
+    return { immediate: false, startMs: t0, endMs: t0 + duration };
   }
 
   function clrPc() {
@@ -155,18 +158,8 @@ export function createUiMotion(o = {}) {
     return { tugged: true, durationMs: TM.pullChainMs };
   }
 
-  const clrWa = () => { if (vs.wa) { try { vs.wa.cancel(); } catch {} vs.wa = null; } };
-
   function startVictoryCeremony({ startMs = rig.animClockMs, hasNewClipping = false, sourceRect = null, targetRect = null } = {}) {
-    clrWa();
     Object.assign(vs, { a: !rig.reducedMotion, s: !!rig.reducedMotion, t0: startMs, nc: !!hasNewClipping, sr: sourceRect, tr: targetRect });
-    if (!rig.reducedMotion && el.flipStamp && sourceRect && targetRect && typeof el.flipStamp.animate === 'function') {
-      const sTf = computeVictoryFlipTransform(sourceRect, targetRect, 0), eTf = computeVictoryFlipTransform(sourceRect, targetRect, 1);
-      try {
-        const anim = el.flipStamp.animate([{ transform: sTf.cssTransform, opacity: 1 }, { transform: eTf.cssTransform, opacity: 1 }], { duration: TM.victoryFlipDurationMs, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' });
-        anim.pause(); anim.currentTime = 0; vs.wa = anim;
-      } catch { vs.wa = null; }
-    }
     scrubAt(startMs);
     return { active: vs.a, startMs, flipStartMs: startMs + TM.victoryFlipStartMs, flipEndMs: startMs + TM.victoryFlipEndMs, totalMs: TM.victoryTotalMs };
   }
@@ -177,8 +170,9 @@ export function createUiMotion(o = {}) {
     if (dc) { dc.hidden = !b1; dc.style.pointerEvents = b1 ? 'none' : ''; dc.style.opacity = b1 ? '0.72' : ''; }
     if (fs) {
       if (p.flipActive && vs.sr && fl) {
-        const r = vs.sr; fs.hidden = false;
-        Object.assign(fs.style, { display: 'flex', left: `${r.left.toFixed(2)}px`, top: `${r.top.toFixed(2)}px`, width: `${r.width.toFixed(2)}px`, height: `${r.height.toFixed(2)}px`, opacity: '1', transform: fl.cssTransform });
+        fs.hidden = false;
+        Object.assign(fs.style, { display: 'flex', lineHeight: fl.leading, width: fl.width+'px', height: fl.height+'px',
+          fontSize: fl.font+'px', letterSpacing: fl.spacing+'px', transform: fl.cssTransform });
         fs.dataset.diagonal = fl.isDiagonal ? 'true' : 'false';
       } else { fs.hidden = true; fs.style.display = 'none'; fs.style.transform = ''; }
     }
@@ -191,15 +185,10 @@ export function createUiMotion(o = {}) {
 
   function scrubAt(clockMs = rig.animClockMs) {
     const t = Math.max(0, +clockMs || 0);
-    if (cs.a) {
-      const cp = evalCoverFoldPose(t - cs.t0, rig.reducedMotion);
-      if (el.cover) { el.cover.style.transform = cp.done ? '' : `translate3d(0,${cp.translateY.toFixed(2)}px,0)`; el.cover.style.opacity = cp.done ? '' : `${cp.opacity}`; }
-      if (cp.done) cs.a = false;
-    }
-    if (ps.a) {
-      const pp = evalPauseCurtainPose(t - ps.t0, rig.reducedMotion, ps.i);
-      if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = `inset(0% 0% ${pp.bottomInsetPct.toFixed(2)}% 0%)`; el.pauseCurtain.style.opacity = '1'; }
-      if (pp.done) ps.a = false;
+    if (fold) {
+      const pose = foldPose(t - fold.t0, rig.reducedMotion, fold.duration);
+      if (pose.done) endFold();
+      else fold.target?.style.setProperty('--fold', 1 - pose.progress);
     }
     if (pc.a) {
       const tp = evalPullChainTugPose(t - pc.t0, rig.reducedMotion);
@@ -210,19 +199,16 @@ export function createUiMotion(o = {}) {
       const elMs = Math.round(Math.max(0, t - vs.t0) * 1000) / 1000;
       const p = evalVictoryUiPose(vs.s ? TM.victoryTotalMs : elMs, rig.reducedMotion || vs.s, vs.nc);
       const fl = (!vs.s && vs.sr && vs.tr) ? computeVictoryFlipTransform(vs.sr, vs.tr, p.flipProgress) : null;
-      if (vs.wa && p.flipActive) try { vs.wa.currentTime = Math.max(0, Math.min(TM.victoryFlipDurationMs, elMs - TM.victoryFlipStartMs)); } catch {}
       vs.lp = p; vs.lf = fl; applyVDom(p, fl);
-      if (p.done) { vs.a = false; vs.s = true; clrWa(); }
+      if (p.done) { vs.a = false; vs.s = true; }
     }
     return getState();
   }
 
   function flushUiMotion(reason = 'barrier') {
-    fCnt += 1; lFR = reason; clrPm(); cs.a = ps.a = false; clrPc();
-    if (el.cover) { el.cover.style.transform = ''; el.cover.style.opacity = ''; }
-    if (el.pauseCurtain) { el.pauseCurtain.style.clipPath = 'inset(0% 0% 0% 0%)'; el.pauseCurtain.style.opacity = '1'; }
+    fCnt += 1; lFR = reason; clrPm(); clrPc(); endFold();
     if (reason === 'newGame' || reason === 'editionSwitch' || reason === 'setState' || reason === 'dispose') {
-      clrWa(); Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
+      Object.assign(vs, { a: false, s: false, t0: -1, lp: null, lf: null });
       if (el.flipStamp) { el.flipStamp.hidden = true; el.flipStamp.style.display = 'none'; el.flipStamp.style.transform = ''; }
       if (el.deskControls) { el.deskControls.style.pointerEvents = ''; el.deskControls.style.opacity = ''; }
       if (el.ribbonStamp) el.ribbonStamp.style.opacity = '';
@@ -230,7 +216,7 @@ export function createUiMotion(o = {}) {
       if (el.beat2Card) el.beat2Card.style.clipPath = '';
       if (el.beat3Row) el.beat3Row.style.opacity = '';
     } else if (vs.a || vs.t0 >= 0) {
-      clrWa(); vs.a = false; vs.s = true; vs.lp = evalVictoryUiPose(TM.victoryTotalMs, true, vs.nc); applyVDom(vs.lp, null);
+      vs.s = true; scrubAt();
     }
     const de = doc?.documentElement;
     if (de) {
@@ -245,19 +231,22 @@ export function createUiMotion(o = {}) {
     return { flushed: true, reason, flushCount: fCnt };
   }
 
-  const isIdle = () => !(cs.a || ps.a || pc.a || vs.a || pm.size > 0);
+  const isIdle = () => !(fold || pc.a || vs.a || pm.size > 0);
 
   function getVictoryFlipState(clockMs = rig.animClockMs) {
     if (vs.t0 < 0) return { active: false, activeStampOwner: 'none', flipActive: false, ribbonSettled: false, flip: null };
-    const elMs = Math.round(Math.max(0, clockMs - vs.t0) * 1000) / 1000, p = evalVictoryUiPose(elMs, rig.reducedMotion, vs.nc);
+    const elMs = Math.round(Math.max(0, clockMs - vs.t0) * 1000) / 1000, p = vs.s ? vs.lp : evalVictoryUiPose(elMs, rig.reducedMotion, vs.nc);
     const fl = (vs.sr && vs.tr) ? computeVictoryFlipTransform(vs.sr, vs.tr, p.flipProgress) : vs.lf;
     return { active: vs.a, elapsedMs: elMs, ...p, sourceRect: vs.sr, targetRect: vs.tr, flip: fl };
   }
 
-  const getState = () => ({ idle: isIdle(), coverActive: cs.a, pauseActive: ps.a, pullChainActive: pc.a, victoryActive: vs.a, pendingMicroCount: pm.size, flushCount: fCnt, lastFlushReason: lFR, victoryPose: vs.lp, victoryFlip: vs.lf });
+  const getState = () => ({ idle: isIdle(), coverActive: fold?.kind === 'coverFoldMs', pauseActive: fold?.kind === 'pauseFoldMs', pullChainActive: pc.a, victoryActive: vs.a, pendingMicroCount: pm.size + Number(fold?.kind === 'drawerOpenMs'), flushCount: fCnt, lastFlushReason: lFR, victoryPose: vs.lp, victoryFlip: vs.lf });
 
   return {
-    bindElements, applyRootMotionAttrs, trackMicroTransition, startCoverFold, startPauseCurtain,
+    bindElements, applyRootMotionAttrs, trackMicroTransition, endFold,
+    startCoverFold: (t = rig.animClockMs) => startFold(t, 'coverFoldMs'),
+    startPauseCurtain: (t = rig.animClockMs, options) => startFold(t, !options?.instant && 'pauseFoldMs'),
+    startDrawer: target => startFold(rig.animClockMs, 'drawerOpenMs', target),
     triggerPullChainTug, startVictoryCeremony,
     setVictoryRects(sr, tr) { if (sr) vs.sr = sr; if (tr) vs.tr = tr; },
     scrubAt, flushUiMotion, isIdle, getVictoryFlipState, getState,

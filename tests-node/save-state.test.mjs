@@ -33,7 +33,7 @@ import {
   getSafeStorage,
   normalizeSave,
   pruneOldEntries,
-  unionMergeSaves,
+  unionMergeSaves, writeWithCompaction,
 } from '../src/core/save.js';
 import { rigContext } from '../src/core/rig-context.js';
 import {
@@ -52,6 +52,213 @@ import { DIGIT_BIT, LOWEST_DIGIT, derivedValidMask, detectObservableContradictio
 import { solveMvr } from '../src/core/transforms.js';
 import { INTRO_ALPHA_SEED_ID } from '../src/data/seeds-packed.js';
 import { buildOfflineShareCard } from '../src/ui/broadsheet-ui.js';
+
+function recoveryFixture() {
+  const storage = createMemoryStorage(), dateKey = '2026-12-12';
+  const open = () => createGameState({ storage, dateKey, nowFn: () => Date.UTC(2026, 11, 12, 12) });
+  const game = open();
+  game.openDaily({ mode: 'vein', tier: 'easy' });
+  finishByPlacement(game);
+  game.openDaily({ mode: 'classic', tier: 'easy' });
+  const { grid } = game.getState(), cell = grid.indexOf(0);
+  assert.equal(grid[4], 1);
+  game.placeDigit(cell, solveMvr(grid, 'classic')[cell]);
+  const doc = JSON.parse(storage.getItem(SAVE_KEY));
+  const reload = () => {
+    const bytes = JSON.stringify(doc);
+    storage.setItem(SAVE_KEY, bytes);
+    const loaded = open();
+    assert.equal(storage.getItem(SAVE_KEY), bytes, 'read only on boot');
+    return loaded;
+  };
+  return { doc, slot: doc.slots[0], reload, cell, storage };
+}
+
+for (const [damage, corrupt] of Object.entries({
+  omitted: s => delete s.grid,
+  blank: s => delete s.grid[4],
+  overwritten: s => s.grid[4] = 7,
+  undo: s => s.undoStack.push(null),
+  redo: s => s.redoStack.push({ k: 'd', c: 4, p: 1, n: 7 }),
+  hint: s => s.undoStack.push({ k: 'h', g: [{ cell: 4, prev: 7, next: 1 }], n: [], e: [] }),
+  clear: s => s.redoStack.push({ k: 'c', g: [], s: [null], e: [] }),
+  notes: s => s.undoStack.push({ k: 'n', c: 0, p: 512, n: 1 }),
+  erase: s => s.undoStack.push({ k: 'e', c: 0, p: 7, ps: 2 }),
+  bake: s => s.undoStack.push({ k: 'b', ch: [null] }),
+  rewind: s => s.undoStack.push({ k: 'w', n: s.lastCleanBoardSnapshot, p: {} }),
+  snapshot: s => s.lastCleanBoardSnapshot.g = '0'.repeat(81),
+  mask: s => s.lastCleanBoardSnapshot.e = [[81, 2]],
+  negativeTimer: s => s.elapsedMs = -10,
+  overflowHints: s => s.hintsUsed = 4294967296,
+  falseWin: s => s.solved = true,
+  wrongDigit: s => s.grid[0] = { toString: 5 },
+})) test('damaged slot: ' + damage, () => {
+  const { doc, slot, reload, cell, storage } = recoveryFixture();
+  corrupt(slot);
+  const game = reload(), state = game.getState();
+  assert.equal(state.saveStatus.bannerMessage, CORRUPTED_SAVE_BANNER);
+  assert.equal(state.cleanInkEligible, false);
+  assert.equal(state.solved, false);
+  assert.equal(state.ledgers.classic.solvedTiers.easy, false);
+  assert.deepEqual(state.unlockedClippings, doc.clippings.unlocked);
+  if (!['omitted', 'wrongDigit'].includes(damage)) assert.equal(state.grid[cell], slot.grid[cell]);
+  for (const op of ['undo', 'redo', 'rewindToLastClean']) {
+    game[op]();
+    assert.equal(game.getState().grid[4], 1);
+    assert.equal(game.getState().solved, false);
+  }
+  game.persistNow();
+  const repaired = JSON.parse(storage.getItem(SAVE_KEY));
+  assert.deepEqual(repaired.slots[1], doc.slots[1]);
+  assert.deepEqual(repaired.ledgers.vein, doc.ledgers.vein);
+  const result = finishByPlacement(game);
+  assert.equal(result.cleanInk, false);
+  assert.equal(game.getState().ledgers.classic.bestTimesMs.easy, null);
+});
+
+test('damaged slot: mismatched edition, bank, slot and transform never mount', () => {
+  for (const patch of [{ seedIdx: 999 }, { transformSeed: 14 }, { mode: 'vein' }, { tier: 'foreign' },
+    { dateKey: '2026-12-11' }, { isIntroSeed: true }, { puzzleInstanceId: 'bogus' }]) {
+    const { slot, reload, doc } = recoveryFixture();
+    Object.assign(slot, patch);
+    const state = reload().getState();
+    assert.equal(state.puzzleInstanceId, null);
+    assert.ok(state.saveStatus.repaired);
+    assert.equal(state.slots[1].puzzleInstanceId, doc.slots[1].puzzleInstanceId);
+  }
+});
+
+test('damaged slot: remote conflict, newer schema and healthy raw snapshots', () => {
+  const { doc, slot, reload, storage } = recoveryFixture();
+  slot.lastCleanBoardSnapshot = JSON.parse(JSON.stringify(decodeCleanSnapshot(slot.lastCleanBoardSnapshot),
+    (_, v) => ArrayBuffer.isView(v) ? Array.from(v) : v));
+  const game = reload();
+  assert.equal(game.getState().saveStatus.repaired, false);
+  assert.equal(game.rewindToLastClean().ok, true);
+  assert.equal(game.undo().ok, true);
+  const fresh = createGameState({ storage });
+  assert.equal(fresh.getState().saveStatus.repaired, false);
+  assert.equal(fresh.redo().ok, true);
+  doc.revision += 20;
+  slot.undoStack.push(null);
+  storage.setItem(SAVE_KEY, JSON.stringify(doc));
+  fresh.handleStorageEvent({ key: SAVE_KEY, newValue: storage.getItem(SAVE_KEY) });
+  assert.equal(fresh.resolveTabConflict('load_latest').ok, true);
+  assert.ok(fresh.getState().saveStatus.repaired);
+  fresh.undo();
+  doc.schemaVersion++;
+  const forward = reload();
+  assert.equal(forward.persistNow().saved, false);
+  assert.equal(forward.clearAllData().cleared, false);
+  assert.equal(storage.getItem(SAVE_KEY), JSON.stringify(doc));
+});
+
+test('healthy imports: all Daily and Free banks and both rule switches', () => {
+  for (const mode of DAILY_MODES) for (const tier of DAILY_TIERS) {
+    const storage = createMemoryStorage(), config = { storage, dateKey: '2026-12-12' };
+    const game = createGameState(config);
+    game.setPrefs({ pureNewsprint: true, relaxedDefault: true });
+    game.openDaily({ mode, tier });
+    game.openFreeIssue({ mode, tier });
+    const doc = JSON.parse(storage.getItem(SAVE_KEY));
+    const imported = createGameState(config).saveManager.load();
+    assert.equal(imported.status.repaired, false);
+    assert.deepEqual(imported.doc.slots, doc.slots);
+  }
+});
+
+const compactDate = '2026-12-12', compactNow = Date.UTC(2026, 11, 12, 12);
+function writeTier(doc, tier, now = compactNow) {
+  const storage = createMemoryStorage();
+  let calls = 0;
+  const result = writeWithCompaction({ setItem(key, bytes) {
+    if (calls++ < tier) throw Object.assign(new Error(), { name: 'QuotaExceededError' });
+    storage.setItem(key, bytes);
+  } }, doc, now);
+  assert.equal(result.saved, true);
+  assert.equal(result.compactedTier, tier);
+  return storage;
+}
+
+function finishByPlacement(game) {
+  const { grid, mode } = game.getState();
+  const answer = solveMvr(grid, mode);
+  for (let cell = 0; cell < grid.length; cell++) if (!grid[cell]) {
+    assert.equal(game.placeDigit(cell, answer[cell]).ok, true);
+  }
+  assert.equal(game.getState().solved, true);
+  return game.getState().lastCompletion;
+}
+
+for (const mode of ['classic', 'vein']) test('W6-P-N02: compact and normal streak continuity in ' + mode, () => {
+  const doc = createEmptySave('control', compactNow), other = mode === 'classic' ? 'vein' : 'classic';
+  for (const [variant, n] of [[mode, 406], [other, 3]]) {
+    const ledger = doc.ledgers[variant];
+    ledger.bestStreak = ledger.currentStreak = ledger.cleanInkSolves = ledger.totalSolves = n;
+    if (variant === 'vein') ledger.veinSolves = n;
+    ledger.lastCompletedDateKey = compactDate;
+    for (let i = 0; i < n; ++i) {
+      const date = addDaysToDateKey(compactDate, -i), easy = { completedAt: compactNow - i * 86400000 };
+      ledger.dailyCompleted[date] = { easy };
+      ledger.dailyFirstFinishLock[date + '|easy'] = easy;
+    }
+  }
+  const check = (ledgers, n, gap = false) => {
+    const l = ledgers[mode];
+    assert.deepEqual([l.currentStreak, l.bestStreak, l.totalSolves, l.cleanInkSolves], [gap ? 0 : n, n, n, n]);
+    assert.equal(ledgers[other].totalSolves, 3);
+    assert.equal(ledgers[other].bestStreak, 3);
+    assert.equal(ledgers[other].currentStreak, gap ? 0 : 3);
+    assert.deepEqual(l.dailyFirstFinishLock[compactDate + '|easy'], doc.ledgers[mode].dailyCompleted[compactDate].easy);
+  };
+  for (const tier of [0, 3]) {
+    const storage = writeTier(doc, tier);
+    const read = () => JSON.parse(storage.getItem(SAVE_KEY));
+    const reload = dateKey => createGameState({ storage, dateKey, nowFn: () => compactNow });
+    const disk = read(), ledger = disk.ledgers[mode];
+    check(disk.ledgers, 406);
+    for (const entries of [ledger.dailyCompleted, ledger.dailyFirstFinishLock]) assert.equal(Object.keys(entries).length, tier ? 401 : 406);
+    const game = reload(compactDate);
+    check(game.getState().ledgers, 406);
+    for (const [left, right] of [[disk, doc], [doc, disk], [disk, disk]]) check(unionMergeSaves(left, right, compactDate).ledgers, 406);
+    const next = addDaysToDateKey(compactDate, 1);
+    game.setDateKey(next);
+    game.openDaily({ mode, tier: 'easy' });
+    assert.equal(finishByPlacement(game).practiceReplay, false);
+    check(read().ledgers, 407);
+    check(reload(next).getState().ledgers, 407);
+    const again = JSON.parse(writeTier(read(), 3, compactNow + 86400000).getItem(SAVE_KEY));
+    for (const [a, b] of [[again, disk], [disk, again]]) check(unionMergeSaves(a, b, next).ledgers, 407);
+    check(reload(addDaysToDateKey(next, 3)).getState().ledgers, 407, true);
+    console.log({ mode, tier, retained: Object.keys(ledger.dailyCompleted).length, next: again.ledgers[mode].currentStreak });
+  }
+});
+
+for (const tier of [0, 3]) test('W6-P-N02: parked Primer after 31 days at tier ' + tier, () => {
+  for (const finished of [true, false]) {
+    const storage = createMemoryStorage();
+    const game = createGameState({ storage, nowFn: () => compactNow, dateKey: compactDate });
+    game.openIntroAlpha();
+    if (finished) assert.equal(finishByPlacement(game).practiceReplay, false);
+    game.openFreeIssue({ confirmed: true });
+    const doc = JSON.parse(storage.getItem(SAVE_KEY));
+    // Force the flag to be the only identity, as when all articles have already been awarded.
+    doc.clippings.claimedInstanceIds = [];
+    const copy = writeTier(doc, tier, compactNow + 31 * 86400000);
+    const replay = createGameState({ storage: copy, dateKey: addDaysToDateKey(compactDate, 31), nowFn: () => compactNow + 31 * 86400000 });
+    replay.openIntroAlpha({ confirmed: true });
+    const result = finishByPlacement(replay), state = replay.getState(), ledger = state.ledgers.vein;
+    console.log({ tier, finished, badges: result.badges, articles: state.unlockedClippings, solves: ledger.totalSolves });
+    assert.equal(result.practiceReplay, finished);
+    assert.equal(result.badges.includes('Practice Replay'), finished);
+    assert.equal(result.cleanInk && !result.practiceReplay && !state.isIntroSeed, false);
+    assert.deepEqual([ledger.totalSolves, ledger.veinSolves, ledger.cleanInkSolves, ledger.bestTimesMs.easy], [1, 1, 1, null]);
+    if (finished) {
+      assert.equal(result.newlyUnlockedClippingId, null);
+      assert.deepEqual(state.unlockedClippings, doc.clippings.unlocked);
+    }
+  }
+});
 
 function createMemoryStorage(opts = {}) {
   const map = new Map();
@@ -396,8 +603,11 @@ test('W6-S6-01: two-tab concurrency union-merge (ledgers, locks, clippings, atte
   docA.slots[0].moveCount = 3;
   docA.slots[0].grid[2] = 9;
 
+  const beforeChoice = sharedStorage.getItem(SAVE_KEY);
   const resA = tabA.saveNow(docA, { referenceDateKey: '2026-12-04' });
-  assert.equal(resA.saved, true);
+  assert.equal(resA.saved, false, 'do not replace the other draft before a choice');
+  assert.equal(resA.reason, 'tab_conflict');
+  assert.equal(sharedStorage.getItem(SAVE_KEY), beforeChoice);
   assert.equal(resA.conflictDetected, true);
   assert.equal(conflicts.length, 1);
   assert.equal(conflicts[0].message, TAB_CONFLICT_MESSAGE);
@@ -419,6 +629,12 @@ test('W6-S6-01: two-tab concurrency union-merge (ledgers, locks, clippings, atte
   const loadedLatest = tabA.resolveTabConflict('load_latest', m, '2026-12-04');
   assert.equal(loadedLatest.slots[0].grid[1], 7);
   assert.deepEqual(loadedLatest.clippings.unlocked, [1, 2]);
+  const afterChoice = JSON.parse(sharedStorage.getItem(SAVE_KEY));
+  assert.deepEqual(afterChoice.clippings.unlocked, [1, 2]);
+  assert.equal(afterChoice.slots[0].grid[1], 7);
+  assert.equal(afterChoice.slots[0].grid[2], 0);
+  assert.ok(afterChoice.ledgers.classic.dailyFirstFinishLock['2026-12-04|easy']);
+  assert.ok(afterChoice.ledgers.vein.dailyFirstFinishLock['2026-12-04|hard']);
   assert.equal(tabA.getStatus().tabConflict, null);
 
   // Verify storage event handling from another tab
@@ -495,16 +711,18 @@ test('W6-S6-01: QuotaExceededError tiered compaction preserves active board, str
   const res = mgr.saveNow(doc);
   assert.equal(res.saved, true, 'Tiered compaction must recover from QuotaExceededError');
   assert.ok(res.compactedTier >= 3, `Expected compactedTier >= 3, got ${res.compactedTier}`);
-  assert.equal(res.doc.slots[1].undoStack.length, 0, 'Inactive slot undoStack compacted');
-  assert.equal(res.doc.attemptFlags['free:classic:easy:old-0'], undefined, '>30d attemptFlags pruned');
-  assert.ok(res.doc.attemptFlags['daily:classic:2026-12-04:easy'], 'Active slot attemptFlag preserved');
-  assert.equal(res.doc.ledgers.classic.dailyCompleted['2024-01-01'], undefined, '>400d daily log pruned');
-  assert.ok(res.doc.ledgers.classic.dailyCompleted['2026-12-04'], 'Recent daily log preserved');
+  assert.equal(res.doc.slots[1].undoStack.length, 200, 'Live history survives');
+  const disk = JSON.parse(store.getItem(SAVE_KEY));
+  assert.equal(disk.slots[1].undoStack.length, 0, 'Inactive slot undoStack compacted');
+  assert.equal(disk.attemptFlags['free:classic:easy:old-0'], undefined, '>30d attemptFlags pruned');
+  assert.ok(disk.attemptFlags['daily:classic:2026-12-04:easy'], 'Active slot attemptFlag preserved');
+  assert.equal(disk.ledgers.classic.dailyCompleted['2024-01-01'], undefined, '>400d daily log pruned');
+  assert.ok(disk.ledgers.classic.dailyCompleted['2026-12-04'], 'Recent daily log preserved');
   // Core player progress NEVER dropped
-  assert.equal(res.doc.slots[0].grid[4], 8);
-  assert.equal(res.doc.ledgers.classic.bestStreak, 14);
-  assert.equal(res.doc.ledgers.classic.bestTimesMs.easy, 42000);
-  assert.deepEqual(res.doc.clippings.unlocked, [1, 2, 3, 4]);
+  assert.equal(disk.slots[0].grid[4], 8);
+  assert.equal(disk.ledgers.classic.bestStreak, 14);
+  assert.equal(disk.ledgers.classic.bestTimesMs.easy, 42000);
+  assert.deepEqual(disk.clippings.unlocked, [1, 2, 3, 4]);
 
   // Verify compact lastCleanBoardSnapshot serialization (~200-260 B)
   const snap = encodeCleanSnapshot({
@@ -2960,4 +3178,39 @@ test('W6-S3-01 & W6-P-N02 (CD-WF6-47): Armed-Cover slot isolation, applyToActive
   game.setPrefs({ pureNewsprint: false, applyToActiveSlot: false });
   assert.equal(game.getState().activeRules.pureNewsprint, true, 'Active Pure slot stays Pure');
   assert.equal(game.getState().pendingConfirmation?.kind, 'hint_pure_newsprint', 'W6-P-N02: pending hint_pure_newsprint must stay intact');
+});
+
+test('Pressroom and Pause settle unsampled intervals once across midnight', () => {
+  for (const [a, gap, b] of [[750,32000,500],[750,5000,100],[765,5000,1000],[753,50000,1099],[1300,9000,1300]]) {
+    for (const route of ['drawer','sampled','pause','both','relaxed','unarmed']) {
+      let now = new Date(2026,11,12,23,59,59).getTime();
+      const g = createGameState({ storage:createMemoryStorage(), dateKey:'2026-12-12', nowFn:()=>now });
+      if (route === 'relaxed') g.setPrefs({relaxedDefault:true});
+      g.openDaily({mode:'classic',tier:'easy'});
+      if (route !== 'unarmed') g.placeDigit(findFirstEmptyCell(g.getState()),1);
+      const timed = !['unarmed','relaxed'].includes(route);
+      now += a;
+      if (route === 'sampled') g.getState();
+      if (['pause','both'].includes(route)) g.pause();
+      if (route !== 'pause') g.setDrawerAutoPaused(true);
+      now += gap;
+      g.setDateKey('2026-12-13');
+      if (route !== 'pause') {
+        g.setDrawerAutoPaused(true);
+        g.setDrawerAutoPaused(false);
+      }
+      assert.equal(g.getState().elapsedMs,timed ? a : 0,route);
+      if (route === 'both') {
+        assert.equal(g.getState().timerRunning,false);
+        now += gap;
+      }
+      if (['pause','both'].includes(route)) g.resume();
+      now += b;
+      const st = g.getState();
+      assert.equal(st.dateKey,'2026-12-12');
+      assert.equal(st.elapsedMs,timed ? a+b : 0,route);
+      assert.equal(st.timerRunning,timed);
+      console.log(route,a,gap,b,st.elapsedMs);
+    }
+  }
 });

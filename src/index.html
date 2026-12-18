@@ -13,6 +13,8 @@
 
 <svg class="svg-defs" aria-hidden="true" focusable="false">
 <defs>
+<!-- Lift the faint rectangular render matte before seating hardware in page light. -->
+<filter id="hardware" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="linear" slope="1.36" intercept="-.36"/></feComponentTransfer></filter>
 <filter id="hsg-night-woodcut" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.3917 -1.0370 -0.1047 0 0.94 -0.3083 -0.3370 -0.1047 0 0.91 -0.3083 -1.0370 0.5953 0 0.85 0 0 0 1 0"/></filter>
 <symbol id="ic-undo" viewBox="0 0 20 20"><path d="M7 5L3 9l4 4M4 9h8a4.5 4.5 0 1 1 0 9H9"/></symbol>
 <symbol id="ic-redo" viewBox="0 0 20 20"><path d="M13 5l4 4-4 4M16 9H8a4.5 4.5 0 1 0 0 9h3"/></symbol>
@@ -67,7 +69,7 @@
 </div>
 
 <div class="cover-col-actions">
-<button id="cover-primary-cta" type="button" class="btn-primary cover-cta" data-act="startPrimary"><span id="cover-cta-label">Start Here · Today's Easy Classic</span></button>
+<button id="cover-primary-cta" type="button" class="btn-primary cover-cta" data-act="startPrimary" aria-describedby="cover-defaults"><span id="cover-cta-label">Start Here · Today's Easy Classic</span></button>
 <div id="cover-confirm-slip" class="inline-slip slip-danger" hidden>
 <p id="cover-confirm-text" class="slip-text"></p>
 <div class="slip-actions"><button id="cover-confirm-keep" type="button" class="keycap keycap-sm" data-act="cancelPending">Keep Draft</button><button id="cover-confirm-go" type="button" class="keycap keycap-sm keycap-danger" data-act="confirmPending">Replace Draft</button></div>
@@ -76,7 +78,8 @@
 <button id="cover-bypass-featured" type="button" class="keycap keycap-quiet cover-bypass-btn" data-act="startFeatured">Today's Featured</button>
 <button id="cover-bypass-vein" type="button" class="keycap keycap-quiet cover-bypass-btn" data-act="startVein"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="cover-bypass-vein-label">Thermal Vein</span></button>
 </div>
-<div id="cover-chips" class="cover-chips" role="group" aria-label="Desk options before first move">
+<p class="cover-pure-caption" id="cover-defaults"></p>
+<div id="cover-chips" class="cover-chips" role="group" aria-labelledby="cover-defaults">
 <button id="chip-relaxed" type="button" class="keycap cover-chip" aria-pressed="false" aria-label="Relaxed (Untimed)" data-act="togglePref" data-arg="relaxedDefault"><svg class="icon" aria-hidden="true"><use href="#ic-relaxed"/></svg><span class="chip-label-full" aria-hidden="true">Relaxed (Untimed)</span><span class="chip-label-short" aria-hidden="true">Relaxed</span></button>
 <button id="chip-pure" type="button" class="keycap cover-chip" aria-pressed="false" aria-label="Pure Newsprint" data-act="togglePref" data-arg="pureNewsprint" hidden><svg class="icon" aria-hidden="true"><use href="#ic-newsprint"/></svg><span class="chip-label-full" aria-hidden="true">Pure Newsprint</span><span class="chip-label-short" aria-hidden="true">Pure</span></button>
 <button id="chip-night" type="button" class="keycap cover-chip" aria-pressed="false" aria-label="Night Lamp" data-act="toggleTheme"><svg class="icon lamp-icon" aria-hidden="true"><use href="#ic-lamp"/></svg><span class="chip-label-full" aria-hidden="true">Night Lamp</span><span class="chip-label-short" aria-hidden="true">Night</span></button>
@@ -86,6 +89,8 @@
 <button id="cover-link-editions" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="editions"><svg class="icon" aria-hidden="true"><use href="#ic-paperclip"/></svg><span>Editions</span></button>
 <button id="cover-link-scrapbook" type="button" class="keycap cover-link-btn" aria-label="Press Clippings 0 of 28" data-act="openDrawer" data-arg="scrapbook"><svg class="icon" aria-hidden="true"><use href="#ic-shears"/></svg><span id="cover-clippings-label">Press Clippings 0/28</span></button>
 <button id="cover-link-menu" type="button" class="keycap cover-link-btn" data-act="openDrawer" data-arg="pressroom"><svg class="icon" aria-hidden="true"><use href="#ic-menu"/></svg><span>Menu</span></button>
+<button id="cover-scores" type="button" class="keycap cover-link-btn" data-act="openScores" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#ic-stamp-seal"/></svg><span>High Scores</span></button>
+<a id="cover-scores-link" class="keycap cover-link-btn" href="/scores/?game=sudoku" target="_blank" rel="noopener noreferrer" hidden><svg class="icon" aria-hidden="true"><use href="#ic-stamp-seal"/></svg><span>High Scores</span></a>
 </nav>
 </div>
 </div>
@@ -106,8 +111,8 @@
 <span class="edition-text"><span class="edition-line1" id="hdr-edition-l1">CLASSIC ▾</span><span class="edition-line2" id="hdr-edition-l2">Dec 4 · Easy</span></span>
 </button>
 <div id="hdr-ledger" class="inert-ledger" aria-label="Edition progress">
-<div class="ledger-row1">
-<span id="hdr-solved-count" class="tabular">0/81</span>
+<div class="ledger-row1"><span>Filled</span>
+<span id="hdr-solved-count" role="group" class="tabular">0/81</span>
 <span id="hdr-vein-wrap" class="vein-pip-wrap" hidden><svg class="icon-vein-pip" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="hdr-vein-count" class="tabular">0/9</span></span>
 <span id="hdr-pure-badge" class="pure-badge" hidden>Pure</span>
 </div>
@@ -173,6 +178,7 @@
 <button id="pause-btn-editions" type="button" class="keycap" data-act="openDrawer" data-arg="editions">Switch Edition</button>
 <button id="pause-btn-pressroom" type="button" class="keycap" data-act="openDrawer" data-arg="pressroom">Pressroom</button>
 <button id="pause-btn-restart" type="button" class="keycap" data-act="showEl" data-arg="pause-restart-confirm">Restart Issue</button>
+<button id="pause-scores" type="button" class="keycap" data-act="openScores" aria-haspopup="dialog" hidden>High Scores</button>
 <button id="pause-btn-cover" type="button" class="keycap" data-act="goToCover">Front Page</button>
 </div>
 </div>
@@ -180,6 +186,13 @@
 </div>
 </section>
 
+<div id="square-nav" role="group" aria-label="Move between squares">
+<button type="button" class="keycap" data-row="-1" aria-label="Up one row">↑</button>
+<button type="button" class="keycap" data-col="-1" aria-label="Left one column">←</button>
+<button type="button" class="keycap" id="stamp-lock" aria-label="Apply locked digit">•</button>
+<button type="button" class="keycap" data-col="1" aria-label="Right one column">→</button>
+<button type="button" class="keycap" data-row="1" aria-label="Down one row">↓</button>
+</div>
 <div class="desk-rail" id="desk-rail">
 <div id="landscape-strip" class="landscape-strip" hidden>
 <div id="landscape-active-bar" class="landscape-active-bar">
@@ -188,7 +201,7 @@
 <span class="land-ed-text"><span class="land-ed-l1" id="land-ed-l1">CLASSIC ▾</span><span class="land-ed-l2" id="land-ed-l2">Dec 4 · Easy</span></span>
 </button>
 <div id="land-ledger" class="inert-ledger land-ledger">
-<div class="ledger-row1"><span id="land-solved-count" class="tabular">0/81</span><span id="land-vein-wrap" class="vein-pip-wrap" hidden><svg class="icon-vein-pip" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="land-vein-count" class="tabular">0/9</span></span></div>
+<div class="ledger-row1"><span>Filled</span><span id="land-solved-count" role="group" class="tabular">0/81</span><span id="land-vein-wrap" class="vein-pip-wrap" hidden><svg class="icon-vein-pip" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="land-vein-count" class="tabular">0/9</span></span></div>
 <div class="ledger-row2"><span id="land-timer" class="tabular" role="timer" aria-live="off">0:00</span></div>
 </div>
 <button id="btn-land-pause" type="button" class="keycap icon-keycap" aria-label="Pause edition" data-act="pause"><svg class="icon" aria-hidden="true"><use href="#ic-pause"/></svg></button>
@@ -207,6 +220,7 @@
 </div>
 </div>
 
+<div id="ui-toast" class="ui-toast" aria-hidden="true" hidden></div>
 <section id="consult-dock" class="consult-dock" aria-label="Copy-Editor Consult Dock" data-dock-state="IDLE" hidden>
 <div class="consult-head">
 <span id="consult-kicker" class="consult-kicker">COPY-EDITOR NOTE</span>
@@ -223,7 +237,7 @@
 <aside id="desk-colophon-note" class="desk-colophon-note" aria-label="Compositor's desk guide and edition ledger">
 <div class="colophon-note-rule"></div>
 <p class="colophon-note-head">COMPOSITOR'S DESK GUIDE</p>
-<p class="colophon-note-copy">Click any square and press <strong>1–9</strong> to inscribe. Hold any digit key (or press <strong>L</strong>) to lock &amp; stamp across the sheet. Press <strong>N</strong> for pencil notes.</p>
+<p id="desk-guide" class="colophon-note-copy"></p>
 <div class="colophon-note-rule thin"></div>
 <p class="colophon-note-head">EDITION DESK LEDGER</p>
 <dl id="desk-status-dl" class="desk-status-dl"></dl>
@@ -241,8 +255,9 @@
 <button id="keepsake-clipping-btn" type="button" class="keycap keepsake-clipping-btn" data-act="keepsakeClip"><img id="keepsake-clip-thumb" class="keepsake-clip-thumb" alt="" aria-hidden="true" hidden><span class="keepsake-clip-row"><svg class="icon" aria-hidden="true"><use href="#ic-shears"/></svg><span class="keepsake-clip-copy"><span id="keepsake-clip-kicker" class="keepsake-clip-kicker">PRESS CLIPPING</span><span id="keepsake-clip-title" class="keepsake-clip-title">Open Press Clippings &amp; Edition Ledger</span></span></span></button>
 <div id="keepsake-beat3-row" class="keepsake-beat3-row">
 <button id="keepsake-next-btn" type="button" class="btn-primary keepsake-next-btn" data-act="keepsakeNext"><svg class="icon icon-vein" aria-hidden="true"><use href="#ic-vein-9dot"/></svg><span id="keepsake-next-label">Next Edition</span></button>
-<button id="keepsake-share-btn" type="button" class="keycap" aria-label="Copy Share Card" data-act="keepsakeShare"><svg class="icon" aria-hidden="true"><use href="#ic-share"/></svg><span>Share</span></button>
-<button id="keepsake-new-btn" type="button" class="keycap" data-act="keepsakeNew">New Issue</button>
+<button id="keepsake-share-btn" type="button" class="keycap" aria-label="Copy Proof Card" data-act="keepsakeShare"><svg class="icon" aria-hidden="true"><use href="#ic-share"/></svg><span>Proof Card</span></button>
+<button id="keepsake-score" type="button" class="keycap" data-act="shareScore" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#ic-share"/></svg><span>Share Score</span></button>
+<button id="keepsake-new-btn" type="button" class="keycap" data-act="keepsakeNew"><svg class="icon" aria-hidden="true"><use href="#ic-newsprint"/></svg><span>New Issue</span></button>
 </div>
 <div id="keepsake-confirm-slip" class="inline-slip slip-danger" hidden>
 <p id="keepsake-confirm-text" class="slip-text"></p>
@@ -275,7 +290,7 @@
 <p id="editions-confirm-text" class="slip-text"></p>
 <div class="slip-actions"><button id="editions-confirm-keep" type="button" class="keycap keycap-sm" data-act="cancelPending">Keep Draft</button><button id="editions-confirm-go" type="button" class="keycap keycap-sm keycap-danger" data-act="confirmPending">Replace Draft</button></div>
 </div>
-<section class="drawer-section"><h3 class="section-heading">On Your Desk (3 Saved Editions)</h3><div id="editions-slots" class="slots-list"></div></section>
+<section class="drawer-section"><h3 class="section-heading">On Your Desk (3 Saved Editions)</h3><p class="field-hint" id="ed-defaults"></p><div id="editions-slots" class="slots-list"></div></section>
 <section class="drawer-section">
 <h3 class="section-heading">Puzzle Mode</h3>
 <div class="segmented-group" role="group" aria-label="Edition mode">
@@ -298,11 +313,12 @@
 
 <aside id="drawer-pressroom" class="broadsheet-drawer" role="dialog" aria-modal="true" aria-labelledby="pressroom-title" hidden>
 <div class="drawer-header"><h2 id="pressroom-title" class="drawer-title">The Pressroom</h2><button id="btn-close-pressroom" type="button" class="keycap icon-keycap" aria-label="Close Pressroom" data-act="closeDrawer">✕</button></div>
+<div id="press-scroll" class="col-flex">
 <div id="pressroom-wire-banner" class="wire-banner slip-proofread drawer-wire" role="alert" hidden><p id="pressroom-wire-text" class="wire-banner-text"></p><div id="pressroom-wire-actions" class="slip-actions"></div></div>
 
 <div id="pressroom-quick-strip" class="pressroom-quick-strip" role="region" aria-label="Quick audio and lamp controls">
 <div class="quick-audio-row">
-<button id="qs-sfx-toggle" type="button" class="keycap quick-toggle-btn" role="switch" aria-checked="true" aria-label="Sound effects" data-act="togglePref" data-arg="sfxEnabled"><svg class="icon" aria-hidden="true"><use href="#ic-sfx"/></svg><span>SFX</span><span class="sw-state">ON</span></button>
+<button id="qs-sfx-toggle" type="button" class="keycap quick-toggle-btn" role="switch" aria-checked="true" aria-label="SFX — Sound effects" data-act="togglePref" data-arg="sfxEnabled"><svg class="icon" aria-hidden="true"><use href="#ic-sfx"/></svg><span>SFX</span><span class="sw-state">ON</span></button>
 <div class="pica-slider-wrap"><input id="qs-sfx-slider" class="pica-slider" type="range" min="0" max="100" step="5" value="75" aria-label="Sound effects volume"><span id="qs-sfx-val" class="pica-val tabular">75%</span></div>
 </div>
 <div class="quick-audio-row">
@@ -339,7 +355,7 @@
 </div>
 </section>
 <section id="scrapbook-ledgers-section" class="drawer-section">
-<h3 class="section-heading">Separated Edition Ledgers</h3>
+<h3 tabindex="-1" class="section-heading">Separated Edition Ledgers</h3>
 <div class="ledgers-split">
 <div class="ledger-card"><h4 class="ledger-card-title">Classic Editions</h4><dl class="ledger-stats" id="ledger-classic-stats"></dl></div>
 <div class="ledger-card ledger-card-vein"><h4 class="ledger-card-title">Thermal Vein Editions</h4><dl class="ledger-stats" id="ledger-vein-stats"></dl></div>
@@ -354,7 +370,7 @@
 <article class="rule-card"><h4>1. Classic 9×9 Deduction</h4><p>Fill every row, column, and 3×3 box with digits 1–9 without repeats. Every issue is 100% solvable by pure forward logic—zero guessing required.</p></article>
 <article class="rule-card"><h4>2. Alpha Fault Thermal Vein</h4><p>The 9 chamfered Mineral-Sage squares trace Hot Springs' Alpha Thrust Fault and form one extra 1–9 group crossing all nine 3×3 boxes.</p></article>
 <article class="rule-card"><h4>3. Pencil Notes &amp; Fair Seals</h4><p>Jot 3×3 pencil candidates anytime. Conflict-First circles visible duplicates without peeking at the answer. Earn Clean Ink or Pure Newsprint seals with zero hints or proofreads.</p></article>
-<article class="rule-card"><h4>4. Touch &amp; Digit-First Stamping</h4><p>Tap a square then a digit to inscribe. Hold any digit key (≥320ms) to charge and lock it—or tap a digit with no square selected—then tap squares to stamp rapidly. Adjust Input Style anytime in Desk Settings.</p></article>
+<article class="rule-card"><h4>4. Touch &amp; Digit-First Stamping</h4><p>In Cell-First, tap a square then a digit. In Digit-First, tap a digit to lock, then squares to stamp. Tap the digit again to release. In Smart, hold a tray digit or tap it with no square selected. Pause briefly before repeating in Smart.</p></article>
 </div>
 </section>
 <section class="drawer-section">
@@ -366,16 +382,24 @@
 <button type="button" class="keycap keycap-sm bridge-btn" data-bridge="c1" aria-pressed="false">C2 Bridge</button>
 <button type="button" class="keycap keycap-sm bridge-btn" data-bridge="c7" aria-pressed="false">C8 Bridge</button>
 </div>
-<div id="field-note-diagram" class="field-note-diagram" aria-describedby="field-note-caption"></div>
-<p id="field-note-caption" class="field-note-caption"></p>
+<div id="field-note-diagram" class="field-note-diagram" role="img" aria-describedby="field-note-caption field-note-example"></div>
+<p id="field-note-caption" class="field-note-caption" aria-live="polite"></p>
+<div id="field-note-example" class="rule-card">
+<p id="bridge-key"></p>
+<p>If the line allows 9 only in the pair, cross out <s>9</s> at the dots.</p>
+<p>If the Vein allows 9 only in the pair, cross out <s>9</s> at the dashes.</p>
+<p>If each group has a third possible square for 9, erase nothing.</p>
+</div>
 </section>
 <section class="drawer-section">
 <h3 class="section-heading">Keyboard Reference</h3>
 <dl class="kbd-ref-list">
 <dt>Arrows / Home / End</dt><dd>Move across the 9×9 grid (Enter/Space announces or commits locked digit)</dd>
-<dt>1–9 · Shift+1–9</dt><dd>Inscribe digit · Toggle pencil note (via key code)</dd>
-<dt>Standard</dt><dd>N Notes · Backspace/0 Erase · Z/Y Undo/Redo · H Hint · C Check · L Lock</dd>
-<dt>WASD Preset</dt><dd>WASD Move · Q Notes · E Erase · R/T Undo/Redo · F Hint · G Check · X Lock</dd>
+<dt>1–9 · Shift+1–9</dt><dd>Enter digit (pin in Digit-First) · Toggle pencil note</dd>
+<dt>Lock</dt><dd id="lock-help"></dd>
+<dt>Letters and ?</dt><dd>Require Single-Key Shortcuts</dd>
+<dt>Standard</dt><dd>N Notes · Backspace/0 Erase · Z/Y Undo/Redo · H Hint · C Check</dd>
+<dt>WASD Preset</dt><dd>WASD Move · Q Notes · E Erase · R/T Undo/Redo · F Hint · G Check</dd>
 <dt>Arrows + Numpad</dt><dd>Arrows Move · Numpad 1–9 Digits · 0/. Erase · +/* Notes · − Undo · / Hint</dd>
 <dt>P · M · ? · Esc</dt><dd>Pause · Mute · Help · Step back / dismiss</dd>
 </dl>
@@ -388,9 +412,9 @@
 </section>
 </div>
 </div>
+</div>
 </aside>
 
-<div id="ui-toast" class="ui-toast" aria-hidden="true" hidden></div>
 </div>
 
 <!-- @inline ../assets/manifest.json as ART_MANIFEST -->

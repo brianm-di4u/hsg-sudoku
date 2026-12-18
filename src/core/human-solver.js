@@ -910,27 +910,22 @@ function fillHintCand(grid, mode, elim) {
 
 export function detectObservableContradictions(grid, mode = 'classic', elim = null) {
   const vein = isVeinMode(mode), hCnt = vein ? TH : CH;
-  const dupC = [], dupH = [];
-  let dupD = 0;
+  // Describe exactly one digit in one house. Other conflicts stay on the grid.
   for (let h = 0; h < hCnt; h++) {
     const cs = HOUSES[h].cells;
     for (let d = 1; d <= 9; d++) {
-      let first = -1, cnt = 0;
-      for (let k = 0; k < 9; k++) if ((grid[cs[k]] | 0) === d) {
-        if (!cnt) first = cs[k]; else { if (cnt === 1) dupC.push(first); dupC.push(cs[k]); }
-        cnt++;
+      let first = -1;
+      for (const cell of cs) if ((grid[cell] | 0) === d) {
+        if (first < 0) { first = cell; continue; }
+        const cells = Array.from(cs).filter(i => (grid[i] | 0) === d);
+        return {
+          kind: 'stage0', stage0Kind: 'contradiction_duplicate', isContradiction: true, cleanInkSafe: true,
+          cells, houses: [h], digit: d,
+          summary: `Duplicate ${d} visible in ${hArt(h)}.`,
+          detail: `Resolve the conflicting ${d}s at ${cList(cells)} before continuing.`,
+        };
       }
-      if (cnt > 1) { dupH.push(h); if (!dupD) dupD = d; }
     }
-  }
-  if (dupC.length) {
-    const cells = uniqSort(dupC), houses = uniqSort(dupH);
-    return {
-      kind: 'stage0', stage0Kind: 'contradiction_duplicate', isContradiction: true, cleanInkSafe: true,
-      cells, houses, digit: dupD,
-      summary: `Duplicate ${dupD} visible in ${hArt(houses[0])}.`,
-      detail: `Resolve the conflicting ${dupD}s at ${cList(cells)} before continuing.`,
-    };
   }
   fillHintCand(grid, mode, elim);
   const deadD = [], deadE = [];
@@ -1074,6 +1069,15 @@ function buildExplain(s) {
   return `${lbl} in ${hs.length ? hs.map(hArt).join(' & ') : 'the grid'}: remove ${ed} from ${tt}.`;
 }
 
+export function classifyCruxSource(profile) {
+  const id = profile?.cruxTechniqueId || profile?.peakTechniqueId || null;
+  const meta = id ? TECHNIQUE_META[id] : null;
+  if (!meta) return { kind: 'none', label: 'None', cruxTechniqueId: id };
+  return meta.usesVein
+    ? { kind: 'vein_crux', label: 'Thermal Vein Crux', cruxTechniqueId: id }
+    : { kind: 'classic_crux', label: 'Classic Crux', cruxTechniqueId: id };
+}
+
 function buildProofNotes(s, manualNotes, pureNewsprint) {
   const eb = new Map();
   for (const e of s.eliminations) eb.set(e.cell, (eb.get(e.cell) || 0) | e.mask);
@@ -1093,17 +1097,11 @@ function buildProofNotes(s, manualNotes, pureNewsprint) {
   if (s.eliminations.length) addU(sIds, s.eliminations[0].cell, 4);
   for (const c of s.proofCells) addU(sIds, c, 4);
   for (const e of s.eliminations) addU(sIds, e.cell, 4);
-  let willSeedNotes = false;
-  if (!pureNewsprint) {
-    for (const c of sIds) {
-      const ex = manualNotes ? (manualNotes[c] & hDer[c]) : 0, aft = hCand[c] & ~(eb.get(c) || 0);
-      if (!ex || (ex & aft) !== aft) { willSeedNotes = true; break; }
-    }
-  }
-  const seedProofNotes = sIds.map((c) => {
+  const seedProofNotes = sIds.filter((c) => !(manualNotes && (manualNotes[c] & M))).map((c) => {
     const rem = hCand[c] & ~(eb.get(c) || 0);
     return { cell: c, mask: rem, digits: maskToDigits(rem) };
   });
+  const willSeedNotes = !pureNewsprint && seedProofNotes.some((x) => x.mask !== 0);
   return { overlayNotes, seedProofNotes, willSeedNotes };
 }
 
@@ -1149,7 +1147,7 @@ export function getSmartHint({ grid, manualNotes = null, hintEliminatedMask = nu
   };
 }
 
-export function applyHintStep({ grid, manualNotes = null, hintEliminatedMask = null, hint, pureNewsprint = false }) {
+export function applyHintStep({ grid, givens = null, manualNotes = null, hintEliminatedMask = null, hint, pureNewsprint = false }) {
   const delta = {
     applied: false, kind: hint ? (hint.stage0Kind === 'stale_notes' ? 'repair_notes' : hint.kind) : 'none',
     gridChanges: [], noteChanges: [], elimMaskChanges: [], targetNotesWereEmpty: false,
@@ -1164,6 +1162,7 @@ export function applyHintStep({ grid, manualNotes = null, hintEliminatedMask = n
     return delta;
   }
   if (hint.kind === 'placement' && hint.placements?.length) {
+    if (hint.placements.some(({ cell }) => givens?.[cell] || grid[cell] !== 0)) return delta;
     for (const { cell, digit } of hint.placements) {
       const prev = grid[cell] | 0;
       if (prev !== digit) { grid[cell] = digit; delta.gridChanges.push({ cell, prev, next: digit }); }
@@ -1192,8 +1191,9 @@ export function applyHintStep({ grid, manualNotes = null, hintEliminatedMask = n
     if (manualNotes && !pureNewsprint && hint.stage3?.willSeedNotes && hint.stage3.seedProofNotes) {
       for (const { cell, mask } of hint.stage3.seedProofNotes) {
         if (grid[cell] | 0) continue;
-        const cur = manualNotes[cell] & M, nxt = cur ? (cur | mask) : mask;
-        if (nxt !== cur) setN(cell, nxt);
+        const cur = manualNotes[cell] & M;
+        if (cur) continue;
+        if (mask) setN(cell, mask);
       }
     }
     if (manualNotes) {

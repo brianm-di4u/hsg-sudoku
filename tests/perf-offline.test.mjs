@@ -2,6 +2,7 @@
 // Unified window.__game Section 5.4 Contract & --file-url 1:1 Offline Parity Suite (W4-B02 / W6-S6-04).
 
 import { BUDGETS } from '../src/core/config.js';
+import { installMeter, measurePress } from './press-meter.mjs';
 
 const FIXED_DATE = '2026-12-04';
 
@@ -31,6 +32,20 @@ function fileUrlAuditInitScript() {
 }
 
 export const tests = [
+  {
+    name: 'Live note and clash receipts, active render cost and sleeping Canvas',
+    viewports: ['desktop','mobile'],
+    initScript: installMeter,
+    async run(t) {
+      const touch = t.viewport==='mobile';
+      const rows = await measurePress(t.page, {touch, theme:touch?'night_lamp':'daylight',
+        motion:'full', cap:touch?BUDGETS.vramMobile414Bytes:BUDGETS.vramDesktop1440Bytes});
+      for (const row of rows) t.log(JSON.stringify(row));
+      // Gate on observed work. Judge cadence only on serialized, matched runs
+      // of tools/measure-press.mjs. An idle display clock alone is not work.
+      for (const row of rows.slice(0,2)) t.expect(row.canvasCallbacks>0,row.name+' animated Canvas frames');
+    },
+  },
   {
     name: 'W6-S6-04: window.__game Section 5.4 API contract, 0 Hz idle rAF & steady taskMs (<=3.5ms desktop / <=6.0ms 4x-mobile)',
     viewports: ['desktop', 'mobile'],

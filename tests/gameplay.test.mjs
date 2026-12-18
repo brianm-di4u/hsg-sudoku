@@ -664,19 +664,22 @@ export const tests = [
       });
       await t.page.click('#keepsake-share-btn');
       await t.page.click('#keepsake-share-copy');
+      await t.page.waitForFunction(() => /copy/i.test(document.getElementById('sr-polite')?.textContent || ''), null, { timeout: 3000 });
       const fallbackShare = await t.page.evaluate(() => {
         const ta = document.getElementById('keepsake-share-text');
         return {
           readOnly: ta.readOnly,
           selectedLen: ta.selectionEnd - ta.selectionStart,
           value: ta.value,
-          toast: document.getElementById('ui-toast')?.textContent?.trim() || '',
+          toastHidden: Boolean(document.getElementById('ui-toast')?.hidden),
+          srPolite: document.getElementById('sr-polite')?.textContent?.trim() || '',
         };
       });
       t.equal(fallbackShare.readOnly, true, 'Share fallback keeps <textarea readonly>');
       t.expect(fallbackShare.selectedLen > 20, 'Clipboard-unavailable fallback auto-selects share card text');
       t.expect(fallbackShare.value.includes('Key: ■ Clean · ◩ Rubbed · ◪ Assisted'), 'Classic Share Card includes exact 1-line legend');
-      t.expect(/copy/i.test(fallbackShare.toast), 'Clipboard-unavailable fallback shows copy guidance toast');
+      t.equal(fallbackShare.toastHidden, true, 'Clipboard-unavailable fallback inside slip keeps #ui-toast hidden (W6-S2-07)');
+      t.expect(/copy/i.test(fallbackShare.srPolite), `Clipboard-unavailable fallback announces copy guidance via #sr-polite (got "${fallbackShare.srPolite}")`);
       await t.page.click('#keepsake-share-close');
 
       // Open Scrapbook: 4 Beat seals + Beat-4 [LOCAL LEGEND] neutral Press-Ink stamp + Colophon Master Archivist stamp

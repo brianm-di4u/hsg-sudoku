@@ -1,5 +1,6 @@
 // Layer 5: Render-on-Demand 2-Buffer Broadsheet Canvas Engine (0 Hz idle rAF, 0 shadowBlur, <= 35 peak draws).
-import { BUDGETS, DPR_LOD_RULES, MATERIAL_CONFIG, computeRadialGeometry, getPalette } from '../core/config.js';
+import { GAME_LIMITS, DPR_LOD_RULES, BOARD_MATERIAL, computeRadialGeometry, getPalette } from '../core/config.js';
+import { isHouseVisiblyComplete } from '../core/state.js';
 import { createRng } from '../core/prng.js';
 import { rigContext } from '../core/rig-context.js';
 import {
@@ -125,7 +126,7 @@ export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
 }
 
 export function computeRmRefusalBarRect(cellCss, opts = {}) {
-  const g = computeRadialGeometry(cellCss), c = g.cellCss, height = MATERIAL_CONFIG.rmRefusalBarHeightPx;
+  const g = computeRadialGeometry(cellCss), c = g.cellCss, height = BOARD_MATERIAL.rmRefusalBarHeightPx;
   if (opts.isVein) {
     const rim = computeMAlphaRimStyle(c, opts.effectiveDpr ?? 2, Boolean(opts.highContrast));
     const clipInset = rim.innerBound, clipBevel = M.max(1.5, rim.bevel - rim.bandWidth * 0.4), xInset = clipInset + rim.bevel;
@@ -138,9 +139,9 @@ export function computeRmRefusalBarRect(cellCss, opts = {}) {
 export function evalGivenRefusalPose(elapsedMs, reducedMotion = false) {
   const t = M.max(0, Number(elapsedMs) || 0);
   const mk = (active, dx, tintAlpha, showBaseBar, durationMs) =>
-    ({ active, done: !active, dx, dy: 0, tintAlpha, showBaseBar, barHeightPx: showBaseBar ? MATERIAL_CONFIG.rmRefusalBarHeightPx : 0, durationMs });
+    ({ active, done: !active, dx, dy: 0, tintAlpha, showBaseBar, barHeightPx: showBaseBar ? BOARD_MATERIAL.rmRefusalBarHeightPx : 0, durationMs });
   if (reducedMotion) {
-    const dur = MATERIAL_CONFIG.rmRefusalDurationMs, active = t < dur;
+    const dur = BOARD_MATERIAL.rmRefusalDurationMs, active = t < dur;
     return mk(active, 0, active ? 1 : 0, active, dur);
   }
   if (t >= STANDARD_REFUSAL_MS) return mk(false, 0, 0, false, STANDARD_REFUSAL_MS);
@@ -220,10 +221,12 @@ export function createBroadsheetCanvas(options = {}) {
   if (boardCanvas?.style) boardCanvas.style.pointerEvents = 'none';
   boardCanvas?.setAttribute?.('aria-hidden', 'true');
   if ((options.canvas && isCanvasHiddenInDom(boardCanvas)) || options.lazyBuffers) { boardCanvas.width = 0; boardCanvas.height = 0; }
-  const boardCtx = boardCanvas.getContext('2d');
+  // Keep the compositing path stable across consecutive pixel reads.
+  // An implicit hint lets Chromium switch raster backends between frames.
+  const boardCtx = boardCanvas.getContext('2d', { willReadFrequently: false });
 
   let settledCanvas = null, settledCtx = null, settledDpr = 1, disposed = false;
-  let fontWatcherAttached = false, fontLoadedApplied = false, fontDoneHandler = null;
+  let fontLoadedApplied = false;
   let stampCanvas = null, stampKey = '', stampCssW = 0, stampCssH = 0;
   let veinFocusCompositePath = null, veinFocusPathKey = '';
   let metrics = null, boardState = null, forcedColorsPalette = null;
@@ -243,7 +246,7 @@ export function createBroadsheetCanvas(options = {}) {
   const ephPools = [crumbPool, sweepPool, veinArcPool];
   const writePools = [strokePool, notePool];
   const veinMasks = [0, 0, 0];
-  const handState = { mode: 'hidden', cell: -1, digit: 0, variant: 0, startMs: 0, durationMs: 190, flickStartMs: -1, flickX: 0, flickY: 0, flickRow: 0, flickCol: 0, eraserCells: [-1, -1, -1], eraserDigits: [0, 0, 0], eraserCount: 0 };
+  const handState = { mode: 'hidden', cell: -1, digit: 0, variant: 0, startMs: 0, durationMs: 190, flickStartMs: -1, tipX: 0, tipY: 0, flickMs: 45, flickRow: 0, flickCol: 0, eraserCells: [-1, -1, -1], eraserDigits: [0, 0, 0], eraserCount: 0 };
   const refusalState = { active: false, cell: -1, startMs: 0 };
   const victoryState = { active: false, startMs: 0, label: 'EXTRA! SOLVED' };
   const peerPulseState = { active: false, cells: new Int8Array(8), count: 0, startMs: 0, durationMs: PEER_PULSE_DURATION_MS };
@@ -352,45 +355,15 @@ export function createBroadsheetCanvas(options = {}) {
     stats.totalVramBytes = stats.canvasBackingBytes + mat.totalMaterialBytes;
   }
 
-  function detachOldStandardFontWatch() {
-    if (fontDoneHandler && typeof document !== 'undefined' && document.fonts?.removeEventListener) {
-      try { document.fonts.removeEventListener('loadingdone', fontDoneHandler); } catch {}
-    }
-    fontDoneHandler = null;
-  }
-
-  function applyOldStandardFontRefresh(force = false) {
-    if (disposed || fontLoadedApplied) return fontLoadedApplied;
-    let loaded = force;
-    if (!loaded && typeof document !== 'undefined' && document.fonts?.check) {
-      try { loaded = Boolean(document.fonts.check('700 24px "Old Standard TT"')); } catch {}
-    }
-    if (!loaded) return false;
-    fontLoadedApplied = true; detachOldStandardFontWatch(); offscreenCaches.invalidateOpticalGiven();
-    if (!metrics || !boardState || !settledCanvas) return true;
-    syncMaterialCaches(); rebuildSettledCache(); renderAt(lastClockMs);
-    return true;
-  }
-
-  function attachOldStandardFontWatch() {
-    if (fontLoadedApplied || typeof document === 'undefined' || !document.fonts) return;
-    if (typeof document.fonts.check === 'function') {
-      try { if (document.fonts.check('700 24px "Old Standard TT"')) { fontLoadedApplied = true; detachOldStandardFontWatch(); return; } } catch { return; }
-    }
-    if (!fontDoneHandler && typeof document.fonts.addEventListener === 'function') {
-      fontDoneHandler = () => { applyOldStandardFontRefresh(false); };
-      try { document.fonts.addEventListener('loadingdone', fontDoneHandler); } catch {}
-    }
-    if (!fontWatcherAttached && typeof document.fonts.ready?.then === 'function') {
-      fontWatcherAttached = true;
-      document.fonts.ready.then(() => { if (!applyOldStandardFontRefresh(false)) fontWatcherAttached = false; }).catch(() => { fontWatcherAttached = false; });
-    }
-  }
-
-  function notifyFontLoaded() {
-    if (disposed) return false;
+  function notifyFontLoaded(loaded) {
+    if (disposed || !loaded) return false;
     if (fontLoadedApplied) return true;
-    return applyOldStandardFontRefresh(!(typeof document !== 'undefined' && typeof document.fonts?.check === 'function'));
+    fontLoadedApplied = true;
+    offscreenCaches.invalidateOpticalGiven();
+    if (metrics && boardState && settledCanvas) {
+      syncMaterialCaches(); rebuildSettledCache(); renderAt(lastClockMs);
+    }
+    return true;
   }
 
   function ensureBuffers(nextMetrics) {
@@ -404,11 +377,13 @@ export function createBroadsheetCanvas(options = {}) {
       boardCanvas.width = dispPxW; boardCanvas.height = dispPxH;
       if (boardCanvas.style) { boardCanvas.style.width = `${metrics.canvasCssWidth}px`; boardCanvas.style.height = `${metrics.canvasCssHeight}px`; }
       settledCanvas = createCanvas(boardPxW, boardPxW);
-      settledCtx = settledCanvas.getContext('2d');
+      // The visible board samples this cache after every edit. Prefer CPU
+      // raster here and for its input tiles to avoid cold GPU path compilation.
+      settledCtx = settledCanvas.getContext('2d', { willReadFrequently: true });
       lastBufferKey = bufKey; lastSettledKey = ''; veinFocusPathKey = '';
       offscreenCaches.markAllDirty();
     }
-    syncMaterialCaches(); attachOldStandardFontWatch(); updateVramStats();
+    syncMaterialCaches(); updateVramStats();
   }
 
   function buildVeinFocusCompositePath() {
@@ -491,14 +466,18 @@ export function createBroadsheetCanvas(options = {}) {
     ctx.fillStyle = fillColor; ctx.beginPath(); ctx.moveTo(ribbonScratch[0], ribbonScratch[1]);
     for (let i = 2; i < verts * 2; i += 2) ctx.lineTo(ribbonScratch[i], ribbonScratch[i + 1]);
     ctx.closePath(); ctx.fill('nonzero');
-    if (dryTooth && cellCss >= MATERIAL_CONFIG.dryToothMinCellPx) {
+    if (dryTooth && cellCss >= BOARD_MATERIAL.dryToothMinCellPx) {
       ctx.save(); ctx.globalAlpha = 0.22; ctx.strokeStyle = fillColor; ctx.lineWidth = 0.6;
       ctx.setLineDash?.([1.2, 2.1]); ctx.stroke(); ctx.restore();
     }
     return true;
   }
 
+  // The explanation borrows one interior. Keep the stored candidates untouched.
+  let explainedCell = -1;
   function computeVisibleNoteMask(cellIdx, rawMask) {
+    if (cellIdx === explainedCell) return 0;
+    if (rig.pureNewsprint) return rawMask;
     if (!boardState?.grid) return rawMask;
     const peers = isVeinMode(boardState.mode) ? PEERS_VEIN[cellIdx] : PEERS_CLASSIC[cellIdx];
     let blocked = 0;
@@ -525,7 +504,7 @@ export function createBroadsheetCanvas(options = {}) {
 
     const grainAlpha = rig.forcedColors ? 0 : getSurfaceGrainAlpha(surfKey, rig.theme, rig.highContrast);
     if (grainAlpha > 0 && cacheState.ragTile) {
-      const boxT = getBoxGrainTransform(CELL_BOX[cellIdx]), span = MATERIAL_CONFIG.grainTileSizePx - c;
+      const boxT = getBoxGrainTransform(CELL_BOX[cellIdx]), span = BOARD_MATERIAL.grainTileSizePx - c;
       const sx = ((col * c + boxT.dx) % span + span) % span, sy = ((r * c + boxT.dy) % span + span) % span;
       settledCtx.save(); settledCtx.globalAlpha = grainAlpha;
       if (boxT.rot90 || boxT.flipX) {
@@ -539,8 +518,8 @@ export function createBroadsheetCanvas(options = {}) {
 
     const digit = boardState.grid[cellIdx] | 0, isGiven = Boolean(boardState.givens && (boardState.givens[cellIdx] | 0));
     if (boardState.smudges && (boardState.smudges[cellIdx] | 0) === 1 && digit === 0 && cacheState.smudgeAtlas) {
-      const st = getSmudgeStyle(boardState.puzzleInstanceId, cellIdx), tile = MATERIAL_CONFIG.smudgeDecalSizePx;
-      const zoneW = g.zoneCWidth, drawDiam = zoneW * MATERIAL_CONFIG.smudgeRadiusRatio * 2;
+      const st = getSmudgeStyle(boardState.puzzleInstanceId, cellIdx), tile = BOARD_MATERIAL.smudgeDecalSizePx;
+      const zoneW = g.zoneCWidth, drawDiam = zoneW * BOARD_MATERIAL.smudgeRadiusRatio * 2;
       settledCtx.save();
       settledCtx.translate(ox + c * 0.5 + st.offsetX * zoneW, oy + c * 0.5 + st.offsetY * zoneW);
       settledCtx.rotate(st.angleRad); settledCtx.scale(st.flipX * st.scaleX, st.scaleY);
@@ -572,7 +551,7 @@ export function createBroadsheetCanvas(options = {}) {
     } else if (digit === 0 && boardState.manualNotes && cacheState.microStrip) {
       const rawMask = boardState.manualNotes[cellIdx] & 0x1ff;
       if (rawMask) {
-        const visibleMask = rig.pureNewsprint ? rawMask : computeVisibleNoteMask(cellIdx, rawMask);
+        const visibleMask = computeVisibleNoteMask(cellIdx, rawMask);
         const strip = cacheState.microStrip, sw = g.slotWidth, snap1x = settledDpr <= 1.05;
         for (let d = 1; d <= 9; d++) {
           if ((visibleMask & CELL_DIGIT_BIT[d]) === 0 || isCellAnimatingNote(cellIdx, d)) continue;
@@ -682,7 +661,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function ensureVictoryStampCanvas() {
     if (!metrics) return null;
-    const wCss = M.min(STAMP_MAX_CSS_W, M.round(0.68 * metrics.boardPx)), hCss = M.min(STAMP_MAX_CSS_H, M.round(wCss * 0.34));
+    const { width, height, font } = getVictoryStampRect(), wCss = width + 12, hCss = height + 12;
     const key = `${wCss}x${hCss}|${rig.theme}|${rig.forcedColors}|${victoryState.label}`;
     if (stampCanvas && stampKey === key) return stampCanvas;
     if (stampCanvas) { evictCanvas(stampCanvas); stats.bufferEvictions++; }
@@ -697,8 +676,11 @@ export function createBroadsheetCanvas(options = {}) {
       sctx.fillStyle = paper; sctx.globalAlpha = 0.94; sctx.fillRect(6, 6, wCss - 12, hCss - 12); sctx.globalAlpha = 1;
       sctx.strokeStyle = ink; sctx.lineWidth = 2.5; sctx.strokeRect(7.25, 7.25, wCss - 14.5, hCss - 14.5);
       sctx.lineWidth = 1; sctx.strokeRect(11, 11, wCss - 22, hCss - 22);
-      sctx.fillStyle = ink; sctx.font = `700 ${M.max(13, M.round(hCss * 0.31))}px ${GIVEN_SERIF_STACK}`;
-      sctx.textAlign = 'center'; sctx.textBaseline = 'middle'; sctx.fillText(victoryState.label, wCss * 0.5, hCss * 0.52);
+      sctx.fillStyle = ink; sctx.font = `700 ${font}px ${GIVEN_SERIF_STACK}`;
+      sctx.textAlign = 'center'; sctx.textBaseline = 'alphabetic';
+      // Match the centered CSS line box at pickup, including the fallback face.
+      const line = sctx.measureText(victoryState.label);
+      sctx.fillText(victoryState.label, wCss / 2, M.floor((hCss + line.fontBoundingBoxAscent - line.fontBoundingBoxDescent) / 2));
       const rng = createRng(`hsg-sudoku|stamp-flecks|${rig.theme}`);
       for (let i = 0; i < 7; i++) {
         const edge = i % 4;
@@ -853,14 +835,9 @@ export function createBroadsheetCanvas(options = {}) {
       }
       if (!isStage0 && hint.overlayNotes?.length) {
         ctx.save();
-        const single = hint.overlayNotes.length === 1 ? hint.overlayNotes[0] : null;
-        const sMask = single ? ((single.mask || 0) & 0x1ff) : 0;
-        const singlePlacement = Boolean(single && sMask > 0 && (sMask & (sMask - 1)) === 0 && !((single.eliminatedMask || 0) & 0x1ff)
-          && validCell(single.cell) && (!boardState.grid || (boardState.grid[single.cell] | 0) === 0));
-        if (singlePlacement) {
-          let targetDigit = 1;
-          for (let d = 1; d <= 9; d++) if (sMask & CELL_DIGIT_BIT[d]) { targetDigit = d; break; }
-          const cx = cellX(single.cell) + c * 0.5, cy = cellY(single.cell) + c * 0.5, gh = M.max(14, c * 0.42), gw = gh * 0.72;
+        if (explainedCell >= 0) {
+          const targetDigit = 32 - M.clz32(hint.overlayNotes[0].mask);
+          const cx = cellX(explainedCell) + c * 0.5, cy = cellY(explainedCell) + c * 0.5, gh = M.max(14, c * 0.42), gw = gh * 0.72;
           setRoundStroke(ctx, colors.hintColor, M.max(1.5, c * 0.032)); ctx.setLineDash?.([]);
           ctx.beginPath(); traceNoteSkeleton(ctx, NOTE_MICRO_SKELETONS[targetDigit][0], cx - gw * 0.5, cy - gh * 0.5, gw, gh); ctx.stroke(); countDraw();
           ctx.lineWidth = 1.35; ctx.setLineDash?.([2.2, 2]);
@@ -876,7 +853,7 @@ export function createBroadsheetCanvas(options = {}) {
             const item = hint.overlayNotes[i], cell = item.cell;
             if (!validCell(cell) || (boardState.grid && (boardState.grid[cell] | 0) !== 0)) continue;
             const rawM = boardState.manualNotes ? (boardState.manualNotes[cell] & 0x1ff) : 0;
-            const visM = rig.pureNewsprint ? rawM : computeVisibleNoteMask(cell, rawM);
+            const visM = computeVisibleNoteMask(cell, rawM);
             const needed = (((item.mask || 0) | (item.eliminatedMask || 0)) & 0x1ff) & ~visM;
             if (needed) forMask(cellX(cell), cellY(cell), needed, (d, sr) => { traceNoteSkeleton(ctx, NOTE_MICRO_SKELETONS[d][0], sr.x, sr.y, sr.width, sr.height); hasTransientNum = true; });
           }
@@ -905,8 +882,16 @@ export function createBroadsheetCanvas(options = {}) {
     }
   }
 
+  function positionNib(slot, pose) {
+    const c = metrics.cellCss, box = 0.64 * c;
+    const x = (pose.nibX - 0.5) * box, y = (pose.nibY - 0.5) * box;
+    const cosC = M.cos(slot.cantRad), sinC = M.sin(slot.cantRad);
+    handState.tipX = cellX(slot.cell) + c * 0.5 + x * cosC - y * sinC;
+    handState.tipY = cellY(slot.cell) + c * 0.5 + x * sinC + y * cosC;
+  }
+
   function settleCompletedPools(clockMs) {
-    const c = metrics.cellCss, dirty = [];
+    const dirty = [];
     for (let i = 0; i < STROKE_POOL_SIZE; i++) {
       const slot = strokePool[i];
       if (!slot.active) continue;
@@ -917,11 +902,10 @@ export function createBroadsheetCanvas(options = {}) {
         if (handState.mode === 'nib' && handState.cell === slot.cell) {
           if (rig.reducedMotion) hideNib();
           else {
-            const box = 0.64 * c;
+            positionNib(slot, pose);
+            handState.flickMs = slot.isFinal81st ? 15 : 45;
             handState.flickStartMs = slot.startMs + slot.durationMs;
             handState.flickRow = CELL_ROW[slot.cell]; handState.flickCol = CELL_COL[slot.cell];
-            handState.flickX = metrics.colX[handState.flickCol] + (c - box) * 0.5 + pose.nibX * box;
-            handState.flickY = metrics.rowY[handState.flickRow] + (c - box) * 0.5 + pose.nibY * box;
           }
         }
       }
@@ -957,6 +941,7 @@ export function createBroadsheetCanvas(options = {}) {
       for (let i = 0; i < NOTE_POOL_SIZE; i++) {
         const slot = notePool[i];
         if (!slot.active) continue;
+        if (slot.masked || !computeVisibleNoteMask(slot.cell, CELL_DIGIT_BIT[slot.digit])) { activeNotes--; continue; }
         const p = M.min(1, M.max(0, (clockMs - slot.startMs) / slot.durationMs)), ease = 1 - (1 - p) ** 3;
         const u = slot.removing ? (1 - ease) : (0.18 + 0.82 * ease);
         if (u <= 0.01) continue;
@@ -1011,17 +996,18 @@ export function createBroadsheetCanvas(options = {}) {
       if (activeSlot) {
         const el = M.max(0, clockMs - activeSlot.startMs), pose = poseOf(activeSlot, clockMs);
         const row = CELL_ROW[activeSlot.cell], col = CELL_COL[activeSlot.cell], tuck = computeNibTuckParams(row, col, metrics);
-        const box = 0.64 * c, touchOff = 1 - M.min(1, el / 18), lift = pose.airborne ? pose.airborneLiftPx : 0;
-        const wx = metrics.colX[col] + (c - box) * 0.5 + pose.nibX * box + (1.8 * touchOff + lift * cosG) * tuck.scale;
-        const wy = metrics.rowY[row] + (c - box) * 0.5 + pose.nibY * box - (1.7 * touchOff + lift * sinG) * tuck.scale;
+        positionNib(activeSlot, pose);
+        const touchOff = 1 - M.min(1, el / 18), lift = pose.airborne ? pose.airborneLiftPx : 0;
+        const wx = handState.tipX + (1.8 * touchOff + lift * cosG) * tuck.scale;
+        const wy = handState.tipY - (1.7 * touchOff + lift * sinG) * tuck.scale;
         drawNibSprite(ctx, nib, wx, wy, M.max(14, M.min(20, c * 0.36)) * tuck.scale, pose.airborne ? 0.55 : (tuck.tucked ? tuck.edgeFeatherAlpha : pose.nibAlpha));
         return 1;
       }
       if (handState.flickStartMs >= 0) {
         const fe = clockMs - handState.flickStartMs;
-        if (fe >= 45 || fe < 0) { hideNib(); return 0; }
-        const p = fe / 45, tuck = computeNibTuckParams(handState.flickRow, handState.flickCol, metrics), slide = tuck.flickExcursionPx * p;
-        drawNibSprite(ctx, nib, handState.flickX + slide * cosG, handState.flickY - slide * sinG, M.max(14, M.min(20, c * 0.36)) * tuck.scale, (tuck.tucked ? tuck.edgeFeatherAlpha : tuck.baseAlpha) * (1 - p));
+        if (fe >= handState.flickMs || fe < 0) { hideNib(); return 0; }
+        const p = fe / handState.flickMs, tuck = computeNibTuckParams(handState.flickRow, handState.flickCol, metrics), slide = tuck.flickExcursionPx * p;
+        drawNibSprite(ctx, nib, handState.tipX + slide * cosG, handState.tipY - slide * sinG, M.max(14, M.min(20, c * 0.36)) * tuck.scale, (tuck.tucked ? tuck.edgeFeatherAlpha : tuck.baseAlpha) * (1 - p));
         return 1;
       }
       handState.mode = 'hidden';
@@ -1067,8 +1053,9 @@ export function createBroadsheetCanvas(options = {}) {
       const sw = sweepPool[i];
       if (!sw.active) continue;
       const el = clockMs - sw.startMs;
-      if (el >= sw.durationMs || el < 0) { sw.active = false; continue; }
+      if (el >= sw.durationMs) { sw.active = false; continue; }
       activeSweeps++; activeCount++;
+      if (el < 0) continue;
       const p = el / sw.durationMs;
       ctx.save();
       ctx.globalAlpha = (rig.reducedMotion ? 0.85 : (p < 0.64 ? 1 : M.max(0, 1 - (p - 0.64) / 0.36))) * sw.alphaScale;
@@ -1125,16 +1112,28 @@ export function createBroadsheetCanvas(options = {}) {
       const el = clockMs - arc.startMs, dur = rig.reducedMotion ? 220 : arc.durationMs;
       if (el >= dur || el < 0) { arc.active = false; continue; }
       activeArcs++; activeCount++;
-      if (CELL_ROW[arc.cellA] === CELL_ROW[arc.cellB] || CELL_COL[arc.cellA] === CELL_COL[arc.cellB]) continue;
       const x1 = cellX(arc.cellA) + c * 0.5, y1 = cellY(arc.cellA) + c * 0.5, x2 = cellX(arc.cellB) + c * 0.5, y2 = cellY(arc.cellB) + c * 0.5;
       const dx = x2 - x1, dy = y2 - y1, len = M.hypot(dx, dy) || 1, trim = c * 0.52, bow = M.min(28, len * 0.16);
       const sx = x1 + (dx / len) * trim, sy = y1 + (dy / len) * trim, ex = x2 - (dx / len) * trim, ey = y2 - (dy / len) * trim;
-      ctx.save();
+      if (activeArcs === 1) {
+        // Share the cutouts across both links. Reserve the full note field,
+        // including a departing note whose saved bit has already cleared.
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, bp, bp);
+        for (let cell = 0; cell < CELL_COUNT; cell++) {
+          const notes = boardState.manualNotes?.[cell] || boardState.activeHint?.overlayNotes?.some(n => n.cell === cell)
+            || notePool.some(n => n.active && n.cell === cell);
+          if (!notes && !boardState.grid[cell] && !isCellAnimatingDigit(cell)) continue;
+          const inset = notes ? 1 : c * 0.1;
+          ctx.rect(cellX(cell) + inset, cellY(cell) + inset, c - 2 * inset, c - 2 * inset);
+        }
+        ctx.clip('evenodd');
+      }
       ctx.globalAlpha = rig.reducedMotion ? 0.55 : M.min(0.72, 0.72 * (1 - (el / dur) * 0.65));
       ctx.strokeStyle = arc.kind === 'hint' ? colors.hintColor : colors.conflictColor; ctx.lineWidth = 1.5; ctx.setLineDash?.([4, 4]);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo((sx + ex) * 0.5 - (dy / len) * bow, (sy + ey) * 0.5 + (dx / len) * bow, ex, ey);
-      ctx.stroke(); ctx.restore(); countDraw();
+      ctx.stroke(); countDraw();
     }
+    if (activeArcs) ctx.restore();
     if (activeArcs > stats.poolWatermarks.arcs) stats.poolWatermarks.arcs = activeArcs;
     return activeCount;
   }
@@ -1237,7 +1236,7 @@ export function createBroadsheetCanvas(options = {}) {
   function hasActiveVisuals() {
     if (handState.mode !== 'hidden' || refusalState.active || peerPulseState.active) return true;
     if (victoryState.active && !rig.reducedMotion && (lastClockMs - victoryState.startMs) < 1250) return true;
-    return allPools.some((p) => p.some((s) => s.active));
+    return allPools.some((p) => p.some((s) => s.active && !s.masked));
   }
 
   function stopLoop() { if (rafId !== null && cancelFrameFn) cancelFrameFn(rafId); rafId = null; setRaf(false); }
@@ -1287,11 +1286,31 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function setBoardState(nextState, opts = {}) {
+    const changedIssue = boardState?.puzzleInstanceId !== nextState?.puzzleInstanceId;
     boardState = nextState;
+    for (const arc of veinArcPool) {
+      if (!arc.active) continue;
+      if (changedIssue) arc.active = false;
+      else if (arc.kind === 'conflict') {
+        arc.active = nextState?.conflictFirst !== false && !!nextState?.conflictPairs?.some(p =>
+          p.isVeinNonCollinear && p.a === arc.cellA && p.b === arc.cellB && p.digit === arc.digit);
+      }
+    }
+    for (const sw of sweepPool) {
+      if (sw.active && (sw.kind === 'house' || sw.kind === 'vein9')) {
+        sw.active = !changedIssue && !rig.pureNewsprint && !nextState?.solved && !!nextState?.grid
+          && isHouseVisiblyComplete(nextState.grid, sw.houseIndex, nextState.conflicts);
+      }
+    }
     if (!metrics) return;
     if (!settledCanvas || !boardCanvas.width || !boardCanvas.height) ensureBuffers(metrics);
     else { syncMaterialCaches(); updateVramStats(); }
 
+    const ah = nextState?.activeHint;
+    const single = ah?.stage === 2 && ah.overlayNotes?.length === 1 ? ah.overlayNotes[0] : null;
+    const mask = single?.mask;
+    explainedCell = Number.isInteger(mask) && mask > 0 && mask <= 256 && !(mask & (mask - 1)) && !single.eliminatedMask
+      && Number.isInteger(single.cell) && validCell(single.cell) && nextState.grid?.[single.cell] === 0 ? single.cell : -1;
     if (nextState) {
       const { grid: ng, givens: ngiv, manualNotes: nmn } = nextState;
       for (let i = 0; i < STROKE_POOL_SIZE; i++) {
@@ -1306,8 +1325,10 @@ export function createBroadsheetCanvas(options = {}) {
       for (let i = 0; i < NOTE_POOL_SIZE; i++) {
         const slot = notePool[i];
         if (!slot.active) continue;
-        const cIdx = slot.cell, hasBit = ((nmn ? (nmn[cIdx] & 0x1ff) : 0) & (CELL_DIGIT_BIT[slot.digit] || 0)) !== 0;
-        if ((ng ? (ng[cIdx] | 0) : 0) !== 0 || (slot.removing ? hasBit : !hasBit)) { slot.active = false; dirtyCell(cIdx); }
+        const cIdx = slot.cell, bit = CELL_DIGIT_BIT[slot.digit];
+        if (ng?.[cIdx] || slot.removing === Boolean(nmn?.[cIdx] & bit)) { slot.active = false; dirtyCell(cIdx); }
+        // Cancel the pose, keeping its original deadline for a reversal within the stroke.
+        else slot.masked = !computeVisibleNoteMask(cIdx, bit);
       }
       if (handState.mode === 'eraser' && ng) {
         for (let i = 0; i < handState.eraserCount && i < 3; i++) {
@@ -1317,8 +1338,7 @@ export function createBroadsheetCanvas(options = {}) {
       }
     }
 
-    const ah = nextState?.activeHint;
-    const hintKey = ah ? `${ah.stage}:${ah.stage0Kind || ''}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
+    const hintKey = ah ? `${explainedCell}:${ah.stage}:${ah.stage0Kind || ''}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
     const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${hintKey}|${nextState?.puzzleInstanceId}`;
 
     if (!opts.forceRebuild && !offscreenCaches.isFullBoardDirty() && nextSettledKey === lastSettledKey) {
@@ -1365,7 +1385,7 @@ export function createBroadsheetCanvas(options = {}) {
   function enqueueStroke(cellIdx, digit, startMs, opts = {}) {
     if (!metrics || !boardState) return;
     if (rig.reducedMotion) { repaintCell(cellIdx); renderAt(startMs); return; }
-    for (let i = 0; i < STROKE_POOL_SIZE; i++) if (strokePool[i].active && strokePool[i].cell === cellIdx) { strokePool[i].active = false; repaintCell(cellIdx); }
+    for (let i = 0; i < STROKE_POOL_SIZE; i++) if (strokePool[i].active && strokePool[i].cell === cellIdx) { strokePool[i].active = false; if (!opts.sync) repaintCell(cellIdx); }
     const target = allocBakeSlot(strokePool), style = selectGlyphHandStyle(boardState.puzzleInstanceId || 'issue', cellIdx, digit);
     Object.assign(target, {
       active: true, cell: cellIdx, digit, variant: style.variant, cantRad: style.cantRad, startMs,
@@ -1373,7 +1393,8 @@ export function createBroadsheetCanvas(options = {}) {
       cascadeStreak: opts.cascadeStreak || 0, interInputMs: opts.interInputMs ?? 999, seq: ++seqCounter,
     });
     Object.assign(handState, { mode: 'nib', cell: cellIdx, digit, variant: style.variant, startMs, durationMs: target.durationMs, flickStartMs: -1 });
-    repaintCell(cellIdx);
+    if (opts.sync) dirtyCell(cellIdx);
+    else repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();
   }
 
@@ -1383,9 +1404,13 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < NOTE_POOL_SIZE; i++) if (notePool[i].active && notePool[i].cell === cellIdx && notePool[i].digit === digit) notePool[i].active = false;
     Object.assign(allocBakeSlot(notePool), {
       active: true, cell: cellIdx, digit, variant: (cellIdx + digit) % NOTE_VARIANT_COUNT,
+      masked: false,
       removing: Boolean(removing), startMs, durationMs: removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95), seq: ++seqCounter,
     });
-    repaintCell(cellIdx);
+    // When state follows synchronously, fold this into the same dirty set.
+    // Standalone animation callers still paint against their current board.
+    if (opts.syncNoteState) dirtyCell(cellIdx);
+    else repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();
   }
 
@@ -1402,7 +1427,11 @@ export function createBroadsheetCanvas(options = {}) {
       for (const p of writePools) for (let i = 0; i < p.length; i++) if (p[i].active && p[i].cell === idx) p[i].active = false;
       if (handState.mode === 'nib' && handState.cell === idx) hideNib();
     }
-    if (rig.reducedMotion || cellList.length > 3) { repaintCells(cellList); renderAt(start); return; }
+    if (rig.reducedMotion || cellList.length > 3) {
+      if (resolvedOpts.sync) cellList.forEach(dirtyCell);
+      else { repaintCells(cellList); renderAt(start); }
+      return;
+    }
 
     const c = metrics.cellCss, isMob = c < 42, perCellCrumbs = isMob ? 4 : 6, maxRadius = (isMob ? 0.52 : 0.62) * c;
     Object.assign(handState, { mode: 'eraser', cell: cellList[0], startMs: start, durationMs: ERASER_DURATION_MS, eraserCount: cellList.length });
@@ -1429,7 +1458,8 @@ export function createBroadsheetCanvas(options = {}) {
         activeNow++;
       }
     }
-    repaintCells(cellList);
+    if (resolvedOpts.sync) cellList.forEach(dirtyCell);
+    else repaintCells(cellList);
     if (!resolvedOpts.noStartLoop) startLoop();
   }
 
@@ -1463,12 +1493,15 @@ export function createBroadsheetCanvas(options = {}) {
 
   function triggerVeinArc(cellA, cellB, kind, startMs, opts = {}) {
     if (CELL_ROW[cellA] === CELL_ROW[cellB] || CELL_COL[cellA] === CELL_COL[cellB]) return false;
-    Object.assign(pickFreeOrFirst(veinArcPool), { active: true, cellA, cellB, kind: kind || 'conflict', startMs, durationMs: VEIN_ARC_DURATION_MS });
+    const slot = veinArcPool.find(a => a.active && a.cellA === cellA && a.cellB === cellB)
+      || veinArcPool.find(a => !a.active) || veinArcPool.reduce((a, b) => a.seq < b.seq ? a : b);
+    Object.assign(slot, { active: true, seq: ++seqCounter, cellA, cellB, digit: opts.digit ?? boardState?.grid?.[cellA], kind: kind || 'conflict', startMs });
     if (!opts.noStartLoop) startLoop();
     return true;
   }
 
   function triggerVictoryStamp(startMs, label = 'EXTRA! SOLVED', opts = {}) {
+    cancelSweep();
     Object.assign(victoryState, { active: !rig.reducedMotion, startMs, label });
     if (victoryState.active) { ensureVictoryStampCanvas(); if (!opts.noStartLoop) startLoop(); }
     else renderAt(startMs);
@@ -1477,7 +1510,7 @@ export function createBroadsheetCanvas(options = {}) {
   function getVictoryStampRect() {
     if (!metrics) return null;
     const wCss = M.min(STAMP_MAX_CSS_W, M.round(0.68 * metrics.boardPx)), hCss = M.min(STAMP_MAX_CSS_H, M.round(wCss * 0.34));
-    return { x: (metrics.boardPx - wCss) * 0.5, y: (metrics.boardPx - hCss) * 0.5, width: wCss, height: hCss, angleDeg: -7, boardOriginX: metrics.boardOriginX, boardOriginY: metrics.boardOriginY };
+    return { x: (metrics.boardPx - wCss) / 2 + 6, y: (metrics.boardPx - hCss) / 2 + 6, width: wCss - 12, height: hCss - 12, font: M.max(13, M.round(hCss * 0.31)), angleDeg: -7, boardOriginX: metrics.boardOriginX, boardOriginY: metrics.boardOriginY };
   }
 
   function flushToSettled() {
@@ -1498,11 +1531,11 @@ export function createBroadsheetCanvas(options = {}) {
 
   function perfStats() {
     updateVramStats();
-    return { ...stats, maxFullBoardBuffers: BUDGETS.maxFullBoardBuffers, rAFActive, poolWatermarks: { ...stats.poolWatermarks }, materialCaches: offscreenCaches.getMetrics() };
+    return { ...stats, maxFullBoardBuffers: GAME_LIMITS.maxFullBoardBuffers, rAFActive, poolWatermarks: { ...stats.poolWatermarks }, materialCaches: offscreenCaches.getMetrics() };
   }
 
   function dispose() {
-    disposed = true; detachOldStandardFontWatch(); abortAllPools(); evictSettled(); evictCanvas(boardCanvas); offscreenCaches.dispose(); updateVramStats();
+    disposed = true; abortAllPools(); evictSettled(); evictCanvas(boardCanvas); offscreenCaches.dispose(); updateVramStats();
   }
 
   return {

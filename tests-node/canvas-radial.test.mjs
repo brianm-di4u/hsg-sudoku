@@ -1902,3 +1902,199 @@ test('W6-S5-04 (CD-WF6-42): Canvas enqueueNote syncs per-digit durationMs to NOT
 
   engine.dispose();
 });
+
+test('A revealed single borrows only its own interior, including the moving pencil', () => {
+  for (const [width,height,theme] of [[320,568,'daylight'],[1280,800,'night_lamp']]) {
+    for (const mode of ['classic','vein']) {
+      const cell = mode==='classic'?0:M_ALPHA_CENTER_CELL;
+      const harness = createMockCanvasHarness(), rig = createRigContext({theme,animClockMs:0});
+      const engine = createBroadsheetCanvas({createCanvas:harness.createCanvas,rigContext:rig,nowFn:()=>rig.animClockMs});
+      const metrics = computeBoardLayoutMetrics({width,height,dpr:2});
+      engine.setLayout(metrics);
+      const size = metrics.cellCss, x = metrics.colX[CELL_COL[cell]], y = metrics.rowY[CELL_ROW[cell]];
+      const state = makeBoardState({mode,selectedCell:cell});
+      state.grid.fill(0); state.givens.fill(0); state.manualNotes.fill(0);
+      state.manualNotes[cell]=346; state.manualNotes[80]=4;
+      const single = {cell,mask:256,eliminatedMask:0};
+      const hint = {stage:2,houses:[0],targetCells:[cell],proofCells:[],overlayNotes:[single]};
+      const settled = harness.canvases.find(cv=>cv!==engine.boardCanvas && cv.width===Math.round(metrics.boardPx*metrics.effectiveDpr))._ctx.ops;
+      const board=engine.boardCanvas._ctx.ops;
+      function draw(activeHint) {
+        settled.length=board.length=0;
+        engine.setBoardState({...state,activeHint});
+        const images=settled.filter(o=>o.op==='drawImage' && o.srcW===18*o.srcH);
+        const mask=images.reduce((bits,o)=>{
+          const [, ,w,,dx,dy]=o.args;
+          return dx>=x && dx<x+size && dy>=y && dy<y+size ? bits | (1<<Math.floor(o.args[0]/(2*w))) : bits;
+        },0);
+        const ring=board.some(o=>o.op==='arc' && o.x===x+size/2 && o.y===y+size/2);
+        assert.equal(state.manualNotes[cell],346);
+        return [mask,ring,images.some(o=>o.args[4]>=metrics.colX[8])];
+      }
+      assert.deepEqual(draw({...hint,stage:1}),[346,false,true]);
+      assert.deepEqual(draw(hint),[0,true,true]);
+      assert.equal(draw({...hint,overlayNotes:[{...single,eliminatedMask:256}]})[0],346);
+      assert.deepEqual(draw(hint),[0,true,true]);
+      assert.equal(draw({...hint,overlayNotes:[single,{cell:80,mask:4,eliminatedMask:4}]})[0],346);
+      assert.equal(draw(null)[0],346);
+      engine.enqueueNote(cell,5,false,100,{noStartLoop:true});
+      function moving(activeHint) {
+        engine.setBoardState({...state,activeHint});
+        board.length=0;
+        engine.renderAt(125);
+        const stroke=board.findIndex(o=>o.op==='stroke' && o.strokeStyle===PALETTES[theme].foregrounds.notes_3x3);
+        assert.ok(stroke>=0);
+        return board[stroke-1].op!=='beginPath';
+      }
+      assert.ok(moving(null));
+      assert.equal(moving(hint),false);
+      assert.ok(moving(null));
+      state.grid[cell+1]=5;
+      assert.equal(moving(null),false);
+      rig.pureNewsprint=true;
+      assert.ok(moving(null));
+      rig.pureNewsprint=false;
+      state.grid[cell+1]=0;
+      assert.ok(moving(null));
+    }
+  }
+});
+
+test('Pair identity survives unrelated edits and expires on a changed digit or edition',()=>{
+  const rig=createRigContext(), {createCanvas}=createMockCanvasHarness();
+  const cv=createBroadsheetCanvas({createCanvas,rigContext:rig});
+  cv.setLayout(computeBoardLayoutMetrics({width:390,height:844,dpr:2}));
+  const a={a:40,b:66,digit:2,isVeinNonCollinear:true}, b={a:10,b:47,digit:4,isVeinNonCollinear:true};
+  const st=makeBoardState({mode:'vein',selectedCell:-1,conflictPairs:[a,b]});
+  st.grid[40]=st.grid[66]=2;
+  st.grid[10]=st.grid[47]=4;
+  cv.setBoardState(st);
+  const show=p=>cv.triggerVeinArc(p.a,p.b,'conflict',0,{noStartLoop:true});
+  const frame=(state,count)=>{
+    const ops=cv.boardCanvas._ctx.ops;
+    ops.length=0;
+    cv.setBoardState(state,{clockMs:40});
+    const paths=ops.filter(o=>o.op==='quadTo');
+    assert.equal(paths.length,count);
+    assert.equal(cv.isIdle(),!count);
+    return paths;
+  };
+  show(b);
+  const independent=frame(st,1);
+  show(a);
+  frame(st,2);
+  assert.deepEqual(frame({...st,conflictPairs:[b]},1),independent);
+  show(a);
+  st.grid[40]=st.grid[66]=3;
+  assert.deepEqual(frame({...st,conflictPairs:[b,{...a,digit:3}]},1),independent);
+  frame({...st,puzzleInstanceId:'next'},0);
+  cv.dispose();
+});
+
+test('W3-P-N02: only a loaded heavy face invalidates optics and repaints, once', async () => {
+  const harness = createMockCanvasHarness();
+  let probes = 0;
+  const cv = createBroadsheetCanvas({
+    createCanvas(w,h) {
+      const canvas = harness.createCanvas(w,h);
+      canvas.getContext('2d').measureText = text => {
+        if (text === '08') probes++;
+        return { actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 6 };
+      };
+      return canvas;
+    },
+    rigContext: createRigContext({theme:'daylight'}),
+  });
+  cv.setLayout(computeBoardLayoutMetrics({width:390,height:844,dpr:2}));
+  cv.setBoardState(makeBoardState());
+  const initial = cv.perfStats().settledCacheRebuilds;
+  const count = probes;
+  assert.ok(count > 0 && initial > 0);
+  for (const faces of [[], [{weight:'700',status:'loading'}], [{weight:'400',status:'loaded'}], null, [{weight:'700',status:'loaded'}]]) {
+    const link = { dataset:{} };
+    const doc = {
+      head:{appendChild(){}}, createElement:()=>link,
+      fonts:{check:()=>true, load:async descriptor => {
+        if (!faces) throw new Error('decode failed');
+        return faces;
+      }},
+    };
+    const loader = createArtLoader({document:doc,manifest:{mastheadFontCss:'vendor/masthead-font.css'}});
+    const notices = [];
+    const subscribe = () => loader.loadMastheadFont({immediate:true,onFontReady:loaded => {
+      notices.push(loaded);
+      cv.notifyFontLoaded(loaded);
+    }});
+    subscribe(); subscribe();
+    await link.onload();
+    subscribe();
+    const expected = faces?.[0]?.weight === '700' && faces[0].status === 'loaded';
+    assert.deepEqual(notices, Array(3).fill(expected));
+    assert.equal(probes, count + Number(expected));
+    assert.equal(cv.perfStats().settledCacheRebuilds, initial + Number(expected));
+  }
+  cv.dispose();
+  assert.equal(cv.notifyFontLoaded(true),false);
+});
+
+test('Inclined nib tracks all hands through approach, lifts and release without spinning', async () => {
+  const { selectGlyphHandStyle, evalStrokePose, getPlayerGlyphRig, PLAYER_FRAME0_BITE } = await import('../src/render/glyph-rigs.js');
+  const angle = NIB_GRIP_ANGLE_DEG * Math.PI / 180;
+  let worst = 0, samples = 0;
+  for (const width of [320, 1280]) {
+    const harness = createMockCanvasHarness(), rig = createRigContext({ animClockMs: 0 });
+    const engine = createBroadsheetCanvas({ createCanvas: harness.createCanvas, rigContext: rig });
+    const m = computeBoardLayoutMetrics({width, height: width === 320 ? 568 : 800, dpr: 2});
+    const c = m.cellCss;
+    assert.equal(c, width === 320 ? 33 : 62);
+    engine.setLayout(m);
+    const ops = engine.boardCanvas._ctx.ops;
+    for (const cell of [77, 8]) for (let digit = 1; digit <= 9; ++digit) {
+      const seen = new Set();
+      for (let seed = 0; seen.size < 3 && seed < 100; ++seed) {
+        const puzzleInstanceId = seed ? 'hand-' + seed : 'daily:classic:2026-12-12:easy';
+        const {variant, cantRad} = selectGlyphHandStyle(puzzleInstanceId, cell, digit);
+        if (seen.has(variant)) continue;
+        seen.add(variant);
+        const state = makeBoardState({mode:'classic', puzzleInstanceId, selectedCell:-1});
+        state.grid[cell] = digit;
+        engine.setBoardState(state);
+        const row = Math.floor(cell / 9), col = cell % 9;
+        const tuck = computeNibTuckParams(row, col, m);
+        for (const cascadeStreak of [1, 2]) {
+          const opts = {cascadeStreak, interInputMs:100, noStartLoop:true};
+          engine.enqueueStroke(cell, digit, 0, opts);
+          const duration = getEffectiveDurationMs(digit, opts);
+          const times = Array.from({length:duration + 1}, (_, i) => i);
+          for (const t of getPlayerGlyphRig(digit, variant).liftWindowNorm || []) {
+            times.push(duration * (t - PLAYER_FRAME0_BITE) / (1 - PLAYER_FRAME0_BITE));
+          }
+          for (const ms of times.sort((a,b) => a-b)) {
+            ops.length = 0;
+            engine.renderAt(ms);
+            const sprites = ops.filter(o => o.op === 'drawImage' && o.args.length === 4 && o.args[2] <= 20);
+            assert.equal(sprites.length, 1);
+            const [x,y,size] = sprites[0].args;
+            const pose = evalStrokePose(digit, variant, ms, opts);
+            const approach = Math.max(0, 1 - ms / 18);
+            const tx = x + size / 24 - tuck.scale * (1.8 * approach + pose.airborneLiftPx * Math.cos(angle));
+            const ty = y + size * 23 / 24 + tuck.scale * (1.7 * approach + pose.airborneLiftPx * Math.sin(angle));
+            const a = Math.atan2(pose.nibY - .5, pose.nibX - .5) + cantRad;
+            const radius = Math.hypot(pose.nibY - .5, pose.nibX - .5) * .64 * c;
+            const ex = m.colX[col] + c / 2 + radius * Math.cos(a);
+            const ey = m.rowY[row] + c / 2 + radius * Math.sin(a);
+            const error = Math.hypot(tx - ex, ty - ey);
+            if (!seed && cell === 77 && digit === 7 && cascadeStreak === 1 && (ms === 53 || ms === duration))
+              console.log({c, ms, tx, ty, ex, ey, error});
+            worst = Math.max(worst,error);
+            samples++;
+          }
+        }
+      }
+      assert.equal(seen.size, 3);
+    }
+    engine.dispose();
+  }
+  console.log({samples, worst});
+  assert.ok(worst <= .1);
+});

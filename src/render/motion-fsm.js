@@ -2,7 +2,7 @@
 // 6-Tier Cancel Priority, M-08 Zero-GC Pools, selectionSource & Two-Thumb Pointers.
 // Strictly downward-only L5 -> L0/L3 imports (zero cycles, inline.mjs safe).
 
-import { MATERIAL_CONFIG } from '../core/config.js';
+import { BOARD_MATERIAL } from '../core/config.js';
 import { CELL_COUNT, CELL_ROW, CELL_COL, IS_VEIN_CELL, VEIN_HOUSE_INDEX, isVeinMode } from '../core/houses.js';
 import { advanceAnimClock, rigContext as defaultRigContext, setAnimClock, updateRigContext } from '../core/rig-context.js';
 import { hitTestBoardPoint } from './layout-metrics.js';
@@ -12,7 +12,7 @@ const F = Object.freeze, { max, min } = Math;
 const mirror = (s) => F(Object.fromEntries(s.split(' ').map((k) => [k, k])));
 const enumIdx = (s) => F(Object.fromEntries(s.split(' ').map((k, i) => [k, i])));
 
-export const DESK_PHASES = mirror('COVER_IDLE FOLD_OPENING DESK_READY_MOVE0 DESK_ACTIVE HINT_INSPECT_A HINT_INSPECT_B PAUSED_CURTAIN VICTORY_ANTICIPATE VICTORY_STAMP_IMPACT VICTORY_RIBBON_SETTLE SOLVED_SUMMARY');
+export const DESK_PHASES = mirror('COVER_IDLE DESK_READY_MOVE0 DESK_ACTIVE HINT_INSPECT_A HINT_INSPECT_B PAUSED_CURTAIN VICTORY_ANTICIPATE VICTORY_STAMP_IMPACT VICTORY_RIBBON_SETTLE SOLVED_SUMMARY');
 export const CELL_STATES = enumIdx('IDLE_EMPTY DRAWING_DIGIT SETTLED_PLAYER REPLACING_DIGIT DRAWING_NOTE SETTLED_NOTES TOGGLING_NOTE ERASING SETTLED_GIVEN GIVEN_BENIGN_SELECT GIVEN_REFUSE_DETENT BULK_MUTATION_FOLD');
 export const HAND_MODES = mirror('HAND_HIDDEN NIB_WRITING ERASER_RUBBING');
 export const CANCEL_PRIORITY = enumIdx('L0_SYSTEM_BARRIER L1_BULK_STATE_MUTATION L2_DIRECT_PLAYER_INPUT L3_DIAGNOSTIC_FEEDBACK L4_CEREMONIAL_AFFIRMATION L5_PASSIVE_AMBIENT');
@@ -27,8 +27,8 @@ export const INPUT_TIMING = F({
 export const FSM_TIMING = F({
   strokePoolSize: 8, notePoolSize: 12, bulkFoldThreshold: 3, bulkSettleMs: 90, bulkRubAudioMs: 220,
   audioChokeMs: 11, eraserDurationMs: 165, nibFlickLiftMs: 45, nibFinalTuckMs: 15,
-  givenRefusalStdMs: 70, givenRefusalRmMs: MATERIAL_CONFIG.rmRefusalDurationMs,
-  coverFoldMs: 200, coverBufferMs: 220, pauseFoldMs: 140, hintStage3DebounceMs: 350,
+  givenRefusalStdMs: 70, givenRefusalRmMs: BOARD_MATERIAL.rmRefusalDurationMs,
+  pauseFoldMs: 140, hintStage3DebounceMs: 350,
   veinResonanceMs: 90, veinResonanceVelocitySnapCps: 8, rung4PulseMs: 460, digitRetireSlashMs: 130,
   houseSweepMs: 300, veinSweepMs: 460, cleanProofreadMs: 240, conflictLoopMs: 120,
   proofreadCaretMs: 70, proofreadStaggerMs: 20, proofreadStaggerCapMs: 160,
@@ -113,18 +113,18 @@ export function createMotionFsm(o = {}) {
   const clearTimer = typeof o.clearTimeout === 'function' ? o.clearTimeout : clearTimeout;
 
   let phase = o.initialPhase || P.COVER_IDLE, prePause = P.DESK_READY_MOVE0;
-  let expPaused = false, drwPaused = false, drawer = null, pauseEnd = 0, foldStart = -1, foldEnd = 0;
+  let expPaused = false, drwPaused = false, drawer = null, pauseEnd = 0;
   let hStage = 0, h3Arm = 0, solved = false, vStart = -1, vStamp = false, vFlip = false, vShear = false, vClip = null, ksGuard = 0;
   let sel = Number.isInteger(o.selectedCell) ? o.selectedCell : -1, selSrc = o.selectionSource === S.AUTO ? S.AUTO : S.USER;
   let inStyle = STYLE_SET.has(o.inputStyle) ? o.inputStyle : I.SMART, dfLock = 0, pencil = Boolean(o.pencilMode);
-  let bMode = o.mode || 'classic', depCtrl = null, lastTouchMs = -Infinity, lpTimer = null;
+  let bMode = o.mode || 'classic', depCtrl = null, echo = {}, lpTimer = null;
   let passivePencil = Boolean(o.showPassivePencil);
   let seq = 0, lastStrokeMs = -Infinity, streak = 0, lastNavMs = -Infinity, lastUndoMs = -Infinity;
   let muteLive = false, govIgnored = false, osRm = Boolean(o.osPrefersReduced), unsubMedia = null;
   let scrubActive = false, lastWallMs = Number(readWallNow()) || 0, lastRigClockMs = rig.animClockMs;
   let inputClockMs = hasCustomWallNow ? lastWallMs : rig.animClockMs;
 
-  const coverBuf = [], aLog = [];
+  const aLog = [];
   const bGrid = new Uint8Array(CELL_COUNT), bGiv = new Uint8Array(CELL_COUNT);
   const cst = new Uint8Array(CELL_COUNT), cUntil = new Float64Array(CELL_COUNT);
   const bPtr = { active: false, id: null, type: 'touch', sx: 0, sy: 0, sCell: -1, lCell: -1, glide: false, cancel: false, hitA: false, dismissedConflict: false, wasUserSelected: false };
@@ -190,7 +190,15 @@ export function createMotionFsm(o = {}) {
   }
 
   function hideHand() { hand.mode = H.HAND_HIDDEN; hand.cell = -1; hand.endMs = hand.flickEndMs = 0; }
+  let rubCells;
+  function cancelRub(cell) {
+    if (!rubCells?.includes(cell)) return;
+    choke(cell, 'eraser');
+    rubCells = null;
+    if (hand.mode === H.ERASER_RUBBING) hideHand();
+  }
   function chokeCell(cell) {
+    cancelRub(cell);
     for (const s of sPool) if (s.active && s.cell === cell) { s.active = false; s.onComplete = null; choke(cell, 'stroke'); }
     for (const n of nPool) if (n.active && n.cell === cell) { n.active = false; n.onComplete = null; choke(cell, 'note'); }
   }
@@ -263,7 +271,6 @@ export function createMotionFsm(o = {}) {
       if (cst[i] === C.ERASING || cst[i] === C.BULK_MUTATION_FOLD) { cst[i] = C.IDLE_EMPTY; cUntil[i] = 0; }
       else if (cst[i] === C.GIVEN_REFUSE_DETENT || cst[i] === C.GIVEN_BENIGN_SELECT) { cst[i] = C.SETTLED_GIVEN; cUntil[i] = 0; }
     }
-    if (phase === P.FOLD_OPENING) { foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0); }
     if (cv?.flushToSettled) cv.flushToSettled();
     else if (dirty.length > 0) cv?.repaintCells?.(dirty);
     uim?.flushUiMotion?.(reason);
@@ -273,7 +280,7 @@ export function createMotionFsm(o = {}) {
   function abortAllPools(reason = 'reset') {
     clearPool(sPool); clearPool(nPool);
     resetOv(); resetLastTap(); clearLpTimer();
-    coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = streak = dfLock = 0;
+    pauseEnd = hStage = h3Arm = ksGuard = streak = dfLock = 0;
     pencil = false;
     solved = vStamp = vFlip = vShear = expPaused = drwPaused = false;
     vStart = -1; vClip = drawer = null; lastStrokeMs = -Infinity;
@@ -281,11 +288,17 @@ export function createMotionFsm(o = {}) {
     cv?.abortAllPools?.(); uim?.flushUiMotion?.(reason);
   }
 
+  function freezeSheet() {
+    resetPointers();
+    dfLock = 0;
+    solved = true;
+  }
+
   function hydrateSolvedState(isSolved = true) {
     if (isSolved) {
       clearPool(sPool); clearPool(nPool);
       resetOv(); resetLastTap(); clearLpTimer();
-      coverBuf.length = 0; foldStart = -1; foldEnd = pauseEnd = hStage = h3Arm = ksGuard = 0;
+      pauseEnd = hStage = h3Arm = ksGuard = 0;
       for (let i = 0; i < CELL_COUNT; i++) {
         if (cst[i] === C.ERASING || cst[i] === C.BULK_MUTATION_FOLD) cst[i] = C.IDLE_EMPTY;
         else if (cst[i] === C.GIVEN_REFUSE_DETENT || cst[i] === C.GIVEN_BENIGN_SELECT) cst[i] = C.SETTLED_GIVEN;
@@ -294,7 +307,7 @@ export function createMotionFsm(o = {}) {
         cUntil[i] = 0;
       }
       cv?.abortAllPools?.();
-      solved = true; vStart = -1; vStamp = vFlip = vShear = true; vClip = null;
+      freezeSheet(); vStart = -1; vStamp = vFlip = vShear = true; vClip = null;
       expPaused = drwPaused = false;
       setPhase(P.SOLVED_SUMMARY);
       return ok({ phase, solved: true, idle: isIdle() });
@@ -306,12 +319,6 @@ export function createMotionFsm(o = {}) {
 
   function runSystemBarrier(reason, opts = {}) {
     tel.systemBarriers++; clearModifiers(); resetPointers();
-    if (solved && inVic() && (reason === 'pause' || reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide')) {
-      flushToSettled(reason); setPhase(P.SOLVED_SUMMARY);
-      vStart = -1; expPaused = drwPaused = false;
-      au?.onSystemBarrier?.(reason, opts);
-      return { priority: CP.L0_SYSTEM_BARRIER, reason, settledVictory: true };
-    }
     if (HARD_BARRIERS.has(reason)) {
       abortAllPools(reason);
       if (opts.solved || opts.nextPhase === P.SOLVED_SUMMARY) {
@@ -324,6 +331,13 @@ export function createMotionFsm(o = {}) {
       return { priority: CP.L0_SYSTEM_BARRIER, reason, aborted: true, ...(solved ? { solved: true } : {}) };
     }
     const res = flushToSettled(reason);
+    if (solved && inVic()) {
+      vStart = -1; vStamp = vFlip = vShear = true;
+      expPaused = drwPaused = false;
+      au?.onSystemBarrier?.(reason, { ...opts, settledVictory: true });
+      setPhase(P.SOLVED_SUMMARY);
+      return { priority: CP.L0_SYSTEM_BARRIER, reason, settledVictory: true };
+    }
     if ((reason === 'visibilitychange' || reason === 'blur' || reason === 'pagehide') && !solved && (phase === P.DESK_ACTIVE || inHint())) {
       prePause = phase; expPaused = true; drwPaused = false; pauseEnd = now(); setPhase(P.PAUSED_CURTAIN);
     }
@@ -331,22 +345,17 @@ export function createMotionFsm(o = {}) {
     return { priority: CP.L0_SYSTEM_BARRIER, reason, flushed: res.flushedCells };
   }
 
-  function openDesk() {
+  function openDesk(st = readBoard()) {
     if (phase !== P.COVER_IDLE) return { ok: false, phase };
     foldSfx('cover_open');
-    if (rig.reducedMotion) { foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0); return ok({ phase, immediate: true }); }
-    foldStart = now(); foldEnd = foldStart + T.coverFoldMs; setPhase(P.FOLD_OPENING);
-    return ok({ phase, foldEndMs: foldEnd });
+    setPhase(st.firstMoveArmed ? P.DESK_ACTIVE : P.DESK_READY_MOVE0);
+    return ok({ phase, immediate: true });
   }
 
-  function bufferOrExecuteCoverInput(fn) {
-    if (phase !== P.FOLD_OPENING) return { buffered: false, result: fn() };
-    if (now() - foldStart <= T.coverBufferMs) { coverBuf.push(fn); return { buffered: true, queueLen: coverBuf.length }; }
-    setPhase(P.DESK_READY_MOVE0);
-    return { buffered: false, result: fn() };
+  function markFirstMoveArmed() {
+    uim?.endFold?.();
+    if (phase === P.DESK_READY_MOVE0) setPhase(P.DESK_ACTIVE);
   }
-
-  function markFirstMoveArmed() { if (phase === P.DESK_READY_MOVE0) setPhase(P.DESK_ACTIVE); }
 
   function pause({ instant = false } = {}) {
     if (solved && inVic()) return runSystemBarrier('pause');
@@ -362,6 +371,7 @@ export function createMotionFsm(o = {}) {
 
   function resume() {
     if (phase !== P.PAUSED_CURTAIN) return { ok: false, phase };
+    uim?.endFold?.();
     expPaused = drwPaused = false; drawer = null; pauseEnd = 0;
     setPhase(solved ? P.SOLVED_SUMMARY : (prePause === P.PAUSED_CURTAIN ? P.DESK_ACTIVE : prePause));
     foldSfx('pause_up');
@@ -369,9 +379,10 @@ export function createMotionFsm(o = {}) {
   }
 
   function openDrawer(name) {
+    resetPointers(); clearModifiers();
     drawer = name;
     if (solved || phase === P.SOLVED_SUMMARY) {
-      if (inVic()) { flushToSettled('openDrawer'); vStart = -1; }
+      if (inVic()) runSystemBarrier('openDrawer');
       drwPaused = false; expPaused = false;
       setPhase(P.SOLVED_SUMMARY);
     } else if (phase === P.DESK_ACTIVE || phase === P.DESK_READY_MOVE0 || inHint()) {
@@ -438,14 +449,18 @@ export function createMotionFsm(o = {}) {
     streak = interInputMs <= T.cascadeInterInputMs ? streak + 1 : 1;
     lastStrokeMs = it;
 
+    cancelRub(cell);
     const variant = selectGlyphVariant(puzzleInstanceId, cell, digit);
+    // Victory may start asynchronously, after the last board sync.
+    const sync = o.syncEditState && !isFinal81st;
     const kOpts = { isFinal81st, cascadeStreak: streak, interInputMs };
     const durationMs = getEffectiveDurationMs(digit, kOpts);
     const lut = getAudioStrokeLut(digit, variant, kOpts);
 
     if (rig.reducedMotion) {
-      bake(cell, onComplete, C.SETTLED_PLAYER);
-      cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, noStartLoop: true });
+      bake(cell, onComplete, C.SETTLED_PLAYER, !sync);
+      if (sync) cv.markCellDirty(cell);
+      else cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, noStartLoop: true });
       emit('sfx_inscribe_digit', { cell, digit, col: CELL_COL[cell], durationMs: 60, shortAdsr: true, lut });
       return ok({ cell, digit, immediate: true, durationMs: 0, cascadeStreak: streak, snappedSameCell: false, evictedCell: -1 });
     }
@@ -462,7 +477,7 @@ export function createMotionFsm(o = {}) {
 
     const activeStrokes = activeCount(sPool);
     if (activeStrokes > tel.peakActiveStrokes) tel.peakActiveStrokes = activeStrokes;
-    cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, noStartLoop: muteLive });
+    cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, sync, noStartLoop: muteLive });
     emit('sfx_inscribe_digit', { cell, digit, col: CELL_COL[cell], durationMs, lut });
     return ok({ cell, digit, durationMs, cascadeStreak: streak, interInputMs, snappedSameCell, evictedCell, activeStrokes });
   }
@@ -473,11 +488,13 @@ export function createMotionFsm(o = {}) {
     clearRung4(); markFirstMoveArmed();
     const t = now();
     const durationMs = removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95);
+    cancelRub(cell);
     const cue = removing ? 'sfx_pencil_note_remove' : 'sfx_pencil_note_add';
 
     if (rig.reducedMotion) {
-      bake(cell, onComplete, removing ? C.IDLE_EMPTY : C.SETTLED_NOTES);
-      cv?.enqueueNote?.(cell, digit, removing, t, { noStartLoop: true });
+      bake(cell, onComplete, removing ? C.IDLE_EMPTY : C.SETTLED_NOTES, !o.syncNoteState);
+      if (o.syncNoteState) cv?.markCellDirty?.(cell);
+      else cv?.enqueueNote?.(cell, digit, removing, t, { noStartLoop: true });
       emit(cue, { cell, digit, col: CELL_COL[cell], shortAdsr: true });
       return ok({ cell, digit, removing, immediate: true, evictedCell: -1 });
     }
@@ -489,13 +506,14 @@ export function createMotionFsm(o = {}) {
     cst[cell] = removing ? C.TOGGLING_NOTE : C.DRAWING_NOTE; cUntil[cell] = t + durationMs;
     const activeNotes = activeCount(nPool);
     if (activeNotes > tel.peakActiveNotes) tel.peakActiveNotes = activeNotes;
-    cv?.enqueueNote?.(cell, digit, removing, t, ns());
+    cv?.enqueueNote?.(cell, digit, removing, t, { ...ns(), syncNoteState: o.syncNoteState });
     emit(cue, { cell, digit, col: CELL_COL[cell], durationMs });
     return ok({ cell, digit, removing, durationMs, evictedCell, activeNotes });
   }
 
   function commitBulkMutation(cells, { kind = 'bulk', playBroadRub = true } = {}) {
     const t = now(); tel.bulkFolds++;
+    cells.forEach(cancelRub);
     const set = new Set(cells);
     clearPool(sPool, (s) => set.has(s.cell)); clearPool(nPool, (n) => set.has(n.cell));
     hideHand();
@@ -503,7 +521,7 @@ export function createMotionFsm(o = {}) {
     ov.bulkSettleUntilMs = settleMs > 0 ? t + settleMs : 0;
     for (const c of cells) if (!badCell(c)) { cst[c] = settleMs > 0 ? C.BULK_MUTATION_FOLD : C.IDLE_EMPTY; cUntil[c] = ov.bulkSettleUntilMs; }
     cv?.repaintCells?.(cells);
-    if (playBroadRub) emit('sfx_eraser_bulk_rub', { kind, cellCount: cells.length, durationMs: rig.reducedMotion ? 70 : T.bulkRubAudioMs });
+    if (playBroadRub) emit('sfx_eraser_bulk_rub', { kind, cells: rubCells = cells.slice(), cellCount: cells.length, durationMs: rig.reducedMotion ? 70 : T.bulkRubAudioMs });
     return ok({ priority: CP.L1_BULK_STATE_MUTATION, folded: true, cellCount: cells.length, settleMs, broadRubMs: playBroadRub ? T.bulkRubAudioMs : 0 });
   }
 
@@ -513,7 +531,8 @@ export function createMotionFsm(o = {}) {
     clearRung4();
     clearPool(nPool, (n) => n.cell === cell);
     cst[cell] = C.IDLE_EMPTY; cUntil[cell] = 0;
-    cv?.repaintCell?.(cell);
+    if (o.syncEditState) cv.markCellDirty(cell);
+    else cv?.repaintCell?.(cell);
     emit('sfx_pencil_note_remove', { cell, col: CELL_COL[cell], durationMs: rig.reducedMotion ? 45 : 65, shortAdsr: rig.reducedMotion });
     return ok({ cell, cleared: 'notes', crumbs: 0 });
   }
@@ -531,12 +550,12 @@ export function createMotionFsm(o = {}) {
     }
     if (rig.reducedMotion) hand.mode = H.HAND_HIDDEN;
     else Object.assign(hand, { mode: H.ERASER_RUBBING, cell: cells[0], digit: 0, startMs: t, endMs: t + T.eraserDurationMs, flickEndMs: t + T.eraserDurationMs, eraseCount: cells.length });
-    const eraseOpts = { ...ns() };
+    const eraseOpts = { ...ns(), sync: o.syncEditState };
     if (opts.prevDigit !== undefined) eraseOpts.prevDigit = opts.prevDigit;
     if (opts.prevDigits !== undefined) eraseOpts.prevDigits = opts.prevDigits;
     if (opts.noteOnly !== undefined) eraseOpts.noteOnly = Boolean(opts.noteOnly);
     cv?.triggerErase?.(cells, t, eraseOpts);
-    emit('sfx_eraser_rub', { cells: cells.slice(), col: CELL_COL[cells[0]], durationMs: rig.reducedMotion ? 70 : T.eraserDurationMs, shortAdsr: rig.reducedMotion });
+    emit('sfx_eraser_rub', { cells: rubCells = cells.slice(), col: CELL_COL[cells[0]], durationMs: rig.reducedMotion ? 70 : T.eraserDurationMs, shortAdsr: rig.reducedMotion });
     return ok({ folded: false, cellCount: cells.length, handMode: hand.mode, durationMs: rig.reducedMotion ? 0 : T.eraserDurationMs });
   }
 
@@ -553,7 +572,8 @@ export function createMotionFsm(o = {}) {
       const set = new Set(cellList);
       for (const c of cellList) { chokeCell(c); if (!badCell(c)) { cst[c] = C.IDLE_EMPTY; cUntil[c] = 0; } }
       if (hand.mode !== H.HAND_HIDDEN && set.has(hand.cell)) hideHand();
-      cv?.repaintCells?.(cellList);
+      if (o.syncEditState) cellList.forEach(cv.markCellDirty);
+      else cv?.repaintCells?.(cellList);
     }
     if (allow) { lastUndoMs = it; emit('sfx_undo_redo', { isRedo, cellCount: cellList.length }); }
     return ok({ folded: false, isRedo, audioThrottled: !allow, cellCount: cellList.length });
@@ -592,10 +612,15 @@ export function createMotionFsm(o = {}) {
     const t = now();
     if (kind === 'conflict') {
       ov.conflictUntilMs = rig.reducedMotion ? 0 : t + T.conflictLoopMs;
-      let firedVeinArc = false;
-      for (let i = 0; i < pairs.length && i < 2; i++) {
-        if (pairs[i].isVeinNonCollinear) { cv?.triggerVeinArc?.(pairs[i].a, pairs[i].b, 'conflict', t, ns()); firedVeinArc = true; }
+      let first;
+      for (const pair of pairs) {
+        // State orders each pair by cell index.
+        if (!pair.isVeinNonCollinear || (pair.a === first?.a && pair.b === first.b)) continue;
+        cv?.triggerVeinArc?.(pair.a, pair.b, 'conflict', t, { ...ns(), digit: pair.digit });
+        if (first) break;
+        first = pair;
       }
+      const firedVeinArc = !!first;
       emit(firedVeinArc ? 'sfx_conflict_vein_arc' : 'sfx_conflict_duplicate', { pairCount: pairs.length });
       return ok({ kind, firedVeinArc });
     }
@@ -636,7 +661,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function triggerDigitRetire(digit) {
-    if (rig.pureNewsprint) return ok({ suppressed: true });
+    if (solved || rig.pureNewsprint) return ok({ suppressed: true });
     ov.digitRetireUntilMs = rig.reducedMotion ? 0 : now() + T.digitRetireSlashMs;
     emit('sfx_digit_retire', { digit });
     return ok({ digit });
@@ -651,7 +676,7 @@ export function createMotionFsm(o = {}) {
 
   function triggerVictory({ cell = -1, digit = 0, newlyUnlockedClipping = null, puzzleInstanceId = 'issue', label = 'EXTRA! SOLVED' } = {}) {
     const t = now();
-    solved = true; vStart = t; vStamp = vFlip = vShear = false; vClip = newlyUnlockedClipping ?? null;
+    freezeSheet(); vStart = t; vStamp = vFlip = vShear = false; vClip = newlyUnlockedClipping ?? null;
     ov.sweepUntilMs = 0; clearRung4();
     if (cell >= 0 && !badDigit(digit)) commitDigitStroke({ cell, digit, isFinal81st: true, puzzleInstanceId });
     cv?.triggerVictoryStamp?.(t, label, ns());
@@ -665,24 +690,22 @@ export function createMotionFsm(o = {}) {
     return ok({ phase, victoryStartMs: t, contactAtMs: t + T.victoryPlatenContactMs, flipAtMs: t + T.victoryFlipStartMs, shearAtMs: vClip !== null ? t + T.victoryShearStartMs : null, totalMs: T.victoryTotalMs });
   }
 
+  const victoryElapsed = t => Math.round(Math.max(0, t - vStart) * 1000) / 1000;
+
   function skipVictory({ programmatic = false } = {}) {
-    if (!solved || vStart < 0) return fail('not_in_victory');
-    const elapsed = now() - vStart;
+    if (!inVic() || vStart < 0) return fail('not_in_victory');
+    const elapsed = victoryElapsed(now());
     if (elapsed < T.victoryReleaseEndMs) return fail('too_early', { elapsedMs: elapsed, minSkipMs: T.victoryReleaseEndMs });
     if (!vStamp) { vStamp = true; emit('sfx_stamp_victory', { skipped: true }); }
     vFlip = true;
     if (vClip !== null && !vShear) { vShear = true; emit('sfx_clipping_shear', { clippingId: vClip, skipped: true }); }
-    flushToSettled('victory_skip'); setPhase(P.SOLVED_SUMMARY);
     ksGuard = programmatic ? 0 : inputNowMs() + T.victorySkipArmGuardMs;
+    flushToSettled('victory_skip'); setPhase(P.SOLVED_SUMMARY);
     return ok({ phase, keepsakeGuardUntilMs: ksGuard });
   }
 
   function evalClock(opts = {}) {
     const t = now(), it = inputNowMs();
-    if (phase === P.FOLD_OPENING && t >= foldEnd) {
-      foldStart = -1; foldEnd = 0; setPhase(P.DESK_READY_MOVE0);
-      for (const fn of coverBuf.splice(0)) fn();
-    }
     drainPool(sPool, sSettled, null, false);
     drainPool(nPool, nSettled, null, false);
     for (let i = 0; i < CELL_COUNT; i++) {
@@ -698,7 +721,7 @@ export function createMotionFsm(o = {}) {
     if (depCtrl && !cPtr.active && it >= depCtrl.untilMs) depCtrl = null;
     checkCtrlLongPress(it);
     if (solved && vStart >= 0 && phase !== P.SOLVED_SUMMARY) {
-      const el = Math.round(Math.max(0, t - vStart) * 1000) / 1000;
+      const el = victoryElapsed(t);
       const vp = evalVictoryTimeline(el, rig.reducedMotion);
       if (!vStamp && el >= T.victoryPlatenContactMs) { vStamp = true; emit('sfx_stamp_victory', { offsetMs: T.victoryPlatenContactMs, boardShiftPx: 0 }); }
       if (!vFlip && el >= T.victoryFlipStartMs) { vFlip = true; onAction?.onVictoryBeat2?.(el); }
@@ -725,14 +748,14 @@ export function createMotionFsm(o = {}) {
       const start = now();
       if (target <= start) { setAnimClock(target, rig); evalClock(); }
       else for (let cur = start; cur < target;) { cur = Math.min(target, cur + T.animSubstepMs); setAnimClock(cur, rig); evalClock(); }
-      const victoryPose = (solved && vStart >= 0) ? evalVictoryTimeline(Math.round(Math.max(0, target - vStart) * 1000) / 1000, rig.reducedMotion) : null;
+      const victoryPose = (solved && vStart >= 0) ? evalVictoryTimeline(victoryElapsed(target), rig.reducedMotion) : null;
       return { clockMs: now(), phase, handMode: hand.mode, activeStrokes: activeCount(sPool), activeNotes: activeCount(nPool), victoryPose, idle: isIdle() };
     } finally { muteLive = prev; scrubActive = prevScrub; }
   }
 
   function isIdle() {
     const t = now();
-    if (phase === P.FOLD_OPENING || inVic() || (phase === P.PAUSED_CURTAIN && pauseEnd > t)) return false;
+    if (inVic() || (phase === P.PAUSED_CURTAIN && pauseEnd > t)) return false;
     if (hand.mode !== H.HAND_HIDDEN || activeCount(sPool) > 0 || activeCount(nPool) > 0) return false;
     if (ov.rung4Active || ov.bulkSettleUntilMs > t || ov.sweepUntilMs > t || ov.conflictUntilMs > t || ov.proofreadUntilMs > t || ov.digitRetireUntilMs > t || ov.veinResonanceUntilMs > t) return false;
     for (let i = 0; i < CELL_COUNT; i++) if (cUntil[i] > t) return false;
@@ -749,6 +772,22 @@ export function createMotionFsm(o = {}) {
       au?.setReducedMotion?.(nextEff); onRmChange?.(nextEff, pref, osRm);
     }
     return { reducedMotion: nextEff, motionPref: pref, osPrefersReduced: osRm };
+  }
+
+  function adoptDocument(st, osReduced) {
+    const open = st.drawerAutoPaused ? drawer : null;
+    runSystemBarrier('editionSwitch');
+    drawer = open;
+    sel = ov.focusCell = -1; selSrc = S.USER;
+    syncBoardActors(st);
+    setInputStyle(st.prefs.inputStyle);
+    const cover = st.screen === 'cover';
+    solved = !cover && st.solved;
+    expPaused = st.paused;
+    drwPaused = !!open && !cover && !solved && !expPaused;
+    prePause = st.firstMoveArmed ? P.DESK_ACTIVE : P.DESK_READY_MOVE0;
+    setPhase(cover ? P.COVER_IDLE : solved ? P.SOLVED_SUMMARY : expPaused || drwPaused ? P.PAUSED_CURTAIN : prePause);
+    syncReducedMotion(osReduced, st.prefs.motionPref);
   }
 
   function setMotionPref(pref) {
@@ -785,6 +824,7 @@ export function createMotionFsm(o = {}) {
   const runGs = (m, ...a) => (gs ? gs[m](...a) : onAction?.[m]?.(...a));
 
   function setDigitFirstLock(digit, reason = 'manual') {
+    if (solved) return fail('already_solved');
     const d = digit | 0;
     if (d > 0 && inStyle === I.CELL_FIRST) return fail('cell_first_only', { digitFirstLocked: dfLock });
     if (d < 0 || d > 9) return fail('invalid_digit', { digitFirstLocked: dfLock });
@@ -795,6 +835,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function setAutoFocus(cell) {
+    if (solved) return fail('already_solved');
     if (badCell(cell)) return { ok: false };
     sel = cell; selSrc = S.AUTO; ov.focusCell = cell;
     onAction?.onSelectChange?.(cell, selSrc);
@@ -803,6 +844,7 @@ export function createMotionFsm(o = {}) {
 
   const clearSel = () => { sel = -1; selSrc = S.USER; ov.focusCell = -1; onAction?.onSelectChange?.(-1, selSrc); };
   function selectCell(cell, { source = S.USER, toggleDeselect = true } = {}) {
+    if (solved) return fail('already_solved');
     clearRung4();
     if (badCell(cell)) { clearSel(); return ok({ selectedCell: -1, selectionSource: selSrc, deselected: true }); }
     const info = readBoard();
@@ -833,6 +875,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function togglePencilMode(next) {
+    if (solved) return fail('already_solved');
     pencil = next === undefined ? !pencil : Boolean(next);
     const res = notifyPencilModeChanged(pencil);
     onAction?.onPencilChange?.(pencil);
@@ -840,6 +883,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function executeDigitOnCell(cell, digit, { viaShift = false } = {}) {
+    if (solved) return fail('already_solved');
     if (badCell(cell)) return fail('no_cell');
     const info = readBoard(), cur = info.grid?.[cell] | 0;
     const plan = resolveSameDigitAction({ digit, cellDigit: cur, isGiven: (info.givens?.[cell] | 0) !== 0, pencilMode: pencil || Boolean(viaShift) || mods.shift, digitFirstLocked: dfLock });
@@ -866,7 +910,12 @@ export function createMotionFsm(o = {}) {
       const r = runGs('placeDigit', cell, digit);
       if (r?.ok === false) return { ...r, ...base };
       if (!gs) bGrid[cell] = digit;
-      if (r?.completion) triggerVictory({ cell, digit, newlyUnlockedClipping: r.completion.newlyUnlockedClipping, puzzleInstanceId: info.puzzleInstanceId });
+      if (r?.completion) {
+        freezeSheet();
+        const victory = receipt => receipt && triggerVictory({ cell, digit, newlyUnlockedClipping: receipt.newlyUnlockedClipping, puzzleInstanceId: info.puzzleInstanceId });
+        if (r.completion.then) r.completion.then(victory);
+        else victory(r.completion);
+      }
       else commitDigitStroke({ cell, digit, replacing: plan.replacing, puzzleInstanceId: info.puzzleInstanceId });
       return ok({ ...base, stateResult: r });
     }
@@ -874,14 +923,15 @@ export function createMotionFsm(o = {}) {
   }
 
   function tapDigitPad(digit, { viaShift = false } = {}) {
+    if (solved) return fail('already_solved');
     const d = digit | 0;
     if (badDigit(d)) return fail('invalid_digit');
     const t = inputNowMs(), dt = t - lastTap.t;
 
-    if (inStyle === I.DIGIT_FIRST) { setDigitFirstLock(d, 'always_digit_first'); setTap(d, t, -1, false, true); return lockRes(d, 'always_digit_first'); }
+    if (inStyle === I.DIGIT_FIRST && !dfLock) { setDigitFirstLock(d, 'always_digit_first'); setTap(d, t, -1, false, true); return lockRes(d, 'always_digit_first'); }
     if (dfLock > 0) {
       if (dfLock === d) {
-        if (lastTap.unsel && !lastTap.boardAct && dt >= 0 && dt <= K.doubleTapWindowMs) { lastTap.unsel = false; return lockRes(d, 'double_tap_unselected'); }
+        if (inStyle === I.SMART && lastTap.unsel && !lastTap.boardAct && dt >= 0 && dt <= K.doubleTapWindowMs) { lastTap.unsel = false; return lockRes(d, 'double_tap_unselected'); }
         setDigitFirstLock(0, 'tap_unlock'); return ok({ action: 'unlock_digit', digit: d, digitFirstLocked: 0 });
       }
       setDigitFirstLock(d, 'switch_lock'); setTap(d, t, -1, false, sel < 0); return lockRes(d, 'switch_lock');
@@ -928,6 +978,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function boardPointerDown({ pointerId, x = 0, y = 0, cell, pointerType = 'touch', metrics = null } = {}) {
+    if (solved) return fail('already_solved');
     if (bPtr.active) return { ok: false, ignored: 'board_busy', boardPointerId: bPtr.id };
     const hit = hitCell(cell, x, y, metrics);
     if (hit < 0) return fail('out_of_bounds');
@@ -951,20 +1002,22 @@ export function createMotionFsm(o = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
     const dist = Math.hypot(x - bPtr.sx, y - bPtr.sy);
     if (dist <= slopFor(bPtr.type) && !bPtr.glide && !bPtr.cancel) return ok({ withinSlop: true, dist });
-    if (dfLock > 0) { bPtr.cancel = true; return ok({ cancelledBySlop: true, dist, gliding: false }); }
+    if (dfLock > 0 || bPtr.cancel) { bPtr.cancel = true; return ok({ cancelledBySlop: true, dist, gliding: false }); }
     bPtr.glide = true;
     const hit = hitCell(cell, x, y, metrics);
     if (hit >= 0 && hit !== bPtr.lCell) { bPtr.lCell = hit; selectCell(hit, { source: S.USER, toggleDeselect: false }); }
     return ok({ gliding: true, cell: bPtr.lCell, dist });
   }
 
-  function boardPointerUp({ pointerId, x = 0, y = 0, cell, metrics = null } = {}) {
+  function boardPointerUp({ pointerId, x = bPtr.sx, y = bPtr.sy, cell, metrics = null } = {}) {
     if (badPtr(bPtr, pointerId)) return ign;
-    const { type, glide, cancel, sCell, lCell, hitA, dismissedConflict, wasUserSelected } = bPtr;
+    const { type, cancel, sCell, lCell, hitA, dismissedConflict, wasUserSelected } = bPtr;
+    // The last move may have been coalesced, or may never arrive.
+    const glide = bPtr.glide || Math.hypot(x - bPtr.sx, y - bPtr.sy) > slopFor(type);
     const meta = { collapsedHintA: hitA, dismissedBoardFullConflict: dismissedConflict };
     clearBPtr();
-    if (type === 'touch') lastTouchMs = inputNowMs();
-    if (cancel) return ok({ cancelledBySlop: true, inscribed: false, ...meta });
+    if (type === 'touch') echo.grid = { pointerId, target: sCell, time: inputNowMs() };
+    if (cancel || (glide && dfLock > 0)) return ok({ cancelledBySlop: true, inscribed: false, ...meta });
     const hit = hitCell(cell, x, y, metrics), fin = hit >= 0 ? hit : (glide ? lCell : sCell);
     if (glide) {
       if (fin >= 0) selectCell(fin, { source: S.USER, toggleDeselect: false });
@@ -1001,6 +1054,7 @@ export function createMotionFsm(o = {}) {
   }
 
   function controlsPointerDown({ pointerId, controlId, digit = 0, x = 0, y = 0, pointerType = 'touch' } = {}) {
+    if (solved) return fail('already_solved');
     if (cPtr.active) return { ok: false, ignored: 'controls_busy', controlsPointerId: cPtr.id };
     const t = inputNowMs(), d = digit | 0;
     Object.assign(cPtr, { active: true, id: pointerId, type: pointerType, cid: controlId, d, sx: x, sy: y, t0: t, cancel: false, lpFired: false });
@@ -1010,23 +1064,22 @@ export function createMotionFsm(o = {}) {
     return ok({ controlsPointerId: pointerId, controlId, digit: d, depressed: true, boardPointerId: bPtr.id });
   }
 
-  function controlsPointerMove({ pointerId, x = 0, y = 0, insideButton } = {}) {
+  function controlsPointerMove({ pointerId, x = cPtr.sx, y = cPtr.sy, insideButton } = {}) {
     if (badPtr(cPtr, pointerId)) return ign;
     const dist = Math.hypot(x - cPtr.sx, y - cPtr.sy);
     const keepMouseInside = cPtr.type === 'mouse' && insideButton === true;
-    if (!keepMouseInside && dist > slopFor(cPtr.type)) { clearLpTimer(); cPtr.cancel = true; depCtrl = null; return ok({ cancelledBySlop: true, dist }); }
+    if (cPtr.cancel || (!keepMouseInside && dist > slopFor(cPtr.type))) { clearLpTimer(); cPtr.cancel = true; depCtrl = null; return ok({ cancelledBySlop: true, dist }); }
     return ok({ withinSlop: true, longPressLocked: checkCtrlLongPress(inputNowMs()) });
   }
 
-  function controlsPointerUp({ pointerId } = {}) {
-    if (badPtr(cPtr, pointerId)) return ign;
-    const it = inputNowMs();
-    const firedNow = checkCtrlLongPress(it);
+  function controlsPointerUp(point = {}) {
+    // Resolve a delayed hold only after the final position passes the move guard.
+    if (!controlsPointerMove(point).ok) return ign;
     const { type, cid, d, cancel, lpFired } = cPtr;
     clearCPtr();
-    if (type === 'touch') lastTouchMs = it;
+    if (type === 'touch') echo.tray = { pointerId: point.pointerId, target: d || cid, time: inputNowMs() };
     if (cancel) return ok({ cancelledBySlop: true, controlId: cid });
-    if (lpFired || firedNow) return lockRes(d, 'long_press', { mutatesBoard: false, armsClock: false });
+    if (lpFired) return lockRes(d, 'long_press', { mutatesBoard: false, armsClock: false });
     return cid === 'digit' ? tapDigitPad(d) : ok({ action: 'control_tap', controlId: cid });
   }
 
@@ -1043,26 +1096,29 @@ export function createMotionFsm(o = {}) {
   }
 
   return {
-    openDesk, bufferOrExecuteCoverInput, markFirstMoveArmed, pause, resume, openDrawer, closeDrawer,
+    openDesk, markFirstMoveArmed, pause, resume, openDrawer, closeDrawer,
     openHintInspect, collapseHintToLivePad, dismissHint, requestApplyHintStage3,
     syncBoardActors, hydrateSolvedState, runSystemBarrier, flushToSettled, abortAllPools,
     commitDigitStroke, commitNoteToggle, commitNoteClear, commitErase, commitBulkMutation, commitUndoRedo, notifyPencilModeChanged,
     triggerGivenRefusal, triggerFocusSelect, triggerDiagnostic, triggerHouseSweeps, triggerDigitRetire, triggerRung4Pulse,
-    triggerVictory, skipVictory, isKeepsakeCtaArmed: () => (ksGuard <= 0 || inputNowMs() >= ksGuard),
+    freezeSheet, triggerVictory, skipVictory, isKeepsakeCtaArmed: () => phase === P.SOLVED_SUMMARY && !drawer && inputNowMs() >= ksGuard,
     setPassiveAmbientActive: (a) => { ov.passiveAmbientActive = Boolean(a); },
     setShowPassivePencil: (v) => { passivePencil = Boolean(v); return passivePencil; },
     getShowPassivePencil: () => passivePencil,
     getInputClockMs: () => inputNowMs(),
     setModifier, clearModifiers, stepLive, animAt, scrubAt: animAt, isIdle,
-    setMotionPref, syncReducedMotion, attachMediaListeners, detachMediaListeners,
+    setMotionPref, syncReducedMotion, attachMediaListeners, detachMediaListeners, adoptDocument,
     setAutoFocus, selectCell, setInputStyle, setDigitFirstLock, toggleDigitLock, togglePencilMode,
     executeDigitOnCell, tapDigitPad, getLongPressState, handleEscape,
-    shouldIgnoreSyntheticClick: () => (inputNowMs() - lastTouchMs) <= K.touchClickDedupMs,
+    shouldIgnoreSyntheticClick(event, lane, target) {
+      const tap = echo[lane];
+      return !!tap && event.pointerId === tap.pointerId && target === tap.target && inputNowMs() - tap.time <= K.touchClickDedupMs;
+    },
     boardPointerDown, boardPointerMove, boardPointerUp, boardPointerCancel,
     controlsPointerDown, controlsPointerMove, controlsPointerUp, controlsPointerCancel,
     getSnapshot: () => ({
       deskPhase: phase, explicitPaused: expPaused, drawerAutoPaused: drwPaused, activeDrawer: drawer,
-      hintStage: hStage, hintStage3ArmAtMs: h3Arm, solvedCommitted: solved, victoryStartMs: vStart, victoryBeat2Ready: vFlip, keepsakeGuardUntilMs: ksGuard,
+      hintStage: hStage, hintStage3ArmAtMs: h3Arm, solvedCommitted: solved, stampContact: vStamp, victoryStartMs: vStart, victoryBeat2Ready: vFlip, keepsakeGuardUntilMs: ksGuard,
       handMode: hand.mode, handCell: hand.cell, activeStrokes: activeCount(sPool), activeNotes: activeCount(nPool),
       selectedCell: sel, selectionSource: selSrc, inputStyle: inStyle, digitFirstLocked: dfLock, pencilMode: pencil,
       boardPointerId: bPtr.id, controlsPointerId: cPtr.id, depressedControl: depCtrl ? { ...depCtrl } : null,
