@@ -25,14 +25,14 @@ export const tests=[{
           const get=s=>document.querySelector(s);
           const edge=getComputedStyle(get('.desk-folio'),'::before');
           const base=getComputedStyle(get('#board-well'),'::before');
-          return {edge:edge.backgroundImage,base:base.backgroundImage,
+          return {lip:edge.boxShadow,edge:edge.backgroundImage,base:base.backgroundImage,
             fixed:base.pointerEvents==='none' && edge.pointerEvents==='none',
             focus:document.activeElement.dataset.cell,scroll:scrollY};
         });
         const data=await geometry();
         t.log(id,JSON.stringify(data));
         t.equal(data.focus,String(cell),'focused square');
-        if(mobile && (!data.edge.includes('gradient')||!data.base.includes('gradient')||!data.fixed)) missing.push(id);
+        if(mobile && (!data.lip.includes('inset')||!data.edge.includes('gradient')||!data.base.includes('gradient')||!data.fixed)) missing.push(id);
         const clip=await p.locator('#board-well').boundingBox();
         const pixels=await p.screenshot({clip});
         t.expect(pixels.equals(await p.screenshot({clip,style:'.desk-folio::before,#board-well::before{display:none!important}'})),'identical input pixels');
