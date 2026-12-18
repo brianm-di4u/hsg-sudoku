@@ -221,7 +221,9 @@ export function createBroadsheetCanvas(options = {}) {
   if (boardCanvas?.style) boardCanvas.style.pointerEvents = 'none';
   boardCanvas?.setAttribute?.('aria-hidden', 'true');
   if ((options.canvas && isCanvasHiddenInDom(boardCanvas)) || options.lazyBuffers) { boardCanvas.width = 0; boardCanvas.height = 0; }
-  const boardCtx = boardCanvas.getContext('2d');
+  // Keep the compositing path stable across consecutive pixel reads.
+  // An implicit hint lets Chromium switch raster backends between frames.
+  const boardCtx = boardCanvas.getContext('2d', { willReadFrequently: false });
 
   let settledCanvas = null, settledCtx = null, settledDpr = 1, disposed = false;
   let fontLoadedApplied = false;
