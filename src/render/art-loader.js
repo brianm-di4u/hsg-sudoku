@@ -1,5 +1,5 @@
 // Layer 3: Offline-first art & manifest-gated masthead font loader (WF-3 §4C, CD-WF3-04, CD-WF3-11, CD-WF6-30).
-import { BUDGETS, LIGHTING_PRESETS } from '../core/config.js';
+import { GAME_LIMITS, VERANDA_MIN_WIDTH } from '../core/config.js';
 
 const F = Object.freeze;
 
@@ -41,7 +41,7 @@ export const isSafeVendorCssPath = (href) => typeof href === 'string' && SAFE_VE
 const canLoadTableLayer = (themeMatch, key, { theme, viewportWidth, forcedColors = false, artDisabled = false, manifest = null, tabletopAttr = false, showTabletop } = {}) => {
   const allow = showTabletop !== undefined
     ? Boolean(showTabletop)
-    : (Number(viewportWidth) >= LIGHTING_PRESETS.daylight.verandaMinWidthPx || Boolean(tabletopAttr));
+    : (Number(viewportWidth) >= VERANDA_MIN_WIDTH || Boolean(tabletopAttr));
   return !artDisabled && !forcedColors && theme === themeMatch && allow && typeof manifest?.[key]?.file === 'string';
 };
 
@@ -58,12 +58,12 @@ export function createArtLoader({
   manifest: explicitManifest = null,
   Image: ImageOpt = null,
   assetBase = 'assets/',
-  settleTimeoutMs = BUDGETS.initialArtIdleCapMs,
+  settleTimeoutMs = GAME_LIMITS.initialArtIdleCapMs,
 } = {}) {
   const manifest = explicitManifest || getInlinedArtManifest(win);
   const artDisabled = isArtDisabled(win);
   const mastheadFontStyle = manifest.mastheadFontStyle === 'fraktur' ? 'fraktur' : 'hybrid';
-  const capMs = Math.max(10, Math.min(BUDGETS.initialArtIdleCapMs, Number(settleTimeoutMs) || BUDGETS.initialArtIdleCapMs));
+  const capMs = Math.max(10, Math.min(GAME_LIMITS.initialArtIdleCapMs, Number(settleTimeoutMs) || GAME_LIMITS.initialArtIdleCapMs));
   const root = doc?.documentElement || null;
   if (root?.dataset) {
     root.dataset.mastheadFont = mastheadFontStyle;

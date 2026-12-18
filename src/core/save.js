@@ -4,7 +4,7 @@
 // tiered QuotaExceededError compaction (undoStack 200->50->0, prune >30d attemptFlags & >400d daily logs),
 // and wall-clock Date.now() elapsedMs flush on mutation / visibilitychange / blur / pagehide.
 
-import { APP_META, BUDGETS, DEFAULT_PREFS } from './config.js';
+import { APP_META, GAME_LIMITS, DEFAULT_PREFS } from './config.js';
 import { INTRO_ALPHA_SEED_ID, getSeedCount } from '../data/seeds-packed.js';
 import {
   computeDailyStreak,
@@ -256,7 +256,7 @@ function recoverSlot(slot, raw, index, materialize, notice) {
 
 function sanitizeSlot(raw, prefs = null) {
   if (!raw || typeof raw !== 'object' || typeof raw.puzzleInstanceId !== 'string' || !raw.puzzleInstanceId) return null;
-  const lim = BUDGETS.undoStackLimit;
+  const lim = GAME_LIMITS.undoStackLimit;
   const rc = raw.newlyUnlockedClippingId !== undefined ? raw.newlyUnlockedClippingId : (raw.newlyUnlockedClipping ?? null);
   const mc = posInt(raw.moveCount), autoCheckUsed = Boolean(raw.autoCheckUsed);
   const rr = raw.rules && typeof raw.rules === 'object' ? raw.rules : null;

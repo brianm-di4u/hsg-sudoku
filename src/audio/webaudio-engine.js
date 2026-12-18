@@ -1,6 +1,6 @@
 // Layer 4: Procedural WebAudio DSP Engine.
 
-import { BUDGETS, DEFAULT_PREFS } from '../core/config.js';
+import { GAME_LIMITS, DEFAULT_PREFS } from '../core/config.js';
 import { mulberry32 as m32 } from '../core/prng.js';
 import { rigContext as defRig } from '../core/rig-context.js';
 import { DIGIT_DURATIONS_MS as DD, NOTE_DURATIONS_MS as ND, getAudioStrokeLut as gLut } from '../render/glyph-rigs.js';
@@ -11,8 +11,8 @@ const ct = (c) => c?.currentTime || 0, sv = (p, v, t) => p?.setValueAtTime?.(v, 
 const FT = { l: 'lowpass', h: 'highpass', b: 'bandpass', p: 'peaking' }, tryC = (f) => { try { f(); } catch {} };
 const { sfxEnabled: dSE, sfxVolume: dSV, musicEnabled: dME, musicVolume: dMV } = DEFAULT_PREFS;
 
-export const LIMITER_KNEE = BUDGETS.audioLimiterLinearKnee;
-export const LIMITER_CEILING = BUDGETS.audioLimiterCeiling;
+export const LIMITER_KNEE = GAME_LIMITS.audioLimiterLinearKnee;
+export const LIMITER_CEILING = GAME_LIMITS.audioLimiterCeiling;
 export const LIMITER_HEADROOM = +(LIMITER_CEILING - LIMITER_KNEE).toFixed(6);
 export const LIMITER_K = 4;
 export const LIMITER_PRESCALE = .25;

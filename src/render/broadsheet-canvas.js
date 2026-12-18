@@ -1,5 +1,5 @@
 // Layer 5: Render-on-Demand 2-Buffer Broadsheet Canvas Engine (0 Hz idle rAF, 0 shadowBlur, <= 35 peak draws).
-import { BUDGETS, DPR_LOD_RULES, MATERIAL_CONFIG, computeRadialGeometry, getPalette } from '../core/config.js';
+import { GAME_LIMITS, DPR_LOD_RULES, BOARD_MATERIAL, computeRadialGeometry, getPalette } from '../core/config.js';
 import { isHouseVisiblyComplete } from '../core/state.js';
 import { createRng } from '../core/prng.js';
 import { rigContext } from '../core/rig-context.js';
@@ -126,7 +126,7 @@ export function evalVictoryStampPose(elapsedMs, reducedMotion = false) {
 }
 
 export function computeRmRefusalBarRect(cellCss, opts = {}) {
-  const g = computeRadialGeometry(cellCss), c = g.cellCss, height = MATERIAL_CONFIG.rmRefusalBarHeightPx;
+  const g = computeRadialGeometry(cellCss), c = g.cellCss, height = BOARD_MATERIAL.rmRefusalBarHeightPx;
   if (opts.isVein) {
     const rim = computeMAlphaRimStyle(c, opts.effectiveDpr ?? 2, Boolean(opts.highContrast));
     const clipInset = rim.innerBound, clipBevel = M.max(1.5, rim.bevel - rim.bandWidth * 0.4), xInset = clipInset + rim.bevel;
@@ -139,9 +139,9 @@ export function computeRmRefusalBarRect(cellCss, opts = {}) {
 export function evalGivenRefusalPose(elapsedMs, reducedMotion = false) {
   const t = M.max(0, Number(elapsedMs) || 0);
   const mk = (active, dx, tintAlpha, showBaseBar, durationMs) =>
-    ({ active, done: !active, dx, dy: 0, tintAlpha, showBaseBar, barHeightPx: showBaseBar ? MATERIAL_CONFIG.rmRefusalBarHeightPx : 0, durationMs });
+    ({ active, done: !active, dx, dy: 0, tintAlpha, showBaseBar, barHeightPx: showBaseBar ? BOARD_MATERIAL.rmRefusalBarHeightPx : 0, durationMs });
   if (reducedMotion) {
-    const dur = MATERIAL_CONFIG.rmRefusalDurationMs, active = t < dur;
+    const dur = BOARD_MATERIAL.rmRefusalDurationMs, active = t < dur;
     return mk(active, 0, active ? 1 : 0, active, dur);
   }
   if (t >= STANDARD_REFUSAL_MS) return mk(false, 0, 0, false, STANDARD_REFUSAL_MS);
@@ -462,7 +462,7 @@ export function createBroadsheetCanvas(options = {}) {
     ctx.fillStyle = fillColor; ctx.beginPath(); ctx.moveTo(ribbonScratch[0], ribbonScratch[1]);
     for (let i = 2; i < verts * 2; i += 2) ctx.lineTo(ribbonScratch[i], ribbonScratch[i + 1]);
     ctx.closePath(); ctx.fill('nonzero');
-    if (dryTooth && cellCss >= MATERIAL_CONFIG.dryToothMinCellPx) {
+    if (dryTooth && cellCss >= BOARD_MATERIAL.dryToothMinCellPx) {
       ctx.save(); ctx.globalAlpha = 0.22; ctx.strokeStyle = fillColor; ctx.lineWidth = 0.6;
       ctx.setLineDash?.([1.2, 2.1]); ctx.stroke(); ctx.restore();
     }
@@ -500,7 +500,7 @@ export function createBroadsheetCanvas(options = {}) {
 
     const grainAlpha = rig.forcedColors ? 0 : getSurfaceGrainAlpha(surfKey, rig.theme, rig.highContrast);
     if (grainAlpha > 0 && cacheState.ragTile) {
-      const boxT = getBoxGrainTransform(CELL_BOX[cellIdx]), span = MATERIAL_CONFIG.grainTileSizePx - c;
+      const boxT = getBoxGrainTransform(CELL_BOX[cellIdx]), span = BOARD_MATERIAL.grainTileSizePx - c;
       const sx = ((col * c + boxT.dx) % span + span) % span, sy = ((r * c + boxT.dy) % span + span) % span;
       settledCtx.save(); settledCtx.globalAlpha = grainAlpha;
       if (boxT.rot90 || boxT.flipX) {
@@ -514,8 +514,8 @@ export function createBroadsheetCanvas(options = {}) {
 
     const digit = boardState.grid[cellIdx] | 0, isGiven = Boolean(boardState.givens && (boardState.givens[cellIdx] | 0));
     if (boardState.smudges && (boardState.smudges[cellIdx] | 0) === 1 && digit === 0 && cacheState.smudgeAtlas) {
-      const st = getSmudgeStyle(boardState.puzzleInstanceId, cellIdx), tile = MATERIAL_CONFIG.smudgeDecalSizePx;
-      const zoneW = g.zoneCWidth, drawDiam = zoneW * MATERIAL_CONFIG.smudgeRadiusRatio * 2;
+      const st = getSmudgeStyle(boardState.puzzleInstanceId, cellIdx), tile = BOARD_MATERIAL.smudgeDecalSizePx;
+      const zoneW = g.zoneCWidth, drawDiam = zoneW * BOARD_MATERIAL.smudgeRadiusRatio * 2;
       settledCtx.save();
       settledCtx.translate(ox + c * 0.5 + st.offsetX * zoneW, oy + c * 0.5 + st.offsetY * zoneW);
       settledCtx.rotate(st.angleRad); settledCtx.scale(st.flipX * st.scaleX, st.scaleY);
@@ -1518,7 +1518,7 @@ export function createBroadsheetCanvas(options = {}) {
 
   function perfStats() {
     updateVramStats();
-    return { ...stats, maxFullBoardBuffers: BUDGETS.maxFullBoardBuffers, rAFActive, poolWatermarks: { ...stats.poolWatermarks }, materialCaches: offscreenCaches.getMetrics() };
+    return { ...stats, maxFullBoardBuffers: GAME_LIMITS.maxFullBoardBuffers, rAFActive, poolWatermarks: { ...stats.poolWatermarks }, materialCaches: offscreenCaches.getMetrics() };
   }
 
   function dispose() {

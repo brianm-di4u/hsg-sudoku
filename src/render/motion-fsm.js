@@ -2,7 +2,7 @@
 // 6-Tier Cancel Priority, M-08 Zero-GC Pools, selectionSource & Two-Thumb Pointers.
 // Strictly downward-only L5 -> L0/L3 imports (zero cycles, inline.mjs safe).
 
-import { MATERIAL_CONFIG } from '../core/config.js';
+import { BOARD_MATERIAL } from '../core/config.js';
 import { CELL_COUNT, CELL_ROW, CELL_COL, IS_VEIN_CELL, VEIN_HOUSE_INDEX, isVeinMode } from '../core/houses.js';
 import { advanceAnimClock, rigContext as defaultRigContext, setAnimClock, updateRigContext } from '../core/rig-context.js';
 import { hitTestBoardPoint } from './layout-metrics.js';
@@ -27,7 +27,7 @@ export const INPUT_TIMING = F({
 export const FSM_TIMING = F({
   strokePoolSize: 8, notePoolSize: 12, bulkFoldThreshold: 3, bulkSettleMs: 90, bulkRubAudioMs: 220,
   audioChokeMs: 11, eraserDurationMs: 165, nibFlickLiftMs: 45, nibFinalTuckMs: 15,
-  givenRefusalStdMs: 70, givenRefusalRmMs: MATERIAL_CONFIG.rmRefusalDurationMs,
+  givenRefusalStdMs: 70, givenRefusalRmMs: BOARD_MATERIAL.rmRefusalDurationMs,
   pauseFoldMs: 140, hintStage3DebounceMs: 350,
   veinResonanceMs: 90, veinResonanceVelocitySnapCps: 8, rung4PulseMs: 460, digitRetireSlashMs: 130,
   houseSweepMs: 300, veinSweepMs: 460, cleanProofreadMs: 240, conflictLoopMs: 120,

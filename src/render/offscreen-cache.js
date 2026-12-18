@@ -1,5 +1,5 @@
 // Layer 3: Offscreen material micro-caches (M-01 rag tile, M-02 smudge atlas, M-04 micro-note strip, M-08 nib sprite, optical Given offset).
-import { MATERIAL_CONFIG, getPalette } from '../core/config.js';
+import { BOARD_MATERIAL, getPalette } from '../core/config.js';
 import { createRng, fnv1a32 } from '../core/prng.js';
 import { NOTE_MICRO_SKELETONS, NOTE_VARIANT_COUNT, computeNoteSlotRect } from './glyph-rigs.js';
 
@@ -36,16 +36,16 @@ export function getBoxGrainTransform(boxIdx) {
 }
 
 export function getSurfaceGrainAlpha(surfaceKey, theme, highContrast = false) {
-  if (highContrast && surfaceKey !== 'sheet_bg') return MATERIAL_CONFIG.highContrastBoardGrainAlpha;
-  if (theme === 'night_lamp') return surfaceKey === 'sheet_bg' ? MATERIAL_CONFIG.marginGrainAlphaNight : MATERIAL_CONFIG.boardGrainAlphaNight;
-  if (surfaceKey === 'cell_hint_dim') return MATERIAL_CONFIG.hintDimGrainAlphaDay;
-  return surfaceKey === 'sheet_bg' ? MATERIAL_CONFIG.marginGrainAlphaDay : MATERIAL_CONFIG.boardGrainAlphaDay;
+  if (highContrast && surfaceKey !== 'sheet_bg') return BOARD_MATERIAL.highContrastBoardGrainAlpha;
+  if (theme === 'night_lamp') return surfaceKey === 'sheet_bg' ? BOARD_MATERIAL.marginGrainAlphaNight : BOARD_MATERIAL.boardGrainAlphaNight;
+  if (surfaceKey === 'cell_hint_dim') return BOARD_MATERIAL.hintDimGrainAlphaDay;
+  return surfaceKey === 'sheet_bg' ? BOARD_MATERIAL.marginGrainAlphaDay : BOARD_MATERIAL.boardGrainAlphaDay;
 }
 
 export function getSmudgeStyle(puzzleInstanceId, cellIdx) {
   const h = fnv1a32(`${puzzleInstanceId || 'issue'}|smudge|${cellIdx}`), angleIdx = (h >>> 4) & 15;
   return {
-    variant: h % MATERIAL_CONFIG.smudgeDecalVariants,
+    variant: h % BOARD_MATERIAL.smudgeDecalVariants,
     angleIdx, angleRad: (angleIdx / 16) * PI2,
     flipX: ((h >>> 8) & 1) === 1 ? -1 : 1,
     scaleX: 0.88 + (((h >>> 9) & 0x3f) / 63) * 0.22,
@@ -63,7 +63,7 @@ const tracePoly = (ctx, pts, close) => {
 };
 
 export function buildRagFiberTile(createCanvas, theme = 'daylight') {
-  const sz = MATERIAL_CONFIG.grainTileSizePx, canvas = createCanvas(sz, sz), ctx = canvas.getContext('2d');
+  const sz = BOARD_MATERIAL.grainTileSizePx, canvas = createCanvas(sz, sz), ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
   const isNight = theme === 'night_lamp', rng = createRng(`hsg-sudoku|m01|rag-fiber|${theme}`);
   if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
@@ -107,7 +107,7 @@ export function buildRagFiberTile(createCanvas, theme = 'daylight') {
 }
 
 export function buildSmudgeDecalAtlas(createCanvas, theme = 'daylight') {
-  const variants = MATERIAL_CONFIG.smudgeDecalVariants, tile = MATERIAL_CONFIG.smudgeDecalSizePx, w = variants * tile;
+  const variants = BOARD_MATERIAL.smudgeDecalVariants, tile = BOARD_MATERIAL.smudgeDecalSizePx, w = variants * tile;
   const canvas = createCanvas(w, tile), ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
   const isNight = theme === 'night_lamp', baseRgb = isNight ? [196, 178, 158] : [92, 80, 66], peakAlpha = isNight ? 0.105 : 0.088;

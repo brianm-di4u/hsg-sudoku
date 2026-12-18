@@ -1,5 +1,5 @@
 // Layer 2: Core Sudoku & Thermal Vein state.
-import { BUDGETS } from './config.js';
+import { GAME_LIMITS } from './config.js';
 import {
   CELL_BOX, CELL_COL, CELL_COUNT, CELL_ROW, CLASSIC_HOUSE_COUNT, HOUSES,
   IS_VEIN_CELL, M_ALPHA_CELLS_SORTED, M_ALPHA_CENTER_CELL, PEERS_CLASSIC,
@@ -302,7 +302,7 @@ export function createGameState(options = {}) {
     for (let i = 0; i < N; i++) if (!s.grid[i]) emp++;
     if (allowSweeps && !isPure) {
       for (let h = 0; h < hCnt; h++) {
-        if (!pre.preC[h] && isHouseVisiblyComplete(s.grid, h, cf.cells) && now - sweepLast[h] >= BUDGETS.houseSweepCooldownMs) {
+        if (!pre.preC[h] && isHouseVisiblyComplete(s.grid, h, cf.cells) && now - sweepLast[h] >= GAME_LIMITS.houseSweepCooldownMs) {
           sweepLast[h] = now;
           events.push({ type: h === VH ? 'vein_sweep' : 'house_sweep', houseIndex: h, houseId: HOUSES[h].id, label: HOUSES[h].label, timestampMs: now });
         }
@@ -640,7 +640,7 @@ export function createGameState(options = {}) {
 
   function pushUndo(s, frame) {
     s.undoStack.push(frame);
-    if (s.undoStack.length > BUDGETS.undoStackLimit) s.undoStack.splice(0, s.undoStack.length - BUDGETS.undoStackLimit);
+    if (s.undoStack.length > GAME_LIMITS.undoStackLimit) s.undoStack.splice(0, s.undoStack.length - GAME_LIMITS.undoStackLimit);
     s.redoStack = [];
   }
 
