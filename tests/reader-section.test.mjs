@@ -6,7 +6,7 @@ export const tests = [false, true].map(keyboard => ({
   initScript: () => {
     const now = performance.now.bind(performance);
     window.cueOffset = 0;
-    performance.now = () => now() + window.cueOffset;
+    performance.now = () => window.fixedKeyClock ?? now() + window.cueOffset;
   },
   async run(t) {
     const p = t.page;
@@ -100,5 +100,28 @@ export const tests = [false, true].map(keyboard => ({
       return r.top >= frame.top && r.bottom <= frame.bottom;
     }));
     t.expect(controls, 'Back and tabs visible after reopening');
+    const burst = await p.evaluate(()=>{
+      window.fixedKeyClock=performance.now()+100;
+      const start=window.__game.audioTrace().at(-1).seq;
+      for(let i=0;i<3;i++) document.querySelector('.chip-filter[aria-selected=true]')
+        .dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,repeat:i>0}));
+      delete window.fixedKeyClock;
+      return window.__game.audioTrace().filter(e=>e.seq>start && e.cueId==='sfx_ui_keycap' && !e.flushedFromQueue).length;
+    });
+    t.equal(burst,1,'held changes share one keycap');
+    await t.game('act','setPrefs',{sfxEnabled:false,musicEnabled:false});
+    const since=await p.evaluate(()=>{
+      window.cueOffset+=300;
+      return window.__game.audioTrace().at(-1).seq;
+    });
+    if(keyboard) await p.press('.chip-filter[aria-selected=true]','Home');
+    else await activate('#sb-tab-all');
+    const muted=await p.evaluate(since=>({
+      selected:document.querySelector('.chip-filter[aria-selected=true]').id,
+      focus:document.activeElement.id,
+      cues:window.__game.audioTrace().filter(e=>e.seq>since && e.cueId==='sfx_ui_keycap').map(e=>e.reason)
+    }),since);
+    t.log(JSON.stringify({burst,muted}));
+    t.equal(muted,{selected:'sb-tab-all',focus:'sb-tab-all',cues:['sfx_muted']},'muted selection and focus');
   },
 }));
