@@ -1512,7 +1512,9 @@ export function createBroadsheetUi(deps = {}) {
     else { const iE = sn.activeDrawer === 'editions'; H('drawer-backdrop', false); H('drawer-editions', !iE); H('drawer-pressroom', iE); if (iE) renderEditions(st); else renderPressroom(st, sc); }
     if (!ic && !sn.activeDrawer) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200, true); } else if (!aKey) lAk = ''; }
     scores.sync();
-    syncArt(sc, st, sn); syncFocus(sc, sn);
+    // On a restored draft the onboarding reset renders before the first explicit screen.
+    if (expSc || lPk !== null) syncArt(sc, st, sn);
+    syncFocus(sc, sn);
     if (question && (!question.current() || !visible(question.slip))) forgetQuestions();
   }
 
