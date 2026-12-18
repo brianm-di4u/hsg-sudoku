@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 function read(file) {
-  const {name,events,windows,onset,summary,errors,dataLossOccurred,digest} = JSON.parse(readFileSync(file));
+  const {name,counter,events,windows,onset,summary,errors,dataLossOccurred,digest} = JSON.parse(readFileSync(file));
   assert.ok(!dataLossOccurred && !errors.length);
   const marker = events.find(e=>e.name==='press-origin');
   const origin = marker.ts - onset.origin*1000;
@@ -41,13 +41,13 @@ function read(file) {
     const spans = events.filter(e=>e.dur && e.ts<origin+end*1000 && e.ts+e.dur>origin+start*1000);
     // Longest intersecting span per kind, clipped to the latency interval.
     // Parallel work overlaps. These columns cannot be summed for attribution.
-    for (const kind of ['EventDispatch','UpdateLayoutTree','Layout','Paint','RendererRasterWorker','WaitForToken','FinalizeFrame']) {
+    for (const kind of ['EventDispatch','UpdateLayoutTree','Layout','Paint','RendererRasterWorker','WaitForToken','FinalizeFrame','RasterDecoderImpl::DoEndRasterCHROMIUM::Flush','GPU backpressure via GL_COMMANDS_COMPLETED_CHROMIUM']) {
       const overlaps = spans.filter(e=>(kind==='WaitForToken'||kind==='FinalizeFrame')?e.name.includes(kind):e.name===kind)
         .map(e=>Math.min(end,(e.ts+e.dur-origin)/1000)-Math.max(start,(e.ts-origin)/1000));
       action[kind] = Math.max(0,...overlaps);
     }
   }
-  return {file,digest,summary,actions};
+  return {file,counter,digest,summary,actions};
 }
 const result = process.argv.slice(2).flatMap(dir=>readdirSync(dir)
   .filter(name=>name.endsWith('.json')).map(name=>read(join(dir,name))));

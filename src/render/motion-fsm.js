@@ -451,13 +451,16 @@ export function createMotionFsm(o = {}) {
 
     cancelRub(cell);
     const variant = selectGlyphVariant(puzzleInstanceId, cell, digit);
+    // Victory may start asynchronously, after the last board sync.
+    const sync = o.syncEditState && !isFinal81st;
     const kOpts = { isFinal81st, cascadeStreak: streak, interInputMs };
     const durationMs = getEffectiveDurationMs(digit, kOpts);
     const lut = getAudioStrokeLut(digit, variant, kOpts);
 
     if (rig.reducedMotion) {
-      bake(cell, onComplete, C.SETTLED_PLAYER);
-      cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, noStartLoop: true });
+      bake(cell, onComplete, C.SETTLED_PLAYER, !sync);
+      if (sync) cv.markCellDirty(cell);
+      else cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, noStartLoop: true });
       emit('sfx_inscribe_digit', { cell, digit, col: CELL_COL[cell], durationMs: 60, shortAdsr: true, lut });
       return ok({ cell, digit, immediate: true, durationMs: 0, cascadeStreak: streak, snappedSameCell: false, evictedCell: -1 });
     }
@@ -474,7 +477,7 @@ export function createMotionFsm(o = {}) {
 
     const activeStrokes = activeCount(sPool);
     if (activeStrokes > tel.peakActiveStrokes) tel.peakActiveStrokes = activeStrokes;
-    cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, noStartLoop: muteLive });
+    cv?.enqueueStroke?.(cell, digit, t, { ...kOpts, sync, noStartLoop: muteLive });
     emit('sfx_inscribe_digit', { cell, digit, col: CELL_COL[cell], durationMs, lut });
     return ok({ cell, digit, durationMs, cascadeStreak: streak, interInputMs, snappedSameCell, evictedCell, activeStrokes });
   }
@@ -528,7 +531,8 @@ export function createMotionFsm(o = {}) {
     clearRung4();
     clearPool(nPool, (n) => n.cell === cell);
     cst[cell] = C.IDLE_EMPTY; cUntil[cell] = 0;
-    cv?.repaintCell?.(cell);
+    if (o.syncEditState) cv.markCellDirty(cell);
+    else cv?.repaintCell?.(cell);
     emit('sfx_pencil_note_remove', { cell, col: CELL_COL[cell], durationMs: rig.reducedMotion ? 45 : 65, shortAdsr: rig.reducedMotion });
     return ok({ cell, cleared: 'notes', crumbs: 0 });
   }
@@ -546,7 +550,7 @@ export function createMotionFsm(o = {}) {
     }
     if (rig.reducedMotion) hand.mode = H.HAND_HIDDEN;
     else Object.assign(hand, { mode: H.ERASER_RUBBING, cell: cells[0], digit: 0, startMs: t, endMs: t + T.eraserDurationMs, flickEndMs: t + T.eraserDurationMs, eraseCount: cells.length });
-    const eraseOpts = { ...ns() };
+    const eraseOpts = { ...ns(), sync: o.syncEditState };
     if (opts.prevDigit !== undefined) eraseOpts.prevDigit = opts.prevDigit;
     if (opts.prevDigits !== undefined) eraseOpts.prevDigits = opts.prevDigits;
     if (opts.noteOnly !== undefined) eraseOpts.noteOnly = Boolean(opts.noteOnly);
@@ -568,7 +572,8 @@ export function createMotionFsm(o = {}) {
       const set = new Set(cellList);
       for (const c of cellList) { chokeCell(c); if (!badCell(c)) { cst[c] = C.IDLE_EMPTY; cUntil[c] = 0; } }
       if (hand.mode !== H.HAND_HIDDEN && set.has(hand.cell)) hideHand();
-      cv?.repaintCells?.(cellList);
+      if (o.syncEditState) cellList.forEach(cv.markCellDirty);
+      else cv?.repaintCells?.(cellList);
     }
     if (allow) { lastUndoMs = it; emit('sfx_undo_redo', { isRedo, cellCount: cellList.length }); }
     return ok({ folded: false, isRedo, audioThrottled: !allow, cellCount: cellList.length });

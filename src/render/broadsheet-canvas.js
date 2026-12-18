@@ -1381,7 +1381,7 @@ export function createBroadsheetCanvas(options = {}) {
   function enqueueStroke(cellIdx, digit, startMs, opts = {}) {
     if (!metrics || !boardState) return;
     if (rig.reducedMotion) { repaintCell(cellIdx); renderAt(startMs); return; }
-    for (let i = 0; i < STROKE_POOL_SIZE; i++) if (strokePool[i].active && strokePool[i].cell === cellIdx) { strokePool[i].active = false; repaintCell(cellIdx); }
+    for (let i = 0; i < STROKE_POOL_SIZE; i++) if (strokePool[i].active && strokePool[i].cell === cellIdx) { strokePool[i].active = false; if (!opts.sync) repaintCell(cellIdx); }
     const target = allocBakeSlot(strokePool), style = selectGlyphHandStyle(boardState.puzzleInstanceId || 'issue', cellIdx, digit);
     Object.assign(target, {
       active: true, cell: cellIdx, digit, variant: style.variant, cantRad: style.cantRad, startMs,
@@ -1389,7 +1389,8 @@ export function createBroadsheetCanvas(options = {}) {
       cascadeStreak: opts.cascadeStreak || 0, interInputMs: opts.interInputMs ?? 999, seq: ++seqCounter,
     });
     Object.assign(handState, { mode: 'nib', cell: cellIdx, digit, variant: style.variant, startMs, durationMs: target.durationMs, flickStartMs: -1 });
-    repaintCell(cellIdx);
+    if (opts.sync) dirtyCell(cellIdx);
+    else repaintCell(cellIdx);
     if (!opts.noStartLoop) startLoop();
   }
 
@@ -1422,7 +1423,11 @@ export function createBroadsheetCanvas(options = {}) {
       for (const p of writePools) for (let i = 0; i < p.length; i++) if (p[i].active && p[i].cell === idx) p[i].active = false;
       if (handState.mode === 'nib' && handState.cell === idx) hideNib();
     }
-    if (rig.reducedMotion || cellList.length > 3) { repaintCells(cellList); renderAt(start); return; }
+    if (rig.reducedMotion || cellList.length > 3) {
+      if (resolvedOpts.sync) cellList.forEach(dirtyCell);
+      else { repaintCells(cellList); renderAt(start); }
+      return;
+    }
 
     const c = metrics.cellCss, isMob = c < 42, perCellCrumbs = isMob ? 4 : 6, maxRadius = (isMob ? 0.52 : 0.62) * c;
     Object.assign(handState, { mode: 'eraser', cell: cellList[0], startMs: start, durationMs: ERASER_DURATION_MS, eraserCount: cellList.length });
@@ -1449,7 +1454,8 @@ export function createBroadsheetCanvas(options = {}) {
         activeNow++;
       }
     }
-    repaintCells(cellList);
+    if (resolvedOpts.sync) cellList.forEach(dirtyCell);
+    else repaintCells(cellList);
     if (!resolvedOpts.noStartLoop) startLoop();
   }
 

@@ -54,7 +54,7 @@ export function installMeter() {
   });
   function input(e) {
     if (!record || !e.isTrusted) return;
-    const receipt = {type:e.type, key:e.code, target:e.target.closest?.('button')?.dataset.ctrl, ts:e.timeStamp, at:now()};
+    const receipt = {type:e.type, key:e.code, x:e.clientX, y:e.clientY, target:e.target.closest?.('button')?.dataset.ctrl, ts:e.timeStamp, at:now()};
     record.inputs.push(receipt);
     // The first frame is a presentation opportunity, not a GPU fence.
     frame(() => {

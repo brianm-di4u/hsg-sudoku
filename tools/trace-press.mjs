@@ -1,7 +1,10 @@
 // Exclusive diagnostic only. CDP trace collection affects timing.
 // node tools/trace-press.mjs OUT TREE [1440-night_lamp-full ...]
+// Add --counter=STOCK_TRACE_DIR to replay the same keys and coordinates
+// in an independent browser on an inert DOM counter instead of loading TREE.
 // The meter's short chain runs selection, Notes, correction and idle.
 // Use measure-press.mjs separately for uninstrumented extended comparisons.
+import { counter, replay } from './press-control.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -13,12 +16,13 @@ import { BUDGETS } from '../src/core/config.js';
 
 assert.equal(process.env.HSG_TEST_QUEUE_HELD, '1');
 assert.notEqual(process.env.HSG_TEST_QUEUE_MODE, 'functional');
-const [out, tree, ...cases] = process.argv.slice(2);
+const ref = process.argv.slice(2).find(a=>a.startsWith('--counter='))?.slice(10);
+const [out, tree, ...cases] = process.argv.slice(2).filter(a=>!a.startsWith('--counter='));
 assert.ok(out && tree);
 const {chromium} = createRequire(new URL('../shared/test-harness/package.json', import.meta.url))('playwright');
 const args = ['--enable-gpu','--ignore-gpu-blocklist','--use-angle='+({win32:'d3d11',darwin:'metal'}[process.platform]||'gl')];
 const file = resolve(tree, 'index.html');
-const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
+const digest = createHash('sha256').update(ref?counter:readFileSync(file)).digest('hex');
 const categories = 'blink.user_timing,devtools.timeline,cc,gpu,viz,latencyInfo,input,benchmark,blink';
 const heights = {360:580, 414:736, 1440:900};
 const available = Object.keys(heights).flatMap(w => ['daylight','night_lamp'].flatMap(t =>
@@ -35,7 +39,7 @@ async function collect(browser, name, position) {
   const page = await ctx.newPage();
   const cdp = await ctx.newCDPSession(page);
   const events = [], windows = [], errors = [];
-  const report = {name,position,digest,args,categories,version:browser.version(),events,windows,errors};
+  const report = {counter:!!ref,name,position,digest,args,categories,version:browser.version(),events,windows,errors};
   page.on('pageerror', e => errors.push(String(e)));
   page.on('request', r => { if (!/^(file:|data:)/.test(r.url())) errors.push(r.url()); });
   await page.addInitScript(installMeter);
@@ -57,9 +61,15 @@ async function collect(browser, name, position) {
   const ready = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
   await cdp.send('Tracing.start', {categories,transferMode:'ReportEvents'});
   try {
-    await page.goto(pathToFileURL(file).href);
+    await page.goto(ref?'data:text/html,'+encodeURIComponent(counter):pathToFileURL(file).href);
     await page.evaluate(() => document.fonts.ready);
-    report.summary = await measurePress(page,{touch,theme,motion,cap,save:d=>windows.push(d)});
+    const source = ref && JSON.parse(readFileSync(join(ref,name+'-'+position+'.json')));
+    if (ref) {
+      assert.ok(source.name===name && source.position===position && source.version===browser.version() &&
+        !source.counter && !source.errors.length && !source.dataLossOccurred);
+      report.reference = source.digest;
+    }
+    report.summary = ref ? await replay(page, source, windows) : await measurePress(page,{touch,theme,motion,cap,save:d=>windows.push(d)});
     report.onset = await page.evaluate(() => ({...window.pressMeter.timeline(),
       origin:performance.getEntriesByName('press-origin')[0].startTime}));
     assert.deepEqual(errors, []);
