@@ -984,6 +984,7 @@ export function createBroadsheetUi(deps = {}) {
     SA(G('land-vein-wrap'), 'aria-label', `Thermal Vein ${st.veinProgress} of 9`);
     for (const id of ['btn-edition', 'btn-land-edition']) { const b = G(id); if (b) { b.dataset.mode = iV ? 'vein' : 'classic'; SA(b, 'aria-label', fA); } }
     for (const p of ['hdr', 'land']) {
+      SA(G(`${p}-solved-count`), 'aria-label', `${fld} of 81 squares filled`);
       T(`${p}-solved-count`, `${fld}/81`); H(`${p}-vein-wrap`, !iV); T(`${p}-vein-count`, `${st.veinProgress}/9`); T(`${p}-timer`, tm);
       modeIcon(G(`${p}-mode-icon`), iV);
     }
