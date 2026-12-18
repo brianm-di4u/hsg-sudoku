@@ -5,7 +5,10 @@ export const tests=['full','reduced'].map(motionPref=>({
     const proto=CanvasRenderingContext2D.prototype,draw=proto.drawImage;
     window.boardPasses=0;
     proto.drawImage=function(...args) {
-      if (this.canvas.id==='broadsheet-canvas' && args.length===5 && !args[1] && !args[2]) window.boardPasses++;
+      if (this.canvas.id==='broadsheet-canvas' && args.length===5 && !args[1] && !args[2]) {
+        window.boardPasses++;
+        window.rasterHints=[args[0],this.canvas].map(c=>c.getContext('2d').getContextAttributes().willReadFrequently);
+      }
       return draw.apply(this,args);
     };
   },
@@ -32,6 +35,7 @@ export const tests=['full','reduced'].map(motionPref=>({
       return results;
     });
     t.log(JSON.stringify(edits));
+    t.equal(await t.page.evaluate(()=>window.rasterHints), [true,false], 'read-mostly settled surface and accelerated display path');
     // An inked digit hides its notes. Erasure reveals the restored mask.
     t.equal(edits.map(e=>[e.grid,e.mask,e.selected]),[[0,0,0],[0,346,0],[6,346,0],[0,346,0],[9,346,0]],'synchronous edit history');
     t.equal(edits.map(e=>[e.cells,e.builds,e.boards]),edits.map(e=>[e.expected,0,1]),'single paint per dirty cell and one board pass');

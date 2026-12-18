@@ -3,6 +3,7 @@ import { BOARD_MATERIAL, getPalette } from '../core/config.js';
 import { createRng, fnv1a32 } from '../core/prng.js';
 import { NOTE_MICRO_SKELETONS, NOTE_VARIANT_COUNT, computeNoteSlotRect } from './glyph-rigs.js';
 
+const cacheContext = canvas => canvas.getContext('2d', { willReadFrequently: true });
 const M = Math, PI2 = M.PI * 2;
 
 export const NIB_GRIP_ANGLE_DEG = 42;
@@ -63,7 +64,7 @@ const tracePoly = (ctx, pts, close) => {
 };
 
 export function buildRagFiberTile(createCanvas, theme = 'daylight') {
-  const sz = BOARD_MATERIAL.grainTileSizePx, canvas = createCanvas(sz, sz), ctx = canvas.getContext('2d');
+  const sz = BOARD_MATERIAL.grainTileSizePx, canvas = createCanvas(sz, sz), ctx = cacheContext(canvas);
   if (!ctx) return canvas;
   const isNight = theme === 'night_lamp', rng = createRng(`hsg-sudoku|m01|rag-fiber|${theme}`);
   if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
@@ -108,7 +109,7 @@ export function buildRagFiberTile(createCanvas, theme = 'daylight') {
 
 export function buildSmudgeDecalAtlas(createCanvas, theme = 'daylight') {
   const variants = BOARD_MATERIAL.smudgeDecalVariants, tile = BOARD_MATERIAL.smudgeDecalSizePx, w = variants * tile;
-  const canvas = createCanvas(w, tile), ctx = canvas.getContext('2d');
+  const canvas = createCanvas(w, tile), ctx = cacheContext(canvas);
   if (!ctx) return canvas;
   const isNight = theme === 'night_lamp', baseRgb = isNight ? [196, 178, 158] : [92, 80, 66], peakAlpha = isNight ? 0.105 : 0.088;
   if (typeof ctx.createImageData === 'function' && typeof ctx.putImageData === 'function') {
@@ -156,7 +157,7 @@ export function buildMicroNoteStrip(createCanvas, metrics, theme = 'daylight', o
   const radial = metrics.radial, dpr = metrics.effectiveDpr || 1, lowDpr = dpr <= 1.05;
   const pal = getPalette(theme), slotCss = M.ceil(radial.slotWidth);
   const slotPx = M.max(slotCss, M.ceil(slotCss * dpr)), totalGlyphs = 9 * NOTE_VARIANT_COUNT;
-  const canvas = createCanvas(slotPx * totalGlyphs, slotPx), ctx = canvas.getContext('2d');
+  const canvas = createCanvas(slotPx * totalGlyphs, slotPx), ctx = cacheContext(canvas);
   const strokeW = resolveMicroNoteStrokeWidth(radial, { ...opts, dpr });
   if (!ctx) return { canvas, slotCss, slotPx, glyphStrokeW: strokeW };
 
@@ -198,7 +199,7 @@ export function buildMicroNoteStrip(createCanvas, metrics, theme = 'daylight', o
 export function buildPencilNibSprite(createCanvas, effectiveDpr = 1, theme = 'daylight') {
   const safeDpr = Number.isFinite(effectiveDpr) && effectiveDpr > 0 ? effectiveDpr : 1;
   const pxSide = M.max(24, M.min(NIB_MAX_PIXEL_SIDE, M.round(NIB_BASE_CSS_PX * safeDpr)));
-  const canvas = createCanvas(pxSide, pxSide), ctx = canvas.getContext('2d');
+  const canvas = createCanvas(pxSide, pxSide), ctx = cacheContext(canvas);
   if (!ctx) return { canvas, cssSize: NIB_BASE_CSS_PX, pixelSize: pxSide, tipX: 0, tipY: NIB_BASE_CSS_PX, gripAngleDeg: NIB_GRIP_ANGLE_DEG };
   const isNight = theme === 'night_lamp', sc = pxSide / NIB_BASE_CSS_PX;
   ctx.save();
@@ -221,7 +222,7 @@ export function measureOpticalGivenOffset(createCanvas, cellCss) {
   const fontPx = M.round(0.64 * cellCss), font = `700 ${fontPx}px ${GIVEN_SERIF_STACK}`;
   let yOffsetPx = 0.02 * cellCss, method = 'fallback_ratio';
   try {
-    const probe = createCanvas(64, 64), pctx = probe.getContext('2d');
+    const probe = createCanvas(64, 64), pctx = cacheContext(probe);
     if (pctx) {
       pctx.font = font; pctx.textAlign = 'center'; pctx.textBaseline = 'middle';
       if (typeof pctx.measureText === 'function') {

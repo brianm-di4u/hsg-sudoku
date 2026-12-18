@@ -375,7 +375,9 @@ export function createBroadsheetCanvas(options = {}) {
       boardCanvas.width = dispPxW; boardCanvas.height = dispPxH;
       if (boardCanvas.style) { boardCanvas.style.width = `${metrics.canvasCssWidth}px`; boardCanvas.style.height = `${metrics.canvasCssHeight}px`; }
       settledCanvas = createCanvas(boardPxW, boardPxW);
-      settledCtx = settledCanvas.getContext('2d');
+      // The visible board samples this cache after every edit. Prefer CPU
+      // raster here and for its input tiles to avoid cold GPU path compilation.
+      settledCtx = settledCanvas.getContext('2d', { willReadFrequently: true });
       lastBufferKey = bufKey; lastSettledKey = ''; veinFocusPathKey = '';
       offscreenCaches.markAllDirty();
     }
