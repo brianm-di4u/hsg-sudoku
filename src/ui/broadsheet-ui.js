@@ -1513,7 +1513,7 @@ export function createBroadsheetUi(deps = {}) {
     if (!ic && !sn.activeDrawer) { if (aKey && aKey !== lAk) { lAk = aKey; announce('assertive', aMsg); showToast(aMsg, 4200, true); } else if (!aKey) lAk = ''; }
     scores.sync();
     // On a restored draft the onboarding reset renders before the first explicit screen.
-    if (expSc || lPk !== null) syncArt(sc, st, sn);
+    if (cm && (expSc || lPk !== null)) syncArt(sc, st, sn);
     syncFocus(sc, sn);
     if (question && (!question.current() || !visible(question.slip))) forgetQuestions();
   }
