@@ -224,7 +224,7 @@ export function createBroadsheetCanvas(options = {}) {
   const boardCtx = boardCanvas.getContext('2d');
 
   let settledCanvas = null, settledCtx = null, settledDpr = 1, disposed = false;
-  let fontWatcherAttached = false, fontLoadedApplied = false, fontDoneHandler = null;
+  let fontLoadedApplied = false;
   let stampCanvas = null, stampKey = '', stampCssW = 0, stampCssH = 0;
   let veinFocusCompositePath = null, veinFocusPathKey = '';
   let metrics = null, boardState = null, forcedColorsPalette = null;
@@ -353,45 +353,15 @@ export function createBroadsheetCanvas(options = {}) {
     stats.totalVramBytes = stats.canvasBackingBytes + mat.totalMaterialBytes;
   }
 
-  function detachOldStandardFontWatch() {
-    if (fontDoneHandler && typeof document !== 'undefined' && document.fonts?.removeEventListener) {
-      try { document.fonts.removeEventListener('loadingdone', fontDoneHandler); } catch {}
-    }
-    fontDoneHandler = null;
-  }
-
-  function applyOldStandardFontRefresh(force = false) {
-    if (disposed || fontLoadedApplied) return fontLoadedApplied;
-    let loaded = force;
-    if (!loaded && typeof document !== 'undefined' && document.fonts?.check) {
-      try { loaded = Boolean(document.fonts.check('700 24px "Old Standard TT"')); } catch {}
-    }
-    if (!loaded) return false;
-    fontLoadedApplied = true; detachOldStandardFontWatch(); offscreenCaches.invalidateOpticalGiven();
-    if (!metrics || !boardState || !settledCanvas) return true;
-    syncMaterialCaches(); rebuildSettledCache(); renderAt(lastClockMs);
-    return true;
-  }
-
-  function attachOldStandardFontWatch() {
-    if (fontLoadedApplied || typeof document === 'undefined' || !document.fonts) return;
-    if (typeof document.fonts.check === 'function') {
-      try { if (document.fonts.check('700 24px "Old Standard TT"')) { fontLoadedApplied = true; detachOldStandardFontWatch(); return; } } catch { return; }
-    }
-    if (!fontDoneHandler && typeof document.fonts.addEventListener === 'function') {
-      fontDoneHandler = () => { applyOldStandardFontRefresh(false); };
-      try { document.fonts.addEventListener('loadingdone', fontDoneHandler); } catch {}
-    }
-    if (!fontWatcherAttached && typeof document.fonts.ready?.then === 'function') {
-      fontWatcherAttached = true;
-      document.fonts.ready.then(() => { if (!applyOldStandardFontRefresh(false)) fontWatcherAttached = false; }).catch(() => { fontWatcherAttached = false; });
-    }
-  }
-
-  function notifyFontLoaded() {
-    if (disposed) return false;
+  function notifyFontLoaded(loaded) {
+    if (disposed || !loaded) return false;
     if (fontLoadedApplied) return true;
-    return applyOldStandardFontRefresh(!(typeof document !== 'undefined' && typeof document.fonts?.check === 'function'));
+    fontLoadedApplied = true;
+    offscreenCaches.invalidateOpticalGiven();
+    if (metrics && boardState && settledCanvas) {
+      syncMaterialCaches(); rebuildSettledCache(); renderAt(lastClockMs);
+    }
+    return true;
   }
 
   function ensureBuffers(nextMetrics) {
@@ -409,7 +379,7 @@ export function createBroadsheetCanvas(options = {}) {
       lastBufferKey = bufKey; lastSettledKey = ''; veinFocusPathKey = '';
       offscreenCaches.markAllDirty();
     }
-    syncMaterialCaches(); attachOldStandardFontWatch(); updateVramStats();
+    syncMaterialCaches(); updateVramStats();
   }
 
   function buildVeinFocusCompositePath() {
@@ -1540,7 +1510,7 @@ export function createBroadsheetCanvas(options = {}) {
   }
 
   function dispose() {
-    disposed = true; detachOldStandardFontWatch(); abortAllPools(); evictSettled(); evictCanvas(boardCanvas); offscreenCaches.dispose(); updateVramStats();
+    disposed = true; abortAllPools(); evictSettled(); evictCanvas(boardCanvas); offscreenCaches.dispose(); updateVramStats();
   }
 
   return {

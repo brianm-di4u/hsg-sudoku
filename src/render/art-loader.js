@@ -71,7 +71,7 @@ export function createArtLoader({
   }
 
   const cache = new Map(), pendingBoot = new Set(), fontReadyListeners = [];
-  let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, fontSettled = false, fontHref = null;
+  let bootTimedOut = false, bootTimer = null, fontRequested = false, fontLoaded = false, givenReady, fontHref = null;
   let verandaActive = false, nightTableActive = false, coverHeroActive = false, propsMountedCount = 0;
   let explicitScreen = null, deskPropsRequested = false, lastAllowedPropIds = null;
   let lastTabletop = { theme: 'daylight', viewportWidth: 0, forcedColors: false, screen: null, showTabletop: undefined };
@@ -134,27 +134,21 @@ export function createArtLoader({
     const d = targetDoc || doc, targetRoot = d?.documentElement || root, href = manifest.mastheadFontCss;
     if (!isSafeVendorCssPath(href) || !d?.head) return { requested: false, style: mastheadFontStyle, href: null };
 
-    const flushFontReady = (cbs) => {
-      const list = cbs || fontReadyListeners.splice(0, fontReadyListeners.length);
-      const notify = () => { for (let i = 0; i < list.length; i++) try { list[i](); } catch {} };
-      if (typeof d.fonts?.load === 'function') {
-        try { Promise.resolve(d.fonts.load('700 24px "Old Standard TT"')).then(notify, notify); return; } catch {}
-      }
-      notify();
+    // A missing family passes fonts.check(). Trust only the face returned by
+    // the registered bundle, and settle every subscriber even on failure.
+    const settle = (loaded) => {
+      givenReady = loaded;
+      for (const cb of fontReadyListeners.splice(0)) try { cb(loaded); } catch {}
     };
-    if (fontRequested) {
-      if (onFontReady) {
-        if (fontLoaded) flushFontReady([onFontReady]);
-        else if (fontSettled) try { onFontReady(); } catch {}
-        else fontReadyListeners.push(onFontReady);
-      }
-      return { requested: true, style: mastheadFontStyle, href: fontHref };
+    if (onFontReady) {
+      if (givenReady === undefined) fontReadyListeners.push(onFontReady);
+      else try { onFontReady(givenReady); } catch {}
     }
+    if (fontRequested) return { requested: true, style: mastheadFontStyle, href: fontHref };
     fontRequested = true; fontHref = href;
-    if (onFontReady) fontReadyListeners.push(onFontReady);
-    const onLoad = () => {
-      if (fontSettled) return;
-      fontSettled = true; fontLoaded = true;
+    const onLoad = async () => {
+      if (fontLoaded || givenReady !== undefined) return;
+      fontLoaded = true;
       const fam = (manifest.mastheadFontFamily || 'Grenze Gotisch').trim();
       if (targetRoot?.style) {
         if (SAFE_FONT_NAME.test(fam)) targetRoot.style.setProperty('--font-masthead', `'${fam}','CentralPressMastheadFallback','Old Standard TT','Georgia',serif`);
@@ -163,23 +157,24 @@ export function createArtLoader({
         targetRoot.style.setProperty('--fb', FONT_STACK_BODY);
         targetRoot.style.setProperty('--fu', FONT_STACK_UI);
       }
-      flushFontReady();
+      try {
+        const faces = await d.fonts?.load('700 24px "Old Standard TT"');
+        settle(!!faces?.some(f => f.weight === '700' && f.status === 'loaded'));
+      } catch { settle(false); }
     };
-    const onError = () => {
-      if (fontSettled) return;
-      fontSettled = true;
-      const list = fontReadyListeners.splice(0, fontReadyListeners.length);
-      for (let i = 0; i < list.length; i++) try { list[i](); } catch {}
-    };
+    const onError = () => { if (!fontLoaded) settle(false); };
     const inject = () => {
-      if (d.querySelector?.('link[data-hsg-masthead-font]')) { onLoad(); return; }
-      const link = d.createElement('link');
-      link.rel = 'stylesheet'; link.href = href; link.dataset.hsgMastheadFont = 'true';
+      const existing = d.querySelector?.('link[data-hsg-masthead-font]');
+      if (existing?.sheet) { onLoad(); return; }
+      const link = existing || d.createElement('link');
+      if (!existing) {
+        link.rel = 'stylesheet'; link.href = href; link.dataset.hsgMastheadFont = 'true';
+      }
       if (link.addEventListener) {
         link.addEventListener('load', onLoad, { once: true });
         link.addEventListener('error', onError, { once: true });
       } else { link.onload = onLoad; link.onerror = onError; }
-      d.head.appendChild(link);
+      if (!existing) d.head.appendChild(link);
     };
     if (opts.immediate) inject();
     else if (win?.requestAnimationFrame) win.requestAnimationFrame(inject);

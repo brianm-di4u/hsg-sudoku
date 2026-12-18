@@ -891,7 +891,7 @@ applyTheme(initP.theme, false);
 cAL(true);
 const bSt = S(), bDr = findUnfinishedDraftSlot(bSt);
 const openDir = !!(initP.openDirectToDesk && !bSt.saveStatus?.bannerMessage && (totSolves(bSt) > 0 || bDr));
-art.loadMastheadFont(doc, { onFontReady: () => { if (scr !== 'cover' && cvLay) cv.notifyFontLoaded?.(); } });
+art.loadMastheadFont(doc, { onFontReady: cv.notifyFontLoaded });
 if (openDir) {
   if (bDr) {
     if (bDr.index !== bSt.activeSlotIndex) gs.switchToSlot(bDr.index);

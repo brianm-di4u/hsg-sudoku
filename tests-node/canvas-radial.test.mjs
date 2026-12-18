@@ -1990,3 +1990,49 @@ test('Pair identity survives unrelated edits and expires on a changed digit or e
   frame({...st,puzzleInstanceId:'next'},0);
   cv.dispose();
 });
+
+test('W3-P-N02: only a loaded heavy face invalidates optics and repaints, once', async () => {
+  const harness = createMockCanvasHarness();
+  let probes = 0;
+  const cv = createBroadsheetCanvas({
+    createCanvas(w,h) {
+      const canvas = harness.createCanvas(w,h);
+      canvas.getContext('2d').measureText = text => {
+        if (text === '08') probes++;
+        return { actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 6 };
+      };
+      return canvas;
+    },
+    rigContext: createRigContext({theme:'daylight'}),
+  });
+  cv.setLayout(computeBoardLayoutMetrics({width:390,height:844,dpr:2}));
+  cv.setBoardState(makeBoardState());
+  const initial = cv.perfStats().settledCacheRebuilds;
+  const count = probes;
+  assert.ok(count > 0 && initial > 0);
+  for (const faces of [[], [{weight:'700',status:'loading'}], [{weight:'400',status:'loaded'}], null, [{weight:'700',status:'loaded'}]]) {
+    const link = { dataset:{} };
+    const doc = {
+      head:{appendChild(){}}, createElement:()=>link,
+      fonts:{check:()=>true, load:async descriptor => {
+        if (!faces) throw new Error('decode failed');
+        return faces;
+      }},
+    };
+    const loader = createArtLoader({document:doc,manifest:{mastheadFontCss:'vendor/masthead-font.css'}});
+    const notices = [];
+    const subscribe = () => loader.loadMastheadFont({immediate:true,onFontReady:loaded => {
+      notices.push(loaded);
+      cv.notifyFontLoaded(loaded);
+    }});
+    subscribe(); subscribe();
+    await link.onload();
+    subscribe();
+    const expected = faces?.[0]?.weight === '700' && faces[0].status === 'loaded';
+    assert.deepEqual(notices, Array(3).fill(expected));
+    assert.equal(probes, count + Number(expected));
+    assert.equal(cv.perfStats().settledCacheRebuilds, initial + Number(expected));
+  }
+  cv.dispose();
+  assert.equal(cv.notifyFontLoaded(true),false);
+});
