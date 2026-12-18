@@ -502,7 +502,7 @@ test('W6-S2-01 & W6-S5-04: Dynamic .kbd-hint maps, Rung-2 Notes key & Compositor
   assert.equal(cellFirst.includes('lock & stamp') || cellFirst.includes('press L'), false, 'Cell-First guide omits lock-and-stamp');
 
   const digitFirstWasd = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: 'digit_first' }, false);
-  assert.ok(digitFirstWasd.includes('Click a digit (or press X)') && digitFirstWasd.includes('Press Q'));
+  assert.ok(digitFirstWasd.includes('Click a digit to pin') && digitFirstWasd.includes('filled square and press X') && digitFirstWasd.includes('Press Q'));
 
   for (const style of ['smart', 'cell_first', 'digit_first']) {
     const touchCopy = formatDeskGuideCopy({ keyboardPreset: 'wasd', singleKeyShortcuts: true, inputStyle: style }, true);
@@ -510,6 +510,22 @@ test('W6-S2-01 & W6-S5-04: Dynamic .kbd-hint maps, Rung-2 Notes key & Compositor
     assert.equal(/\bClick\b|WASD|Numpad|press L|press X|Press N|Press Q/.test(touchCopy), false, `Touch ${style} guide leaks zero mouse/hotkey copy: ${touchCopy}`);
   }
 });
+
+for (const keyboardPreset of ['standard', 'wasd', 'arrows_numpad']) {
+  for (const inputStyle of ['smart', 'digit_first', 'cell_first']) {
+    test(`Guide distinguishes tray and keyboard • ${keyboardPreset} • ${inputStyle}`, () => {
+      for (const singleKeyShortcuts of [true, false]) for (const touch of [false, true]) {
+        const guide = formatDeskGuideCopy({ keyboardPreset, inputStyle, singleKeyShortcuts }, touch);
+        const offered = singleKeyShortcuts && !touch && keyboardPreset !== 'arrows_numpad' && inputStyle !== 'cell_first';
+        assert.equal(/press [LX]\b/i.test(guide), offered, guide);
+        if (offered) assert.ok(guide.includes('filled square and press ' + (keyboardPreset === 'wasd' ? 'X' : 'L')), guide);
+        assert.equal(guide.includes('Hold a tray digit'), inputStyle === 'smart', guide);
+        if (inputStyle === 'cell_first') assert.doesNotMatch(guide, /pin|lock/i);
+        if (inputStyle === 'digit_first') assert.match(guide, /a digit to pin.*release/i);
+      }
+    });
+  }
+}
 
 test('W6-S2-06: Persisted ledger.solvedTiers preserves Thu–Sun progression for Relaxed/Assisted Free Medium+ solves after Slot-3 rotation', () => {
   const mkThu = (solvedTiers) => ({

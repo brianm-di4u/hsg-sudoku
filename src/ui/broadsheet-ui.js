@@ -217,16 +217,25 @@ export function getNotesKeyLabel(pf = {}) {
   return pf?.singleKeyShortcuts === false ? '' : (p === 'wasd' ? 'Q' : 'N');
 }
 
+const LOCK_PROMPT = 'Select a filled square to lock its digit.';
+const NO_LOCK = 'Cell-First uses no locks.';
+
+function lockGuide(prefs) {
+  if (prefs.inputStyle === 'cell_first') return NO_LOCK;
+  if (prefs.singleKeyShortcuts === false) return 'Single-Key Shortcuts off.';
+  return `Select a filled square and press ${prefs.keyboardPreset === 'wasd' ? 'X' : 'L'} to pin.`;
+}
+
 export function formatDeskGuideCopy(pf = {}, t = false) {
   const sy = pf?.inputStyle || 'smart', p = pf?.keyboardPreset || 'standard';
   const sk = !t && pf?.singleKeyShortcuts !== false, vb = t ? 'Tap' : 'Click';
   const nv = !sk ? `${vb} any square` : (p === 'wasd' ? 'Use WASD or click a square' : (p === 'arrows_numpad' ? 'Use Arrows or click a square' : 'Click any square'));
   const nm = t ? ', then tap a digit' : (p === 'arrows_numpad' && sk ? ' and press Numpad 1–9' : ' and press 1–9');
-  const lk = !sk ? '' : (p === 'wasd' ? ' (or press X)' : (p === 'standard' ? ' (or press L)' : ''));
   const nc = t ? 'Tap Notes for pencil marks.' : (sk ? `Press ${getNotesKeyLabel(pf)} for pencil notes.` : 'Click Notes or hold Shift+1–9 for pencil marks.');
-  if (sy === 'cell_first') return `${nv}${nm} to inscribe. ${nc}`;
-  if (sy === 'digit_first') return `${vb} a digit${lk} to pin. Repeat to release. ${nc}`;
-  return `${nv}${nm} to inscribe. Hold a key${lk} to pin a digit. ${nc}`;
+  const entry = sy === 'digit_first' ? `${vb} a digit to pin. Repeat to release.` : nv + nm + '.';
+  const hold = sy === 'smart' ? ' Hold a tray digit to pin.' : '';
+  const shortcut = sk && sy !== 'cell_first' && p !== 'arrows_numpad' ? ' ' + lockGuide(pf) : '';
+  return `${entry}${hold}${shortcut} ${nc}`;
 }
 
 const SLIP_RETURN_FOCUS = F({
@@ -435,8 +444,7 @@ export function createLiveAnnouncer({
   }
   function reset() { for (const k of ['polite', 'assertive']) { if (ch[k].tm) { clearTimeoutFn(ch[k].tm); ch[k].tm = null; } ch[k].le = -Infinity; ch[k].pd = null; } }
   const sn = (c) => ({ emitCount: c.ec, throttledCount: c.tc, lastText: c.lt, hasPending: c.pd !== null });
-  function retractClash() {
-    const stale = text => /^Duplicate [1-9]|, Conflict(?: with |$|,)/.test(text);
+  function retract(stale) {
     const s = ch.polite;
     if (stale(s.pd)) { clearTimeoutFn(s.tm); s.pd = s.tm = null; }
     if (stale(s.lt)) {
@@ -445,7 +453,8 @@ export function createLiveAnnouncer({
       s.lt = '';
     }
   }
-  return { announce, reset, retractClash, getStats: () => ({ polite: sn(ch.polite), assertive: sn(ch.assertive) }), dispose: reset };
+  const retractClash = () => retract(text => /^Duplicate [1-9]|, Conflict(?: with |$|,)/.test(text));
+  return { announce, reset, retract, retractClash, getStats: () => ({ polite: sn(ch.polite), assertive: sn(ch.assertive) }), dispose: reset };
 }
 
 const gFoc = (el) => (el
@@ -1096,6 +1105,10 @@ export function createBroadsheetUi(deps = {}) {
     root.dataset.pencilMode = `${pen}`; if (dc) dc.dataset.pencilMode = `${pen}`;
     const aSt = !iS && (bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL || ((cm?.spareH ?? 0) >= 24 && bp !== BP.MOBILE_LANDSCAPE));
     const pin = sn.digitFirstLocked;
+    const stale = text => text === NO_LOCK ? sn.inputStyle !== 'cell_first'
+      : text === LOCK_PROMPT && (pin || st.grid[sn.selectedCell] || sn.inputStyle === 'cell_first' || !st.prefs.singleKeyShortcuts);
+    if (stale(G('ui-toast')?.textContent)) clearToast();
+    lAnn.retract(stale);
     const release = sn.inputStyle === 'smart' ? 'Pause briefly, then press' : 'Press';
     const wsp = !aSt ? '' : (pin
       ? `${pen ? 'Notes' : 'Ink'} · ${release} ${pin} to release`
@@ -1105,8 +1118,7 @@ export function createBroadsheetUi(deps = {}) {
     const dkK = st.consultDock?.kind || 'IDLE', shG = !iS && !!G('consult-dock')?.hidden && bp === BP.DESKTOP_WIDE;
     H('desk-colophon-note', !shG);
     if (shG) {
-      const gC = Q(G('desk-colophon-note'), '.colophon-note-copy');
-      if (gC) gC.textContent = formatDeskGuideCopy(st.prefs, !!win?.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches);
+      T('desk-guide', formatDeskGuideCopy(st.prefs, isTouchOrNoSingleKey(null, null, win)));
       const sdl = G('desk-status-dl');
       if (sdl) {
         const rs = [
@@ -1410,6 +1422,7 @@ export function createBroadsheetUi(deps = {}) {
         for (const [k, v] of [["Today's Sweep", `${getTodayCompletedTiers(st, mk).length}/4`], ['Editions Solved', `${ld.totalSolves || 0}`], ['Current Streak', `${ld.currentStreak || 0} d`], ['Best Streak', `${ld.bestStreak || 0} d`], ['Clean Ink Seals', `${ld.cleanInkSolves || 0}`], ['Pure Newsprint', `${ld.pureNewsprintSolves || 0}`], ...DAILY_TIERS.map((t) => [`Best ${TL[t]}`, ld.bestTimesMs?.[t] ? formatTimerClock(ld.bestTimesMs[t]) : '—'])]) dl.append(E('dt', '', k), E('dd', 'tabular', v));
       }
     } else if (apTab === 'colophon') {
+      T('lock-help', lockGuide(p));
       renderFN();
       const hM = st.activeClipCount >= PRESS_CLIPPINGS.length; H('colophon-archivist-seal', !hM);
       const aOk = !art?.getStatus?.().artDisabled && root.dataset.forcedColors !== 'true', sI = G('archivist-seal-img'), sS = Q(G('colophon-archivist-seal'), '.archivist-seal-svg');
@@ -1878,7 +1891,7 @@ export function createBroadsheetUi(deps = {}) {
     if (tp === 'lock_digit') {
       const result = fsm.toggleDigitLock();
       if (!result.ok) {
-        const msg = result.reason === 'cell_first_only' ? 'Cell-First uses no locks.' : 'Select a filled square to lock its digit.';
+        const msg = result.reason === 'cell_first_only' ? NO_LOCK : LOCK_PROMPT;
         showToast(msg); announce('polite', msg);
       }
       return;

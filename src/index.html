@@ -237,7 +237,7 @@
 <aside id="desk-colophon-note" class="desk-colophon-note" aria-label="Compositor's desk guide and edition ledger">
 <div class="colophon-note-rule"></div>
 <p class="colophon-note-head">COMPOSITOR'S DESK GUIDE</p>
-<p class="colophon-note-copy">Click any square and press <strong>1–9</strong> to inscribe. Hold any digit key (or press <strong>L</strong>) to lock &amp; stamp across the sheet. Press <strong>N</strong> for pencil notes.</p>
+<p id="desk-guide" class="colophon-note-copy"></p>
 <div class="colophon-note-rule thin"></div>
 <p class="colophon-note-head">EDITION DESK LEDGER</p>
 <dl id="desk-status-dl" class="desk-status-dl"></dl>
@@ -370,7 +370,7 @@
 <article class="rule-card"><h4>1. Classic 9×9 Deduction</h4><p>Fill every row, column, and 3×3 box with digits 1–9 without repeats. Every issue is 100% solvable by pure forward logic—zero guessing required.</p></article>
 <article class="rule-card"><h4>2. Alpha Fault Thermal Vein</h4><p>The 9 chamfered Mineral-Sage squares trace Hot Springs' Alpha Thrust Fault and form one extra 1–9 group crossing all nine 3×3 boxes.</p></article>
 <article class="rule-card"><h4>3. Pencil Notes &amp; Fair Seals</h4><p>Jot 3×3 pencil candidates anytime. Conflict-First circles visible duplicates without peeking at the answer. Earn Clean Ink or Pure Newsprint seals with zero hints or proofreads.</p></article>
-<article class="rule-card"><h4>4. Touch &amp; Digit-First Stamping</h4><p>In Cell-First, tap a square then a digit. In Digit-First, tap a digit to lock, then squares to stamp. Tap the digit again to release. Smart also locks on hold or without a selection. Pause briefly before repeating in Smart.</p></article>
+<article class="rule-card"><h4>4. Touch &amp; Digit-First Stamping</h4><p>In Cell-First, tap a square then a digit. In Digit-First, tap a digit to lock, then squares to stamp. Tap the digit again to release. In Smart, hold a tray digit or tap it with no square selected. Pause briefly before repeating in Smart.</p></article>
 </div>
 </section>
 <section class="drawer-section">
@@ -395,9 +395,11 @@
 <h3 class="section-heading">Keyboard Reference</h3>
 <dl class="kbd-ref-list">
 <dt>Arrows / Home / End</dt><dd>Move across the 9×9 grid (Enter/Space announces or commits locked digit)</dd>
-<dt>1–9 · Shift+1–9</dt><dd>Inscribe digit · Toggle pencil note (via key code)</dd>
-<dt>Standard</dt><dd>N Notes · Backspace/0 Erase · Z/Y Undo/Redo · H Hint · C Check · L Lock</dd>
-<dt>WASD Preset</dt><dd>WASD Move · Q Notes · E Erase · R/T Undo/Redo · F Hint · G Check · X Lock</dd>
+<dt>1–9 · Shift+1–9</dt><dd>Enter digit (pin in Digit-First) · Toggle pencil note</dd>
+<dt>Lock</dt><dd id="lock-help"></dd>
+<dt>Letters and ?</dt><dd>Require Single-Key Shortcuts</dd>
+<dt>Standard</dt><dd>N Notes · Backspace/0 Erase · Z/Y Undo/Redo · H Hint · C Check</dd>
+<dt>WASD Preset</dt><dd>WASD Move · Q Notes · E Erase · R/T Undo/Redo · F Hint · G Check</dd>
 <dt>Arrows + Numpad</dt><dd>Arrows Move · Numpad 1–9 Digits · 0/. Erase · +/* Notes · − Undo · / Hint</dd>
 <dt>P · M · ? · Esc</dt><dd>Pause · Mute · Help · Step back / dismiss</dd>
 </dl>
