@@ -1221,7 +1221,9 @@ export function createBroadsheetUi(deps = {}) {
 
     const iDF = !!(sn.drawerAutoPaused && !sn.explicitPaused), curE = G('pause-curtain');
     if (curE) curE.dataset.foldReason = iDF ? 'drawer' : 'pause';
-    H('pause-curtain', !iP || sc === 'cover'); T('pause-subtitle', iDF ? 'Close panel to return to your sheet' : 'Clock paused · board concealed');
+    H('pause-curtain', !iP || sc === 'cover');
+    T('pause-subtitle', iDF ? 'Close panel to return to your sheet'
+      : (ar.relaxed || st.relaxedTouched) ? 'Relaxed · board concealed' : 'Clock paused · board concealed');
     P(G('pause-sfx-toggle'), st.prefs.sfxEnabled); P(G('pause-music-toggle'), st.prefs.musicEnabled); P(G('pause-lamp-toggle'), st.prefs.theme === 'night_lamp');
   }
 
