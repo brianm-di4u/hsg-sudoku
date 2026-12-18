@@ -333,7 +333,7 @@ html:not([data-forced-colors="true"]) [inert] .solved-ribbon button{opacity:.48}
 .desk-status-dl dt{letter-spacing:.03em}
 .desk-status-dl dd,.keepsake-ledger-dl dd{text-align:right;font-weight:700;color:var(--ink)}
 
-.board-well{position:relative;width:var(--board-px);height:var(--board-px);flex:0 0 auto;overflow:visible;background:var(--cell);box-shadow:0 2px 8px rgb(24 16 8/.14)}
+.board-well{position:relative;width:var(--board-px);height:var(--board-px);flex:0 0 auto;overflow:visible;background:var(--cell)}
 .broadsheet-canvas{position:absolute;left:0;top:var(--canvas-top-offset);display:block;pointer-events:none;z-index:5}
 .grid-overlay{position:absolute;inset:0;z-index:6;touch-action:pinch-zoom}
 .grid-row{pointer-events:none}
@@ -514,7 +514,11 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
   [data-bp="tablet_portrait"] .keycap-erase{height:58px}
 }
 
-[data-bp="mobile_portrait"] .desk-folio{padding:0 2px 1px}
+/* Carry the stock past Android's gesture gutters without widening its type area. */
+[data-bp="mobile_portrait"] .desk-folio{
+  --bleed:max(0px,(100vw - 100%)/2 - 3px);
+  width:calc(100% + 2*var(--bleed));padding:0 calc(2px + var(--bleed)) 1px
+}
 [data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){height:48px;padding:0 2px}
 html.android[data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){padding:0 max(2px,calc(var(--edge-guard) - var(--edge-shell)))}
 [data-bp="mobile_portrait"] .inert-ledger{flex:1;max-width:124px;min-width:0;padding:0}
@@ -663,7 +667,7 @@ html[data-bp="mobile_landscape"][data-emergency-compact="true"] :is(.pause-eyebr
 [data-zoom-tier="text_only"][data-wide="true"] .keycap-action{grid-column:span 3}
 [data-zoom-tier="text_only"][data-bp="tablet_portrait"] .desk-controls{max-width:660px}
 [data-zoom-tier="text_only"][data-bp="tablet_portrait"] .keycap-erase{grid-column:span 2}
-[data-zoom-tier="text_only"][data-bp="mobile_portrait"] .desk-folio{padding:0 4px max(2px,var(--safe-bottom))}
+[data-zoom-tier="text_only"][data-bp="mobile_portrait"] .desk-folio{padding:0 calc(4px + var(--bleed)) max(2px,var(--safe-bottom))}
 [data-zoom-tier="text_only"][data-bp="mobile_portrait"] :is(.desk-body,.desk-rail){padding-top:2px;gap:3px}
 [data-zoom-tier="text_only"][data-bp="mobile_portrait"] #desk-controls{grid-template-columns:repeat(60,minmax(0,1fr));gap:3px 4px;padding:2px 3px}
 [data-zoom-tier="text_only"]:is([data-bp="mobile_portrait"],[data-bp="mobile_landscape"])[data-art="1"]:not([data-forced-colors="true"]) #desk-controls{border:4px solid transparent;border-image:var(--tfb) 112/4px/0 stretch;padding:2px 3px}
@@ -697,7 +701,6 @@ html[data-bp="mobile_landscape"][data-emergency-compact="true"] :is(.pause-eyebr
 [data-theme="night_lamp"] .desk-left-ghost::after{background:linear-gradient(90deg,transparent,#0b070577 48%,#ebcc842c 54%,transparent)}
 [data-theme="night_lamp"] .desk-props-stage{filter:drop-shadow(-1px -1px var(--lip)) var(--cast)}
 [data-theme="night_lamp"] .desk-prop-img{filter:brightness(.64) url(#hardware) sepia(.38) saturate(1.24)}
-[data-theme="night_lamp"] .board-well{box-shadow:0 3px 12px rgb(0 0 0/.48)}
 [data-theme="night_lamp"] .pause-seal-img{filter:brightness(.92) contrast(1.06) drop-shadow(0 4px 10px rgb(0 0 0/.68))}
 [data-theme="night_lamp"] .pause-curtain[data-fold-reason="drawer"] .pause-inner{border-color:rgb(226 188 108/.56);background:rgb(32 26 20/.72);box-shadow:inset 0 0 0 1px rgb(238 210 148/.12),0 8px 24px rgb(0 0 0/.55)}
 [data-theme="night_lamp"] .consult-dock{box-shadow:inset 0 0 0 1px rgb(238 210 148/.12),0 4px 12px rgb(0 0 0/.5)}
