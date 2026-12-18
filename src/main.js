@@ -2,7 +2,7 @@
 
 import { PALETTES } from './core/config.js';
 import { rigContext, updateRigContext } from './core/rig-context.js';
-import { HOUSES, isVeinMode } from './core/houses.js';
+import { HOUSES, getCellHousesForMode, isVeinMode } from './core/houses.js';
 import { POPCOUNT, derivedValidMask, findNextStep } from './core/human-solver.js';
 import { createGameState } from './core/state.js';
 import { computeBoardLayoutMetrics } from './render/layout-metrics.js';
@@ -267,13 +267,19 @@ function v1Cue(st = S()) {
   return 'tap a digit below';
 }
 
-const v1Fb = (st) => ({ text: `Find a square where its row, column, and box leave only one legal digit — ${v1Cue(st)}.`, shortText: 'Find a one-digit square', cta: 'Tip ▸' });
+const firstMoveTip = (st, clue) => `No repeats in a row, column or box. ${clue} — ${v1Cue(st)}.`;
+const v1Fb = (st) => ({ text: firstMoveTip(st, 'Find a square with one choice'), shortText: 'Find a one-digit square', cta: 'Tip ▸' });
 
 function descV1(st, c) {
   if (!isInt(c) || c < 0 || c >= 81 || (st.grid[c] | 0) !== 0) return null;
-  if (POPCOUNT[derivedValidMask(st.grid, c, st.mode)] === 1) return { text: `This highlighted square has only one legal number — ${v1Cue(st)}.`, shortText: 'Cell has only one legal number', cta: 'Tip ▸' };
-  const sp = findNextStep(st.grid, st.mode, null, 1);
-  if (sp?.kind === 'placement' && sp.placements?.some((p) => p.cell === c)) return { text: `Only this square in its house can hold a missing digit — check its peers and ${v1Cue(st)}.`, shortText: 'One square fits this digit', cta: 'Read ▸' };
+  const mask = derivedValidMask(st.grid, c, st.mode);
+  if (POPCOUNT[mask] === 1) return { text: firstMoveTip(st, 'This square has only one legal number'), shortText: 'Cell has only one legal number', cta: 'Tip ▸' };
+  for (const id of getCellHousesForMode(c, st.mode)) {
+    const { kind, cells } = HOUSES[id];
+    let unique = mask;
+    for (const peer of cells) if (peer !== c) unique &= ~derivedValidMask(st.grid, peer, st.mode);
+    if (unique) return { text: firstMoveTip(st, `A digit fits only here in this ${kind === 'col' ? 'column' : kind}`), shortText: 'One spot for a digit', cta: 'Read ▸' };
+  }
   return null;
 }
 
