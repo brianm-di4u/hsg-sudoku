@@ -260,8 +260,9 @@ function schedVictoryTag(g, cf, th, t, add, sg) {
   const br = AK[th].bassRootMidi; vBass(g, t, br, 3.4, cf[6]);
   add?.(br); sg?.add('TAG'); return 3.6;
 }
-export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1, tStart = .05) {
-  const cf = TCFG[mx(0, MT.indexOf(name))], th = cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
+const scoreTrack = (state, theme) => state === S4 ? 3 : state === S3 ? 2 : theme === NL ? 1 : 0;
+export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1, tStart = .05, theme) {
+  const cf = TCFG[mx(0, MT.indexOf(name))], th = theme ?? cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
   let t = tStart, b = 0, p1 = -1, p2 = -1, ns = 0; const add = (m) => { pt.add(m); ns++; };
   if (cf[8]) { t += schedVictoryTag(g, cf, th, t, add, sg); b++; }
   while (t < sec - .1) { const ci = pickCell(cf, p1, p2, r); p2 = p1; p1 = ci; const q = schedBar(g, cf, th, ci, t, sec - .08, b++, r, pt, sg, sn[ci]++); ns += q.notes; t += q.barDur; }
@@ -290,7 +291,9 @@ const schedReel = (g, sec, rm) => {
   return { reel: true, cuesScheduled: k, spacingSec: +sp.toFixed(3) };
 };
 const schedMix = (g, nm, sec, sd) => {
-  const v = nm === MX[0], m = scheduleMusicPiece(g, MT[v ? 3 : 0], sec, sd, v ? .305 : .05);
+  // Keep the full Vein tag for peak stress and the unmuffled room audition under rapid notes.
+  const v = nm === MX[0], theme = g.getTheme();
+  const m = scheduleMusicPiece(g, MT[scoreTrack(v ? S4 : S5b, theme)], sec, sd, v ? .305 : .05, theme);
   if (v) { const mOwns = (g.musicBus?.gain?.value || 0) > 0; [[0,.05,8,3],[0,.14,4,6],[14,.16,4,4],[15,.2,4,4],[22,.275,4,4],[23,mn(sec-.25,1.25),4,5]].forEach(([ix,t,d,c])=>synthCue(g,SX[ix],t,{digit:d,col:c,musicOwnsHarmony:ix===22&&mOwns})); return { mix: nm, music: m, sfxCount: 6 }; }
   let k = 0; for (let t = .06; t < sec - .25; t += .28, k++) { synthCue(g, SX[k % 3 ? 1 : 0], t, { digit: [4,5,8,2,7][k % 5], col: k % 9 }); k % 4 === 2 && synthCue(g, SX[7], t + .04, { col: (k + 2) % 9 }); k % 5 === 3 && synthCue(g, SX[19], t + .02, { col: k % 9 }); }
   return { mix: nm, music: m, sfxCount: k };
@@ -348,12 +351,20 @@ export function createWebAudioEngine(o0 = {}) {
   const liveSn = new Uint8Array(16), pendingCues = [];
   const ring = new Array(64), ln = { graphite: [], note: [], eraser: [], ui: [], protected: [] };
   const rng = m32((o0.seed ?? 0xC4121924) >>> 0), jSl = [[.92,.89,.05],[1.07,1.08,.31],[.96,.95,.59],[1.09,1.04,.81]];
-  const LIVE_S1_DAY = [DL, 68, hex('01234567'), 'major', .48, .50, .44, 0, 0];
-  const LIVE_S1_NIGHT = [NL, 64, hex('456789'), 'aeolian', .52, .42, .42, 0, 0];
-  const LIVE_S2_DAY = [DL, 66, hex('3456789a'), 'major', .58, .28, .64, 0, 0];
-  const LIVE_S2_NIGHT = [NL, 62, hex('56789aef'), 'aeolian', .64, .22, .62, 0, 0];
-  const LIVE_S5C_DAY = [DL, 60, hex('ef012457'), 'major', .58, 0, 0, 0, 0];
-  const LIVE_S5C_NIGHT = [NL, 58, hex('456789ef'), 'aeolian', .60, 0, 0, 0, 0];
+  const arrangements = {
+    [S1]: {
+      [DL]: [DL, 68, hex('01234567'), 'major', .48, .50, .44, 0, 0],
+      [NL]: [NL, 64, hex('456789'), 'aeolian', .52, .42, .42, 0, 0],
+    },
+    [S2]: {
+      [DL]: [DL, 66, hex('3456789a'), 'major', .58, .28, .64, 0, 0],
+      [NL]: [NL, 62, hex('56789aef'), 'aeolian', .64, .22, .62, 0, 0],
+    },
+    [S5c]: {
+      [DL]: [DL, 60, hex('ef012457'), 'major', .58, 0, 0, 0, 0],
+      [NL]: [NL, 58, hex('456789ef'), 'aeolian', .60, 0, 0, 0, 0],
+    },
+  };
 
   const jit = () => { let i = (rng() * 4) | 0; if (i === lJ) i = (i + 1) & 3; lJ = i; const [bp, gain, o] = jSl[i]; return { bp, gain, offset: (o + ((rng() * 16) | 0) * .058) % .94 }; };
   const rec = (e) => { const r = { seq: ++rS, timeMs: e.timeMs ?? now(), theme: th, musicState: mSt, reducedMotion: rm, limiterCeiling: LIMITER_CEILING, ...e }; ring[rH] = r; rH = (rH + 1) & 63; rC < 64 && rC++; return r; };
@@ -388,18 +399,15 @@ export function createWebAudioEngine(o0 = {}) {
   const syncLv = (r = .02) => { g?.setLevels(lvObj(), r); mEn && mV > 0 && ctx?.state === 'running' ? startMT() : (stopMT(), stopAmb(.04), retire(r)); };
   const resolveLiveConfig = () => {
     if (mSt === S0) return null;
-    const isV = gMode === 'vein', vBell = isV ? .28 : 0;
-    let base;
-    if (mSt === S5c) base = th === NL ? LIVE_S5C_NIGHT : LIVE_S5C_DAY;
-    else if (mSt === S4) base = TCFG[3];
-    else if (mSt === S3) base = TCFG[2];
-    else if (mSt === S1) base = th === NL ? LIVE_S1_NIGHT : LIVE_S1_DAY;
-    else if (mSt === S2) base = th === NL ? LIVE_S2_NIGHT : LIVE_S2_DAY;
-    else base = th === NL ? TCFG[1] : TCFG[0];
-    const idleThin = mSt === S2 && gIdleMs >= 45000, thin = idleThin ? .708 : 1;
-    const gv = idleThin ? 0 : base[5];
-    const bl = (mSt === S5c || !isV) ? 0 : mx(base[7], vBell);
-    return [base[0], base[1], base[2], base[3], base[4] * thin, gv, base[6] * thin, bl, base[8], idleThin ? 1 : 0];
+    const score = (arrangements[mSt]?.[th] ?? TCFG[scoreTrack(mSt, th)]).slice();
+    score[7] = mSt !== S5c && gMode === 'vein' ? mx(score[7], .28) : 0;
+    if (mSt === S2 && gIdleMs >= 45000) {
+      score[4] *= .708;
+      score[5] = 0;
+      score[6] *= .708;
+      score[9] = 1;
+    }
+    return score;
   };
   const resetMusicPhraseState = ({ keepTag = false, resetIdle = false, adopted } = {}) => {
     retire(mSt === S4 ? 0 : .03, adopted);
