@@ -936,7 +936,8 @@ export function createBroadsheetCanvas(options = {}) {
       ctx.beginPath();
       for (let i = 0; i < NOTE_POOL_SIZE; i++) {
         const slot = notePool[i];
-        if (!slot.active || !computeVisibleNoteMask(slot.cell, CELL_DIGIT_BIT[slot.digit])) continue;
+        if (!slot.active) continue;
+        if (slot.masked || !computeVisibleNoteMask(slot.cell, CELL_DIGIT_BIT[slot.digit])) { activeNotes--; continue; }
         const p = M.min(1, M.max(0, (clockMs - slot.startMs) / slot.durationMs)), ease = 1 - (1 - p) ** 3;
         const u = slot.removing ? (1 - ease) : (0.18 + 0.82 * ease);
         if (u <= 0.01) continue;
@@ -1231,7 +1232,7 @@ export function createBroadsheetCanvas(options = {}) {
   function hasActiveVisuals() {
     if (handState.mode !== 'hidden' || refusalState.active || peerPulseState.active) return true;
     if (victoryState.active && !rig.reducedMotion && (lastClockMs - victoryState.startMs) < 1250) return true;
-    return allPools.some((p) => p.some((s) => s.active));
+    return allPools.some((p) => p.some((s) => s.active && !s.masked));
   }
 
   function stopLoop() { if (rafId !== null && cancelFrameFn) cancelFrameFn(rafId); rafId = null; setRaf(false); }
@@ -1301,6 +1302,11 @@ export function createBroadsheetCanvas(options = {}) {
     if (!settledCanvas || !boardCanvas.width || !boardCanvas.height) ensureBuffers(metrics);
     else { syncMaterialCaches(); updateVramStats(); }
 
+    const ah = nextState?.activeHint;
+    const single = ah?.stage === 2 && ah.overlayNotes?.length === 1 ? ah.overlayNotes[0] : null;
+    const mask = single?.mask;
+    explainedCell = Number.isInteger(mask) && mask > 0 && mask <= 256 && !(mask & (mask - 1)) && !single.eliminatedMask
+      && Number.isInteger(single.cell) && validCell(single.cell) && nextState.grid?.[single.cell] === 0 ? single.cell : -1;
     if (nextState) {
       const { grid: ng, givens: ngiv, manualNotes: nmn } = nextState;
       for (let i = 0; i < STROKE_POOL_SIZE; i++) {
@@ -1315,8 +1321,10 @@ export function createBroadsheetCanvas(options = {}) {
       for (let i = 0; i < NOTE_POOL_SIZE; i++) {
         const slot = notePool[i];
         if (!slot.active) continue;
-        const cIdx = slot.cell, hasBit = ((nmn ? (nmn[cIdx] & 0x1ff) : 0) & (CELL_DIGIT_BIT[slot.digit] || 0)) !== 0;
-        if ((ng ? (ng[cIdx] | 0) : 0) !== 0 || (slot.removing ? hasBit : !hasBit)) { slot.active = false; dirtyCell(cIdx); }
+        const cIdx = slot.cell, bit = CELL_DIGIT_BIT[slot.digit];
+        if (ng?.[cIdx] || slot.removing === Boolean(nmn?.[cIdx] & bit)) { slot.active = false; dirtyCell(cIdx); }
+        // Cancel the pose, keeping its original deadline for a reversal within the stroke.
+        else slot.masked = !computeVisibleNoteMask(cIdx, bit);
       }
       if (handState.mode === 'eraser' && ng) {
         for (let i = 0; i < handState.eraserCount && i < 3; i++) {
@@ -1326,11 +1334,6 @@ export function createBroadsheetCanvas(options = {}) {
       }
     }
 
-    const ah = nextState?.activeHint;
-    const single = ah?.stage === 2 && ah.overlayNotes?.length === 1 ? ah.overlayNotes[0] : null;
-    const mask = single?.mask;
-    explainedCell = Number.isInteger(mask) && mask > 0 && mask <= 256 && !(mask & (mask - 1)) && !single.eliminatedMask
-      && Number.isInteger(single.cell) && validCell(single.cell) && nextState.grid?.[single.cell] === 0 ? single.cell : -1;
     const hintKey = ah ? `${explainedCell}:${ah.stage}:${ah.stage0Kind || ''}:${(ah.proofCells || []).join(',')}:${(ah.targetCells || []).join(',')}:${(ah.houses || []).join(',')}` : 'none';
     const nextSettledKey = `${rig.theme}|${rig.pureNewsprint}|${rig.highContrast}|${rig.forcedColors}|${nextState?.mode}|${hintKey}|${nextState?.puzzleInstanceId}`;
 
@@ -1396,6 +1399,7 @@ export function createBroadsheetCanvas(options = {}) {
     for (let i = 0; i < NOTE_POOL_SIZE; i++) if (notePool[i].active && notePool[i].cell === cellIdx && notePool[i].digit === digit) notePool[i].active = false;
     Object.assign(allocBakeSlot(notePool), {
       active: true, cell: cellIdx, digit, variant: (cellIdx + digit) % NOTE_VARIANT_COUNT,
+      masked: false,
       removing: Boolean(removing), startMs, durationMs: removing ? 65 : (NOTE_DURATIONS_MS[digit] || 95), seq: ++seqCounter,
     });
     repaintCell(cellIdx);
