@@ -1580,10 +1580,12 @@ export function createBroadsheetUi(deps = {}) {
   const picker = E('div', 'box-picker'), choose = E('button', 'keycap', 'Boxes');
   picker.append(choose);
   SA(choose, 'aria-label', 'Boxes · Choose a box, then a square');
-  function closePicker() {
+  function closePicker(restore) {
     if (!dc.classList.contains('picking')) return;
     picker.replaceChildren(choose);
     dc.classList.remove('picking');
+    if (restore) tryFocus(choose);
+    return true;
   }
   // Browsers can suppress the click following a canceled drag. Handle
   // physical releases here and leave click for keyboard and assistive input.
@@ -1609,7 +1611,7 @@ export function createBroadsheetUi(deps = {}) {
   function showPicker(box) {
     dc.classList.add('picking');
     const cancel = E('button', 'keycap', box ? box.label + ' · Cancel' : 'Cancel');
-    pickerInput(cancel, () => { closePicker(); tryFocus(choose); });
+    pickerInput(cancel, () => closePicker(true));
     picker.replaceChildren(cancel);
     const grid = gs.getState().grid;
     for (let i = 0; i < 9; i++) {
@@ -1855,6 +1857,7 @@ export function createBroadsheetUi(deps = {}) {
 
   // Android Back: close the top dialog layer (a confirmation slip, then a drawer) the way Escape does. Returns false when none is open.
   function closeTopLayer() {
+    if (closePicker(true)) return true;
     const sn = fsm.getSnapshot(), st = gs.getState(), vis = (id) => G(id) && !G(id).hidden;
     if (dismissQuestion()) return true;
     if (sn.activeDrawer === 'editions' && vis('editions-confirm-slip')) { act.cancelPendingEdition?.(); return true; }
@@ -1892,10 +1895,7 @@ export function createBroadsheetUi(deps = {}) {
     e.preventDefault();
     const tp = cmD.type;
     if (e.repeat && ['digit', 'erase', 'grid_activate'].includes(tp)) return;
-    if (dc.classList.contains('picking')) {
-      closePicker();
-      if (tp === 'escape') return void tryFocus(choose);
-    }
+    if (closePicker(tp === 'escape') && tp === 'escape') return;
     if (tp === 'escape') {
       if (dismissQuestion()) return;
       if (sn.activeDrawer === 'editions' && !G('editions-confirm-slip')?.hidden) return void act.cancelPendingEdition?.();
