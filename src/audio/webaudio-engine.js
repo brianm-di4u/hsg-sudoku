@@ -265,7 +265,14 @@ export function scheduleMusicPiece(g, name, sec, seed = 0x1924A1, tStart = .05, 
   const cf = TCFG[mx(0, MT.indexOf(name))], th = theme ?? cf[0], r = m32(seed >>> 0), sg = new Set(), pt = new Set(), sn = new Uint8Array(16);
   let t = tStart, b = 0, p1 = -1, p2 = -1, ns = 0; const add = (m) => { pt.add(m); ns++; };
   if (cf[8]) { t += schedVictoryTag(g, cf, th, t, add, sg); b++; }
-  while (t < sec - .1) { const ci = pickCell(cf, p1, p2, r); p2 = p1; p1 = ci; const q = schedBar(g, cf, th, ci, t, sec - .08, b++, r, pt, sg, sn[ci]++); ns += q.notes; t += q.barDur; }
+  // Stress renders need the entire live bar. Skipping a late chord changes
+  // seeded timing for earlier melody notes scheduled after that chord.
+  while (t < (theme ? sec : sec - .1)) {
+    const ci = pickCell(cf, p1, p2, r);
+    p2 = p1; p1 = ci;
+    const q = schedBar(g, cf, th, ci, t, theme ? t + 10 : sec - .08, b++, r, pt, sg, sn[ci]++, theme && cf[8] ? 4 : 8);
+    ns += q.notes; t += q.barDur;
+  }
   return { formBars: b, distinctBars: sg.size, pitches: pt.size, notes: ns, track: name, theme: th };
 }
 const schedAmb = (g, nm, sec, opts = {}) => {

@@ -33,19 +33,17 @@ async function measure() {
       });
       engine.unlock();
       engine.setMusicState(victory?'S4_EDITION_RESOLVED':'S5b_AUDIO_AUDITION');
-      if (!victory) {
-        tick();
-        // The tag lasts through the render cutoff. Rapid notes reach a second bar.
-        now = .05+240/(theme==='daylight'?68:64)-.05;
-        tick();
-      }
+      if (!victory) tick();
+      // Both scores start another bar before 4 seconds. Include all its voices.
+      now = (victory ? .305+3.6 : .05+240/(theme==='daylight'?68:64))-.05;
+      tick();
       const options = {theme,seed,OfflineAudioContext:class extends OfflineAudioContext {
         constructor(...args) { super(...args); monitor(offline,this); }
       }};
       if (full) Object.assign(options,{sfx:1,music:1});
       const {peak,rms,clippedSamples,levels,built} = await game.audioRender(id,4,false,options);
       // Music is scheduled before effects. The live scheduler goes beyond the render window.
-      const scheduled = live.filter(([time])=>time<3.92);
+      const scheduled = live;
       const rendered = offline.slice(0,scheduled.length);
       const piano = notes => notes.filter(n=>n[3]===-3.5).map(([time,hz])=>[time,hz]);
       rows.push({theme,id,full,seed,peak,rms,clippedSamples,levels,music:built.music,
