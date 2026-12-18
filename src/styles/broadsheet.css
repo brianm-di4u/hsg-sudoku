@@ -517,7 +517,7 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
 /* Carry the stock past Android's gesture gutters without widening its type area. */
 [data-bp="mobile_portrait"] .desk-folio{
   --bleed:max(0px,(100vw - 100%)/2 - 3px);
-  width:calc(100% + 2*var(--bleed));padding:0 calc(2px + var(--bleed)) 1px
+  align-self:center;width:calc(100% + 2*var(--bleed));padding:0 calc(2px + var(--bleed)) 1px
 }
 [data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){height:48px;padding:0 2px}
 html.android[data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){padding:0 max(2px,calc(var(--edge-guard) - var(--edge-shell)))}
