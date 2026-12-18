@@ -136,9 +136,9 @@ test('no handshake or score buttons outside web frames, and a direct view-only l
     assert.equal(f.sent.length, 0);
   }
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<a id="cover-scores-link"[^>]*href="\/scores\/\?game=sudoku"[^>]*hidden>High Scores<\/a>/);
-  assert.match(html, /<button id="keepsake-score"[^>]*data-act="shareScore"[^>]*hidden>Share Score<\/button>/);
-  assert.match(html, /<button id="cover-scores"[^>]*data-act="openScores"[^>]*hidden>High Scores<\/button>/);
+  assert.match(html, /<a id="cover-scores-link"[^>]*href="\/scores\/\?game=sudoku"[^>]*hidden>(?:<svg[^>]*><use href="#[^"]+"\/><\/svg>)?(?:<span>)?High Scores(?:<\/span>)?<\/a>/);
+  assert.match(html, /<button id="keepsake-score"[^>]*data-act="shareScore"[^>]*hidden>(?:<svg[^>]*><use href="#[^"]+"\/><\/svg>)?(?:<span>)?Share Score(?:<\/span>)?<\/button>/);
+  assert.match(html, /<button id="cover-scores"[^>]*data-act="openScores"[^>]*hidden>(?:<svg[^>]*><use href="#[^"]+"\/><\/svg>)?(?:<span>)?High Scores(?:<\/span>)?<\/button>/);
 });
 
 test('every timed board, mode, difficulty and earned seal matches the ledger with no automatic sharing', () => {

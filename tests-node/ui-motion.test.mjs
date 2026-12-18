@@ -487,8 +487,8 @@ test('W10-TrackC (W6-S6-02, W6-S4-01/03/06, W6-S5-01, W6-P-N04, W6-S3-03): Flat 
   // 4. W6-S5-01 & W6-P-N04: 200%-zoom vertical containment & Scrapbook chip-filter >=44x44 + Large Print
   assert.match(css, /\[data-zoom-tier="text_only"\]\[data-bp="mobile_portrait"\] #desk-controls \.keycap-digit\{grid-column:span 12;width:44px;height:44px\}/);
   assert.match(css, /\[data-zoom-tier="text_only"\]\[data-bp="mobile_landscape"\] \.desk-controls\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\);gap:3px;padding:2px 3px;max-width:100%\}/);
-  assert.match(css, /\.chip-filter-row\{display:flex;flex-wrap:wrap;gap:6px\}/);
-  assert.match(css, /\.chip-filter\{flex:1 1 auto;min-width:44px;min-height:44px;padding:6px 10px;font-size:calc\(11px\*var\(--fs\)\)/);
+  assert.match(css, /\.chip-filter-row\{display:flex;flex-wrap:wrap;gap:4px\}/);
+  assert.match(css, /\.chip-filter\{flex:0 0 auto;min-width:44px;min-height:44px;padding:6px 8px;font-size:calc\(11px\*var\(--fs\)\)/);
   assert.match(css, /\.icon-keycap\[data-alert="true"\]::after\{/);
 
   // 5. W6-P-N01, W6-S3-02, W6-S5-01 wiring in src/main.js

@@ -453,7 +453,7 @@ tests.push({
             t.equal(board,boards.get(ref),ref+' no solved recoil');
             t.expect(copy['solved-ribbon-seal']?.includes(seal),ref+' intact earned seal');
           }
-          t.equal(copy[solved?'solved-ribbon-time':'hdr-timer'],relaxedDefault?'Relaxed':'22:50:00',ref+' pace');
+          t.equal(copy[solved?'solved-ribbon-time':'hdr-timer'],relaxedDefault?(solved?'Untimed':'Relaxed'):'22:50:00',ref+' pace');
         }
       };
       await sweep(false);

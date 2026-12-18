@@ -948,7 +948,13 @@ export function createBroadsheetUi(deps = {}) {
     }
     const defaults = issueRules(st);
     const differs = st.slots.some(s => s && !s.solved && issueRules(st, s) !== defaults);
-    T('cover-defaults', 'New issues: ' + defaults + (differs ? '. Open the saved issue → Menu → Desk Settings → Apply to This Issue.' : ''));
+    const cdEl = G('cover-defaults');
+    if (cdEl) {
+      const dTxt = 'New issues: ' + defaults + (differs ? '. Open the saved issue → Menu → Desk Settings → Apply to This Issue.' : '');
+      const parts = dTxt.split('Conflict-First');
+      cdEl.textContent = '';
+      parts.forEach((pt, idx) => { if (idx) cdEl.append(E('span', 'nw', 'Conflict-First')); if (pt) cdEl.append(doc.createTextNode(pt)); });
+    }
     if (bp.slot1) T('cover-bypass-featured', bp.slot1.label);
     if (bp.slot2) {
       T('cover-bypass-vein-label', bp.slot2.label);
@@ -982,10 +988,10 @@ export function createBroadsheetUi(deps = {}) {
       T('ghost-dropcap', 'T');
       T('ghost-dispatch-rest', `he Arlington veranda catches warm sunlight along Bathhouse Row as steam rises over Magnolia Promenade and ${st.isIntroSeed ? 'the Alpha Fault primer sheet leaves the pressroom dry.' : `the ${edT.toLowerCase()} proof sheets leave the pressroom dry.`}`);
     }
-    T('ghost-almanac-copy', `Spring Flow: 143°F · 47 Vents. ${edT} printed on cotton rag along Central Avenue, Hot Springs, Ark.`);
+    T('ghost-almanac-copy', `Spring Flow: 143°F · 47 Vents. ${edT} ${st.prefs.theme === 'night_lamp' ? "proofed by banker's lamp" : 'printed'} on cotton rag along Central Avenue, Hot Springs, Ark.`);
 
     const ar = getActRules(st);
-    const mB = iV ? 'VEIN ▾' : 'CLASSIC ▾', dl = formatDatelineShort(st.dateKey, st.tier, iN);
+    const mB = iV ? 'VEIN ▾' : 'CLASSIC ▾', dl = formatDatelineShort(st.dateKey, st.tier, iN && (cm?.viewportWidth ?? 320) < 380);
     const fld = st.grid.reduce((n, v) => n + (v > 0 ? 1 : 0), 0), tm = issueTime(st, ar);
     const fA = `Switch edition: ${iV ? 'Thermal Vein' : 'Classic'} ${formatDatelineShort(st.dateKey, st.tier, false)}`;
     SA(G('land-vein-wrap'), 'aria-label', `Thermal Vein ${st.veinProgress} of 9`);
@@ -1012,7 +1018,8 @@ export function createBroadsheetUi(deps = {}) {
       for (const rid of ['solved-ribbon', 'landscape-solved-ribbon']) { const rE = G(rid); if (rE) rE.dataset.ribbonSettled = 'true'; }
       for (const sid of ['solved-ribbon-stamp', 'land-solved-stamp']) { const sE = G(sid); if (sE) { sE.style.opacity = ''; sE.dataset.stampVisible = 'true'; } }
     }
-    T('solved-ribbon-time', tm); T('land-solved-time', tm); T('solved-ribbon-seal', getSealSummaryLabel(st));
+    const sTm = (ar.relaxed || st.relaxedTouched) ? 'Untimed' : tm;
+    T('solved-ribbon-time', sTm); T('land-solved-time', sTm); T('solved-ribbon-seal', getSealSummaryLabel(st));
   }
 
   const hintSpot = (st) => {
