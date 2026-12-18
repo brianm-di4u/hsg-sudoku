@@ -798,6 +798,7 @@ export function createBroadsheetUi(deps = {}) {
       b.style.setProperty('--rim', [y-vr.y, vr.x+vr.width-x-width, vr.y+vr.height-y-height, x-vr.x].map(v => v-1+'px').join(' '));
     } }
     const offset = m.boardScreenX - m.safeInsets.left - (m.usableW - m.boardPx) / 2;
+    G('desk-top-bar').style.setProperty('--board-offset', offset + 'px');
     G('board-well').style.left = bp === BP.MOBILE_PORTRAIT ? offset + 'px' : '';
     root.dataset.navigator = String(!!m.navigatorWidth);
     const short = bp === BP.MOBILE_LANDSCAPE && m.boardPx < 297;

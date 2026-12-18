@@ -517,6 +517,13 @@ html[data-wide="true"] .keycap-action[data-ctrl="proofread"]{--akw:8px}
 }
 [data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){height:48px;padding:0 2px}
 html.android[data-bp="mobile_portrait"] :is(.active-header-bar,.header-swap-ribbon,.solved-ribbon){padding:0 max(2px,calc(var(--edge-guard) - var(--edge-shell)))}
+[data-bp="mobile_portrait"]:not([data-forced-colors="true"]) #desk-top-bar :is(.active-header-bar,.solved-ribbon){
+  border-bottom-color:transparent
+}
+[data-bp="mobile_portrait"]:not([data-forced-colors="true"]) #desk-top-bar :is(.active-header-bar,.solved-ribbon)::after{
+  left:calc((100% - var(--board-px))/2 + var(--board-offset));width:var(--board-px);
+  height:4px;border-top:2px solid var(--rs);border-bottom:1px solid var(--rh);background:none
+}
 [data-bp="mobile_portrait"] .inert-ledger{flex:1;max-width:124px;min-width:0;padding:0}
 [data-bp="mobile_portrait"] .ledger-row1{width:100%;flex-wrap:wrap;row-gap:0}
 [data-bp="mobile_portrait"] .pure-badge{border:0;padding:0}
