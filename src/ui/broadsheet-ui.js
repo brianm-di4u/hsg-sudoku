@@ -777,6 +777,7 @@ export function createBroadsheetUi(deps = {}) {
 
   function syncLayout(m) {
     if (!m) return;
+    const focusedKey = picker.contains(doc.activeElement) && doc.activeElement;
     cm = m;
     const bp = m.breakpoint, iW = bp === BP.DESKTOP_WIDE || bp === BP.DESKTOP_TWO_COL;
     Object.assign(root.dataset, {
@@ -802,9 +803,14 @@ export function createBroadsheetUi(deps = {}) {
     const short = bp === BP.MOBILE_LANDSCAPE && m.boardPx < 297;
     dc.classList.toggle('short-grid', short);
     syncOrder(m.sideTray ? BP.DESKTOP_TWO_COL : bp, m); bindRib(); syncZoomTier();
-    closePicker();
-    if (short) dc.append(picker);
-    else picker.remove();
+    if (!short || !focusedKey) closePicker();
+    if (short) {
+      dc.append(picker);
+      if (focusedKey) tryFocus(focusedKey);
+    } else {
+      picker.remove();
+      if (focusedKey) fAC();
+    }
   }
 
   function syncVictoryCeremony({ startMs, hasNewClipping = false } = {}) {
@@ -1592,7 +1598,7 @@ export function createBroadsheetUi(deps = {}) {
   // Browsers can suppress the click following a canceled drag. Handle
   // physical releases here and leave click for keyboard and assistive input.
   function pickerInput(key, action) {
-    let start;
+    let start, layout;
     const apply = () => {
       if (dc.contains(key) && !dc.closest('[hidden],[inert]')) action();
     };
@@ -1600,13 +1606,14 @@ export function createBroadsheetUi(deps = {}) {
       if (e.button || !e.isPrimary) return;
       e.preventDefault(); // A synthesized mousedown after release steals the new focus.
       start = e;
+      layout = cm;
       key.setPointerCapture(e.pointerId);
     };
     key.onpointercancel = () => { start = null; };
     key.onpointermove = key.onpointerup = e => {
       if (start?.pointerId !== e.pointerId) return;
       if (Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > (e.pointerType === 'mouse' ? 14 : 12)) start = null;
-      if (start && e.type === 'pointerup') { start = null; apply(); }
+      if (start && e.type === 'pointerup') { start = null; if (layout === cm) apply(); }
     };
     key.onclick = e => { if (!e.detail) apply(); };
   }
