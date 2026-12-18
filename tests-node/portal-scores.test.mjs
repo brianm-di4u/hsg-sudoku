@@ -56,7 +56,9 @@ function fixture(get = () => null, path = url, parentMode = 'host') {
   const nodes = new Map();
   function element(id) {
     if (!nodes.has(id)) {
-      const label = {}, classes = new Set();
+      const label = id === 'keepsake-share-btn'
+        ? { textContent:readFileSync(new URL('../src/index.html',import.meta.url),'utf8').match(/id="keepsake-share-btn"[^>]*aria-label="Copy Proof Card".*?<span>([^<]+)/)[1] }
+        : {}, classes = new Set();
       nodes.set(id, {
         id, hidden: true, querySelector: () => label,
         setAttribute(k, v) { this[k] = v; },
@@ -270,7 +272,7 @@ test('a slot change drops stale shares, preserves unique IDs, and never writes p
   f.sync();
   assert.equal(f.sent.length, 2);
   assert.ok(f.score.hidden);
-  assert.equal(f.proof.querySelector('span').textContent, 'Share');
+  assert.equal(f.proof.querySelector('span').textContent, 'Proof Card');
   finish(45678);
   f.sync();
   f.share();

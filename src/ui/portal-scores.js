@@ -21,9 +21,6 @@ export function bindPortalScores(win, getTime, element, listen, focus) {
     if (share.hidden === !canShare) return;
     share.hidden = !canShare;
     share.parentElement.classList.toggle('has-scores', canShare);
-    const proof = element('keepsake-share-btn');
-    proof.querySelector('span').textContent = canShare ? 'Proof Card' : 'Share';
-    proof.setAttribute('aria-label', canShare ? 'Copy Proof Card' : 'Copy Share Card');
   }
 
   function send(type, data) {
