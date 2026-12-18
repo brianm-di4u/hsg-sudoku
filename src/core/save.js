@@ -43,9 +43,16 @@ const PREF_ENUMS = {
 };
 const VALID_MODES = new Set(['classic', 'vein']);
 const VALID_TIERS = new Set(['easy', 'medium', 'hard', 'expert']);
+const isObj = (v) => !!v && typeof v === 'object';
+const isFn = (v) => typeof v === 'function';
+const isStr = (v) => typeof v === 'string';
 const finNum = (v, fb = 0) => (typeof v !== 'object' && Number.isFinite(Number(v)) ? Number(v) : fb);
 const posInt = (v) => Math.max(0, finNum(v) | 0);
-const validDk = (v) => (typeof v === 'string' && isValidDateKey(v) ? v : null);
+const validDk = (v) => (isStr(v) && isValidDateKey(v) ? v : null);
+const uniqInts = (a) => Array.from(new Set(a)).sort((x, y) => x - y);
+const uniqIds = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => isStr(v) && v))).slice(0, 28) : []);
+const errCode = (e, names, codes) => !!e && (names.includes(e.name) || codes.includes(e.code));
+const roErr = (reason, doc, fsv, cd = false) => ({ saved: false, readOnly: true, reason, foreignSchemaVersion: fsv, conflictDetected: cd, compactedTier: 0, doc });
 
 let tabSeq = 0;
 export function createTabId(nowFn = () => Date.now()) {
@@ -59,7 +66,7 @@ export function getSafeStorage(storageOverride = undefined) {
     const store = storageOverride !== undefined
       ? storageOverride
       : (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
-    if (!store || typeof store.getItem !== 'function' || typeof store.setItem !== 'function') {
+    if (!store || !isFn(store.getItem) || !isFn(store.setItem)) {
       return { available: false, storage: null, reason: 'unavailable', error: null };
     }
     // Probe read access (throws SecurityError in restricted iframes / blocked-cookie profiles)
@@ -75,20 +82,8 @@ export function getSafeStorage(storageOverride = undefined) {
   }
 }
 
-export function isQuotaExceededError(err) {
-  if (!err) return false;
-  return (
-    err.name === 'QuotaExceededError'
-    || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
-    || err.code === 22
-    || err.code === 1014
-  );
-}
-
-function isSecurityError(err) {
-  if (!err) return false;
-  return err.name === 'SecurityError' || err.code === 18;
-}
+export const isQuotaExceededError = (e) => errCode(e, ['QuotaExceededError', 'NS_ERROR_DOM_QUOTA_REACHED'], [22, 1014]);
+const isSecurityError = (e) => errCode(e, ['SecurityError'], [18]);
 
 export function createEmptyLedger(isVein = false) {
   const base = {
@@ -255,16 +250,16 @@ function recoverSlot(slot, raw, index, materialize, notice) {
 }
 
 function sanitizeSlot(raw, prefs = null) {
-  if (!raw || typeof raw !== 'object' || typeof raw.puzzleInstanceId !== 'string' || !raw.puzzleInstanceId) return null;
+  if (!raw || !isObj(raw) || !isStr(raw.puzzleInstanceId) || !raw.puzzleInstanceId) return null;
   const lim = GAME_LIMITS.undoStackLimit;
   const rc = raw.newlyUnlockedClippingId !== undefined ? raw.newlyUnlockedClippingId : (raw.newlyUnlockedClipping ?? null);
-  const mc = posInt(raw.moveCount), autoCheckUsed = Boolean(raw.autoCheckUsed);
-  const rr = raw.rules && typeof raw.rules === 'object' ? raw.rules : null;
-  const pn = rr ? Boolean(rr.pureNewsprint) : Boolean(raw.pureNewsprintEligible && !autoCheckUsed && (mc > 0 ? true : prefs?.pureNewsprint));
+  const mc = posInt(raw.moveCount), autoCheckUsed = !!raw.autoCheckUsed;
+  const rr = isObj(raw.rules) ? raw.rules : null;
+  const pn = rr ? !!rr.pureNewsprint : !!(raw.pureNewsprintEligible && !autoCheckUsed && (mc > 0 || prefs?.pureNewsprint));
   const rules = {
-    autoCheck: !pn && (rr ? Boolean(rr.autoCheck) : Boolean(autoCheckUsed || (!raw.pureNewsprintEligible && mc === 0 && prefs?.autoCheck))),
+    autoCheck: !pn && (rr ? !!rr.autoCheck : !!(autoCheckUsed || (!raw.pureNewsprintEligible && mc === 0 && prefs?.autoCheck))),
     pureNewsprint: pn,
-    relaxed: rr ? Boolean(rr.relaxed) : Boolean(raw.relaxedTouched || (mc === 0 && prefs?.relaxedDefault)),
+    relaxed: rr ? !!rr.relaxed : !!(raw.relaxedTouched || (mc === 0 && prefs?.relaxedDefault)),
   };
   return {
     puzzleInstanceId: raw.puzzleInstanceId,
@@ -304,39 +299,30 @@ function sanitizeSlot(raw, prefs = null) {
 
 function sanitizeLedger(raw, isVein) {
   const out = createEmptyLedger(isVein);
-  if (!raw || typeof raw !== 'object') return out;
+  if (!isObj(raw)) return out;
   out.currentStreak = posInt(raw.currentStreak);
   out.bestStreak = posInt(raw.bestStreak);
-  const prefix = raw.streakPrefix;
-  if (Array.isArray(prefix) && prefix.length === 2 && prefix.every(isValidDateKey) && prefix[0] <= prefix[1]) out.streakPrefix = prefix.slice();
+  const p = raw.streakPrefix;
+  if (Array.isArray(p) && p.length === 2 && p.every(isValidDateKey) && p[0] <= p[1]) out.streakPrefix = p.slice();
   out.lastCompletedDateKey = validDk(raw.lastCompletedDateKey);
-  out.totalSolves = posInt(raw.totalSolves);
-  out.cleanInkSolves = posInt(raw.cleanInkSolves);
-  out.pureNewsprintSolves = posInt(raw.pureNewsprintSolves);
-  if (isVein) { out.veinSolves = Math.max(out.totalSolves, posInt(raw.veinSolves)); out.totalSolves = out.veinSolves; }
-  if (raw.bestTimesMs && typeof raw.bestTimesMs === 'object') {
-    for (const t of VALID_TIERS) {
-      const v = Number(raw.bestTimesMs[t]);
-      out.bestTimesMs[t] = Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
-      if (out.bestTimesMs[t] !== null) out.solvedTiers[t] = true;
-    }
+  for (const k of ['totalSolves', 'cleanInkSolves', 'pureNewsprintSolves']) out[k] = posInt(raw[k]);
+  if (isVein) out.totalSolves = out.veinSolves = Math.max(out.totalSolves, posInt(raw.veinSolves));
+  for (const t of VALID_TIERS) {
+    const v = Number(raw.bestTimesMs?.[t]);
+    if (isObj(raw.bestTimesMs)) out.bestTimesMs[t] = Number.isFinite(v) && v > 0 ? Math.floor(v) : null;
+    if (out.bestTimesMs[t] !== null || raw.solvedTiers?.[t]) out.solvedTiers[t] = true;
   }
-  if (raw.solvedTiers && typeof raw.solvedTiers === 'object') {
-    for (const t of VALID_TIERS) if (raw.solvedTiers[t]) out.solvedTiers[t] = true;
-  }
-  if (raw.dailyCompleted && typeof raw.dailyCompleted === 'object') {
+  if (isObj(raw.dailyCompleted)) {
     for (const [dk, to] of Object.entries(raw.dailyCompleted)) {
-      if (!isValidDateKey(dk) || !to || typeof to !== 'object') continue;
+      if (!isValidDateKey(dk) || !isObj(to)) continue;
       const ct = {};
-      for (const [t, rec] of Object.entries(to)) {
-        if (VALID_TIERS.has(t) && rec && typeof rec === 'object') { ct[t] = { ...rec }; out.solvedTiers[t] = true; }
-      }
+      for (const [t, rec] of Object.entries(to)) if (VALID_TIERS.has(t) && isObj(rec)) { ct[t] = { ...rec }; out.solvedTiers[t] = true; }
       if (Object.keys(ct).length) out.dailyCompleted[dk] = ct;
     }
   }
-  if (raw.dailyFirstFinishLock && typeof raw.dailyFirstFinishLock === 'object') {
+  if (isObj(raw.dailyFirstFinishLock)) {
     for (const [lk, rec] of Object.entries(raw.dailyFirstFinishLock)) {
-      if (typeof lk !== 'string' || !rec || typeof rec !== 'object') continue;
+      if (!isObj(rec)) continue;
       out.dailyFirstFinishLock[lk] = { ...rec };
       const lt = lk.split('|')[1];
       if (VALID_TIERS.has(lt)) out.solvedTiers[lt] = true;
@@ -347,31 +333,26 @@ function sanitizeLedger(raw, isVein) {
 
 function sanitizeAttemptFlags(raw) {
   const out = {};
-  if (!raw || typeof raw !== 'object') return out;
+  if (!isObj(raw)) return out;
   for (const [id, fl] of Object.entries(raw)) {
-    if (typeof id !== 'string' || !id || !fl || typeof fl !== 'object') continue;
-    out[id] = {
-      ...(fl.testInput && { testInput: true }),
-      everAssisted: Boolean(fl.everAssisted), everRestarted: Boolean(fl.everRestarted),
-      everSolved: Boolean(fl.everSolved), clippingClaimed: Boolean(fl.clippingClaimed), updatedAt: finNum(fl.updatedAt),
-    };
+    if (!id || !isObj(fl)) continue;
+    out[id] = { ...(fl.testInput && { testInput: true }), everAssisted: !!fl.everAssisted, everRestarted: !!fl.everRestarted, everSolved: !!fl.everSolved, clippingClaimed: !!fl.clippingClaimed, updatedAt: finNum(fl.updatedAt) };
   }
   return out;
 }
 
 function sanitizeClippings(raw) {
-  const uInt = (a) => (Array.isArray(a) ? Array.from(new Set(a.map((v) => Number(v) | 0).filter((n) => n >= 1 && n <= 28))).sort((x, y) => x - y) : []);
-  const uStr = (a) => (Array.isArray(a) ? Array.from(new Set(a.filter((v) => typeof v === 'string' && v))).slice(0, 28) : []);
-  return { unlocked: uInt(raw?.unlocked), read: uInt(raw?.read), claimedInstanceIds: uStr(raw?.claimedInstanceIds) };
+  const uI = (a) => (Array.isArray(a) ? uniqInts(a.map((v) => Number(v) | 0).filter((n) => n >= 1 && n <= 28)) : []);
+  return { unlocked: uI(raw?.unlocked), read: uI(raw?.read), claimedInstanceIds: uniqIds(raw?.claimedInstanceIds) };
 }
 
 function sanitizePrefs(raw) {
   const out = createDefaultPrefs();
-  if (!raw || typeof raw !== 'object') return out;
+  if (!isObj(raw)) return out;
   for (const [k, vals] of Object.entries(PREF_ENUMS)) if (vals.includes(raw[k])) out[k] = raw[k];
-  for (const k of PREF_BOOLS) if (k in raw) out[k] = Boolean(raw[k]);
+  for (const k of PREF_BOOLS) if (k in raw) out[k] = !!raw[k];
   for (const k of ['sfxVolume', 'musicVolume']) if (Number.isFinite(Number(raw[k]))) out[k] = Math.min(1, Math.max(0, Number(raw[k])));
-  if ('autoCheck' in raw) out.autoCheck = out.pureNewsprint ? false : Boolean(raw.autoCheck);
+  if ('autoCheck' in raw) out.autoCheck = !out.pureNewsprint && !!raw.autoCheck;
   return out;
 }
 
@@ -495,12 +476,9 @@ export function unionMergeSaves(localDoc, diskDoc, referenceDateKey = null) {
       vein: unionLedger(local.ledgers.vein, disk.ledgers.vein, true, referenceDateKey),
     },
     clippings: {
-      unlocked: Array.from(new Set([...disk.clippings.unlocked, ...local.clippings.unlocked])).sort((a, b) => a - b),
-      read: Array.from(new Set([...disk.clippings.read, ...local.clippings.read])).sort((a, b) => a - b),
-      claimedInstanceIds: Array.from(new Set([
-        ...disk.clippings.claimedInstanceIds,
-        ...local.clippings.claimedInstanceIds,
-      ])).slice(0, 28),
+      unlocked: uniqInts([...disk.clippings.unlocked, ...local.clippings.unlocked]),
+      read: uniqInts([...disk.clippings.read, ...local.clippings.read]),
+      claimedInstanceIds: uniqIds([...disk.clippings.claimedInstanceIds, ...local.clippings.claimedInstanceIds]),
     },
     attemptFlags: {},
     freeWins: freeRanges([...local.freeWins, ...disk.freeWins]),
@@ -576,9 +554,7 @@ export function pruneOldEntries(doc, nowMs = Date.now()) {
       if (!activeLocks.has(`${mk}|${dk}|${t}`) && isValidDateKey(dk) && dateKeyToUtcDay(dk) < logCutoffDay) delete l.dailyFirstFinishLock[lk];
     }
   }
-  if (Array.isArray(doc.clippings?.claimedInstanceIds)) {
-    doc.clippings.claimedInstanceIds = Array.from(new Set(doc.clippings.claimedInstanceIds.filter((v) => typeof v === 'string' && v))).slice(0, 28);
-  }
+  if (Array.isArray(doc.clippings?.claimedInstanceIds)) doc.clippings.claimedInstanceIds = uniqIds(doc.clippings.claimedInstanceIds);
 }
 
 // Tiered QuotaExceededError compaction preserving active boards, streaks, bestTimes, and unlocked clippings.
@@ -645,7 +621,7 @@ function readDiskRecord(storage) {
 // Stateful persistence manager coordinating OD1 read-only guard, two-tab sync, QuotaExceeded compaction,
 // and wall-clock Date.now() flush on visibilitychange / blur / pagehide.
 export function createSaveManager(options = {}) {
-  const nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
+  const nowFn = isFn(options.nowFn) ? options.nowFn : () => Date.now();
   const tabId = options.tabId || createTabId(nowFn);
   const storageProbe = getSafeStorage(options.storage);
   const storage = storageProbe.available ? storageProbe.storage : null;
@@ -730,18 +706,10 @@ export function createSaveManager(options = {}) {
 
   function saveNow(doc, opts = {}, choice = null) {
     const nowMs = nowFn();
-    if (!storage || status.saveReadOnly) {
-      return { saved: false, readOnly: true, reason: status.readOnlyReason || 'storage_unavailable', foreignSchemaVersion: status.foreignSchemaVersion, conflictDetected: false, compactedTier: 0, doc };
-    }
+    if (!storage || status.saveReadOnly) return roErr(status.readOnlyReason || 'storage_unavailable', doc, status.foreignSchemaVersion);
     const diskRec = readDiskRecord(storage);
-    if (diskRec.kind === 'access_error') {
-      markUnavailable();
-      return { saved: false, readOnly: true, reason: 'storage_unavailable', conflictDetected: false, compactedTier: 0, doc };
-    }
-    if (diskRec.kind === 'forward_schema') {
-      enterForwardSchemaLock(diskRec.schemaVersion);
-      return { saved: false, readOnly: true, reason: 'forward_schema', foreignSchemaVersion: diskRec.schemaVersion, conflictDetected: false, compactedTier: 0, doc };
-    }
+    if (diskRec.kind === 'access_error') { markUnavailable(); return roErr('storage_unavailable', doc); }
+    if (diskRec.kind === 'forward_schema') { enterForwardSchemaLock(diskRec.schemaVersion); return roErr('forward_schema', doc, diskRec.schemaVersion); }
 
     const pending = status.tabConflict;
     let toWrite = doc;
@@ -858,41 +826,20 @@ export function createSaveManager(options = {}) {
 
   // Bind wall-clock pause & synchronous save flush on visibilitychange, blur, pagehide, and storage events.
   function attachLifecycle(win, docTarget, handlers = {}) {
-    const targetWin = win || (typeof globalThis !== 'undefined' ? globalThis.window : null);
-    const targetDoc = docTarget || (typeof globalThis !== 'undefined' ? globalThis.document : null);
-    if (!targetWin || typeof targetWin.addEventListener !== 'function') return () => {};
-
-    const onVisibility = () => {
-      if (targetDoc && (targetDoc.visibilityState === 'hidden' || targetDoc.hidden === true)) {
-        if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('visibilitychange');
-      } else if (targetDoc && targetDoc.visibilityState === 'visible' && targetDoc.hidden !== true) {
-        if (typeof handlers.onVisible === 'function') handlers.onVisible('visibilitychange');
-      }
+    const tW = win || globalThis.window, tD = docTarget || globalThis.document;
+    if (!tW || !isFn(tW.addEventListener)) return () => {};
+    const onV = () => {
+      if (!tD) return;
+      if (tD.visibilityState === 'hidden' || tD.hidden === true) handlers.onFlushAndPause?.('visibilitychange');
+      else if (tD.visibilityState === 'visible' && tD.hidden !== true) handlers.onVisible?.('visibilitychange');
     };
-    const onBlur = () => {
-      if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('blur');
-    };
-    const onPageHide = () => {
-      if (typeof handlers.onFlushAndPause === 'function') handlers.onFlushAndPause('pagehide');
-    };
-    const onStorage = (ev) => {
-      if (typeof handlers.onStorageEvent === 'function') handlers.onStorageEvent(ev);
-    };
-
-    if (targetDoc && typeof targetDoc.addEventListener === 'function') {
-      targetDoc.addEventListener('visibilitychange', onVisibility);
-    }
-    targetWin.addEventListener('blur', onBlur);
-    targetWin.addEventListener('pagehide', onPageHide);
-    targetWin.addEventListener('storage', onStorage);
-
+    const wEvs = [['blur', () => handlers.onFlushAndPause?.('blur')], ['pagehide', () => handlers.onFlushAndPause?.('pagehide')], ['storage', (e) => handlers.onStorageEvent?.(e)]];
+    const hasD = isFn(tD?.addEventListener);
+    if (hasD) tD.addEventListener('visibilitychange', onV);
+    for (const [k, f] of wEvs) tW.addEventListener(k, f);
     return () => {
-      if (targetDoc && typeof targetDoc.removeEventListener === 'function') {
-        targetDoc.removeEventListener('visibilitychange', onVisibility);
-      }
-      targetWin.removeEventListener('blur', onBlur);
-      targetWin.removeEventListener('pagehide', onPageHide);
-      targetWin.removeEventListener('storage', onStorage);
+      if (hasD && isFn(tD.removeEventListener)) tD.removeEventListener('visibilitychange', onV);
+      for (const [k, f] of wEvs) tW.removeEventListener(k, f);
     };
   }
 

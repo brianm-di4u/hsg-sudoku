@@ -260,17 +260,13 @@ export function createOffscreenCaches(options = {}) {
   const safeEvict = (c) => { if (c && evictCanvas(c)) evictionCount++; };
   const resetDirty = (full) => { fullBoardDirty = full; dirtyFlags.fill(0); dirtyCount = 0; };
   function markCellDirty(cell) {
-    if (!Number.isInteger(cell) || cell < 0 || cell >= 81) return false;
-    if (dirtyFlags[cell] === 0) { dirtyFlags[cell] = 1; dirtyCount++; }
+    if (!Number.isInteger(cell) || cell < 0 || cell >= 81 || dirtyFlags[cell]) return false;
+    dirtyFlags[cell] = 1; dirtyCount++;
     return true;
   }
   function markCellsDirty(cells) {
-    if (!cells) return 0;
     let added = 0;
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      if (Number.isInteger(c) && c >= 0 && c < 81 && dirtyFlags[c] === 0) { dirtyFlags[c] = 1; dirtyCount++; added++; }
-    }
+    if (cells) for (let i = 0; i < cells.length; i++) if (markCellDirty(cells[i])) added++;
     return added;
   }
   function consumeDirtyCells(out = []) {
@@ -296,30 +292,24 @@ export function createOffscreenCaches(options = {}) {
   function sync({ metrics, theme = 'daylight', highContrast = false, noteColor = null, extraNoteStrokePx = 0 }) {
     if (!metrics) return getState();
     const dpr = metrics.effectiveDpr || 1, pal = getPalette(theme);
-    const resolvedNoteColor = noteColor || (highContrast ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3);
-    if (theme !== ragKey || !ragTile) { safeEvict(ragTile); ragTile = buildRagFiberTile(createCanvas, theme); ragKey = theme; }
-    if (theme !== smudgeKey || !smudgeAtlas) { safeEvict(smudgeAtlas); smudgeAtlas = buildSmudgeDecalAtlas(createCanvas, theme); smudgeKey = theme; }
-    const nextMicroKey = `${metrics.cellCss}|${dpr}|${theme}|${highContrast ? 1 : 0}|${resolvedNoteColor}|${extraNoteStrokePx}`;
-    if (nextMicroKey !== microKey || !microStrip) {
-      if (microStrip) safeEvict(microStrip.canvas);
-      microStrip = buildMicroNoteStrip(createCanvas, metrics, theme, { highContrast, noteColor: resolvedNoteColor, extraStrokePx: extraNoteStrokePx });
-      microKey = nextMicroKey; microRebuildCount++;
-    }
-    const nextNibKey = `${dpr}|${theme}`;
-    if (nextNibKey !== nibKey || !nibSprite) {
-      if (nibSprite) safeEvict(nibSprite.canvas);
-      nibSprite = buildPencilNibSprite(createCanvas, dpr, theme);
-      nibKey = nextNibKey;
-    }
-    const nextOptKey = `${metrics.cellCss}`;
-    if (nextOptKey !== opticalKey || !opticalGiven) { opticalGiven = measureOpticalGivenOffset(createCanvas, metrics.cellCss); opticalKey = nextOptKey; }
+    const nc = noteColor || (highContrast ? pal.highContrast.notes_3x3 : pal.foregrounds.notes_3x3);
+    const upd = (cur, key, nextKey, build, onHit) => {
+      if (nextKey === key && cur) return [cur, key];
+      safeEvict(cur?.canvas || cur); onHit?.();
+      return [build(), nextKey];
+    };
+    [ragTile, ragKey] = upd(ragTile, ragKey, theme, () => buildRagFiberTile(createCanvas, theme));
+    [smudgeAtlas, smudgeKey] = upd(smudgeAtlas, smudgeKey, theme, () => buildSmudgeDecalAtlas(createCanvas, theme));
+    [microStrip, microKey] = upd(microStrip, microKey, `${metrics.cellCss}|${dpr}|${theme}|${highContrast ? 1 : 0}|${nc}|${extraNoteStrokePx}`,
+      () => buildMicroNoteStrip(createCanvas, metrics, theme, { highContrast, noteColor: nc, extraStrokePx: extraNoteStrokePx }), () => microRebuildCount++);
+    [nibSprite, nibKey] = upd(nibSprite, nibKey, `${dpr}|${theme}`, () => buildPencilNibSprite(createCanvas, dpr, theme));
+    const ok = `${metrics.cellCss}`;
+    if (ok !== opticalKey || !opticalGiven) { opticalGiven = measureOpticalGivenOffset(createCanvas, metrics.cellCss); opticalKey = ok; }
     return getState();
   }
 
   function dispose() {
-    safeEvict(ragTile); safeEvict(smudgeAtlas);
-    if (microStrip) safeEvict(microStrip.canvas);
-    if (nibSprite) safeEvict(nibSprite.canvas);
+    for (const c of [ragTile, smudgeAtlas, microStrip?.canvas, nibSprite?.canvas]) safeEvict(c);
     ragTile = smudgeAtlas = microStrip = nibSprite = opticalGiven = null;
     ragKey = smudgeKey = microKey = nibKey = opticalKey = '';
     resetDirty(true);
