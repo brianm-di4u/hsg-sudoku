@@ -127,6 +127,7 @@ export const tests=['full','skip','reduced'].map(mode=>({
       await p.keyboard.up('Enter');
       await f.evaluate(()=>{delete performance.now});
     }
+    await f.waitForFunction(()=>document.querySelector('#sr-polite')?.textContent?.includes('SOLVED'),null,{timeout:3000});
     const done=await read();
     t.log(JSON.stringify({mode,done,contacts:await f.evaluate(()=>window.contacts.slice(-12))}));
     t.equal([done.phase,done.gate,done.drawer,done.proof,done.box],['SOLVED_SUMMARY',false,null,true,was.box],'stable result');
